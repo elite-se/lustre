@@ -1,0 +1,18 @@
+language: 'rust'
+layer: 'library'
+
+project:
+  title: 'Parser'
+  description: 'ANTLR grammars, generated parser, AST and syntax diagnostics.'
+
+tasks:
+  # Regenerates src/generated from grammar/. Run it after changing a grammar
+  # and commit the result. Needs Java; nothing else in the repository does.
+  generate:
+    command: 'bash scripts/generate.sh'
+    inputs:
+      - 'grammar/**/*'
+      - 'scripts/generate.sh'
+    options:
+      cache: false
+      runInCI: false

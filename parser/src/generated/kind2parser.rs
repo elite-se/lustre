@@ -1,0 +1,2778 @@
+// Generated from Kind2.g4 by ANTLR 4.13.2
+#![allow(dead_code)]
+#![allow(non_snake_case)]
+#![allow(non_upper_case_globals)]
+#![allow(nonstandard_style)]
+#![allow(unused_imports)]
+#![allow(unused_mut)]
+#![allow(unused_braces)]
+#![allow(unused_parens)]
+use antlr4rust::PredictionContextCache;
+use antlr4rust::parser::{Parser, BaseParser, ParserRecog, ParserNodeType};
+use antlr4rust::token_stream::TokenStream;
+use antlr4rust::TokenSource;
+use antlr4rust::parser_atn_simulator::ParserATNSimulator;
+use antlr4rust::errors::*;
+use antlr4rust::rule_context::{BaseRuleContext, CustomRuleContext, RuleContext};
+use antlr4rust::recognizer::{Recognizer,Actions};
+use antlr4rust::atn_deserializer::ATNDeserializer;
+use antlr4rust::dfa::DFA;
+use antlr4rust::atn::{ATN, INVALID_ALT};
+use antlr4rust::error_strategy::{ErrorStrategy, DefaultErrorStrategy};
+use antlr4rust::parser_rule_context::{BaseParserRuleContext, ParserRuleContext,cast,cast_mut};
+use antlr4rust::tree::*;
+use antlr4rust::token::{TOKEN_EOF,OwningToken,Token};
+use antlr4rust::int_stream::EOF;
+use antlr4rust::vocabulary::{Vocabulary,VocabularyImpl};
+use antlr4rust::token_factory::{CommonTokenFactory,TokenFactory, TokenAware};
+use super::kind2listener::*;
+use antlr4rust::lazy_static;
+use antlr4rust::{TidAble,TidExt};
+
+use std::marker::PhantomData;
+use std::sync::Arc;
+use std::rc::Rc;
+use std::convert::TryFrom;
+use std::cell::RefCell;
+use std::ops::{DerefMut, Deref};
+use std::borrow::{Borrow,BorrowMut};
+use std::any::{Any,TypeId};
+
+const _: () = {
+    assert!(
+        antlr4rust::const_check::version("0", "6"),
+        "Incompatible version: either switch to v0.6 or regenerate with this version"
+    );
+};
+
+		pub const Kind2_T__0:i32=1; 
+		pub const Kind2_T__1:i32=2; 
+		pub const Kind2_T__2:i32=3; 
+		pub const Kind2_T__3:i32=4; 
+		pub const Kind2_T__4:i32=5; 
+		pub const Kind2_T__5:i32=6; 
+		pub const Kind2_T__6:i32=7; 
+		pub const Kind2_T__7:i32=8; 
+		pub const Kind2_T__8:i32=9; 
+		pub const Kind2_T__9:i32=10; 
+		pub const Kind2_T__10:i32=11; 
+		pub const Kind2_T__11:i32=12; 
+		pub const Kind2_T__12:i32=13; 
+		pub const Kind2_T__13:i32=14; 
+		pub const Kind2_T__14:i32=15; 
+		pub const Kind2_T__15:i32=16; 
+		pub const Kind2_T__16:i32=17; 
+		pub const Kind2_T__17:i32=18; 
+		pub const Kind2_T__18:i32=19; 
+		pub const Kind2_T__19:i32=20; 
+		pub const Kind2_T__20:i32=21; 
+		pub const Kind2_T__21:i32=22; 
+		pub const Kind2_T__22:i32=23; 
+		pub const Kind2_T__23:i32=24; 
+		pub const Kind2_T__24:i32=25; 
+		pub const Kind2_T__25:i32=26; 
+		pub const Kind2_T__26:i32=27; 
+		pub const Kind2_T__27:i32=28; 
+		pub const Kind2_T__28:i32=29; 
+		pub const Kind2_T__29:i32=30; 
+		pub const Kind2_T__30:i32=31; 
+		pub const Kind2_T__31:i32=32; 
+		pub const Kind2_T__32:i32=33; 
+		pub const Kind2_T__33:i32=34; 
+		pub const Kind2_T__34:i32=35; 
+		pub const Kind2_T__35:i32=36; 
+		pub const Kind2_PROPERTY:i32=37; 
+		pub const Kind2_SL_COMMENT:i32=38; 
+		pub const Kind2_BOOL:i32=39; 
+		pub const Kind2_IDENT:i32=40; 
+		pub const Kind2_REAL:i32=41; 
+		pub const Kind2_INT:i32=42; 
+		pub const Kind2_ML_COMMENT:i32=43; 
+		pub const Kind2_WS:i32=44;
+	pub const Kind2_EOF:i32=EOF;
+	pub const RULE_bodyItem:usize = 0; 
+	pub const RULE_property:usize = 1; 
+	pub const RULE_program:usize = 2; 
+	pub const RULE_declaration:usize = 3; 
+	pub const RULE_nodeDecl:usize = 4; 
+	pub const RULE_paramList:usize = 5; 
+	pub const RULE_paramGroup:usize = 6; 
+	pub const RULE_localDecls:usize = 7; 
+	pub const RULE_typeName:usize = 8; 
+	pub const RULE_equation:usize = 9; 
+	pub const RULE_lhs:usize = 10; 
+	pub const RULE_expr:usize = 11;
+	pub const ruleNames: [&'static str; 12] =  [
+		"bodyItem", "property", "program", "declaration", "nodeDecl", "paramList", 
+		"paramGroup", "localDecls", "typeName", "equation", "lhs", "expr"
+	];
+
+
+	pub const _LITERAL_NAMES: [Option<&'static str>;38] = [
+		None, Some("'check'"), Some("';'"), Some("'node'"), Some("'('"), Some("')'"), 
+		Some("'returns'"), Some("'let'"), Some("'tel'"), Some("','"), Some("':'"), 
+		Some("'var'"), Some("'bool'"), Some("'int'"), Some("'real'"), Some("'='"), 
+		Some("'-'"), Some("'pre'"), Some("'*'"), Some("'/'"), Some("'div'"), Some("'mod'"), 
+		Some("'+'"), Some("'not'"), Some("'<>'"), Some("'<'"), Some("'<='"), Some("'>'"), 
+		Some("'>='"), Some("'and'"), Some("'or'"), Some("'xor'"), Some("'=>'"), 
+		Some("'->'"), Some("'if'"), Some("'then'"), Some("'else'"), Some("'--%PROPERTY'")
+	];
+	pub const _SYMBOLIC_NAMES: [Option<&'static str>;45]  = [
+		None, None, None, None, None, None, None, None, None, None, None, None, 
+		None, None, None, None, None, None, None, None, None, None, None, None, 
+		None, None, None, None, None, None, None, None, None, None, None, None, 
+		None, Some("PROPERTY"), Some("SL_COMMENT"), Some("BOOL"), Some("IDENT"), 
+		Some("REAL"), Some("INT"), Some("ML_COMMENT"), Some("WS")
+	];
+	lazy_static!{
+	    static ref _shared_context_cache: Arc<PredictionContextCache> = Arc::new(PredictionContextCache::new());
+		static ref VOCABULARY: Box<dyn Vocabulary> = Box::new(VocabularyImpl::new(_LITERAL_NAMES.iter(), _SYMBOLIC_NAMES.iter(), None));
+	}
+
+
+type BaseParserType<'input, I> =
+	BaseParser<'input,Kind2ParserExt<'input>, I, Kind2ParserContextType , dyn Kind2Listener<'input> + 'input >;
+
+type TokenType<'input> = <LocalTokenFactory<'input> as TokenFactory<'input>>::Tok;
+pub type LocalTokenFactory<'input> = CommonTokenFactory;
+
+pub type Kind2TreeWalker<'input,'a> =
+	ParseTreeWalker<'input, 'a, Kind2ParserContextType , dyn Kind2Listener<'input> + 'a>;
+
+/// Parser for Kind2 grammar
+pub struct Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	base:BaseParserType<'input,I>,
+	interpreter:Rc<ParserATNSimulator>,
+	_shared_context_cache: Box<PredictionContextCache>,
+    pub err_handler: Box<dyn ErrorStrategy<'input,BaseParserType<'input,I> > >,
+}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+    pub fn set_error_strategy(&mut self, strategy: Box<dyn ErrorStrategy<'input,BaseParserType<'input,I> > >) {
+        self.err_handler = strategy
+    }
+
+    pub fn with_strategy(input: I, strategy: Box<dyn ErrorStrategy<'input,BaseParserType<'input,I> > >) -> Self {
+		let interpreter = Rc::new(ParserATNSimulator::new(
+			_ATN.clone(),
+			_decision_to_DFA.clone(),
+			_shared_context_cache.clone(),
+		));
+		Self {
+			base: BaseParser::new_base_parser(
+				input,
+				Rc::clone(&interpreter),
+				Kind2ParserExt{
+					_pd: Default::default(),
+				}
+			),
+			interpreter,
+            _shared_context_cache: Box::new(PredictionContextCache::new()),
+            err_handler: strategy,
+        }
+    }
+
+}
+
+type DynStrategy<'input,I> = Box<dyn ErrorStrategy<'input,BaseParserType<'input,I>> + 'input>;
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+    pub fn with_dyn_strategy(input: I) -> Self{
+    	Self::with_strategy(input,Box::new(DefaultErrorStrategy::new()))
+    }
+}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+    pub fn new(input: I) -> Self{
+    	Self::with_strategy(input,Box::new(DefaultErrorStrategy::new()))
+    }
+}
+
+/// Trait for monomorphized trait object that corresponds to the nodes of parse tree generated for Kind2Parser
+pub trait Kind2ParserContext<'input>:
+	for<'x> Listenable<dyn Kind2Listener<'input> + 'x > + 
+	ParserRuleContext<'input, TF=LocalTokenFactory<'input>, Ctx=Kind2ParserContextType>
+{}
+
+antlr4rust::coerce_from!{ 'input : Kind2ParserContext<'input> }
+
+impl<'input> Kind2ParserContext<'input> for TerminalNode<'input,Kind2ParserContextType> {}
+impl<'input> Kind2ParserContext<'input> for ErrorNode<'input,Kind2ParserContextType> {}
+
+antlr4rust::tid! { impl<'input> TidAble<'input> for dyn Kind2ParserContext<'input> + 'input }
+
+antlr4rust::tid! { impl<'input> TidAble<'input> for dyn Kind2Listener<'input> + 'input }
+
+pub struct Kind2ParserContextType;
+antlr4rust::tid!{Kind2ParserContextType}
+
+impl<'input> ParserNodeType<'input> for Kind2ParserContextType{
+	type TF = LocalTokenFactory<'input>;
+	type Type = dyn Kind2ParserContext<'input> + 'input;
+}
+
+impl<'input, I> Deref for Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+    type Target = BaseParserType<'input,I>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.base
+    }
+}
+
+impl<'input, I> DerefMut for Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.base
+    }
+}
+
+pub struct Kind2ParserExt<'input>{
+	_pd: PhantomData<&'input str>,
+}
+
+impl<'input> Kind2ParserExt<'input>{
+}
+antlr4rust::tid! { Kind2ParserExt<'a> }
+
+impl<'input> TokenAware<'input> for Kind2ParserExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+}
+
+impl<'input,I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>> ParserRecog<'input, BaseParserType<'input,I>> for Kind2ParserExt<'input>{}
+
+impl<'input,I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>> Actions<'input, BaseParserType<'input,I>> for Kind2ParserExt<'input>{
+	fn get_grammar_file_name(&self) -> & str{ "Kind2.g4"}
+
+   	fn get_rule_names(&self) -> &[& str] {&ruleNames}
+
+   	fn get_vocabulary(&self) -> &dyn Vocabulary { &**VOCABULARY }
+	fn sempred(_localctx: Option<&(dyn Kind2ParserContext<'input> + 'input)>, rule_index: i32, pred_index: i32,
+			   recog:&mut BaseParserType<'input,I>
+	)->bool{
+		match rule_index {
+					11 => Kind2Parser::<'input,I>::expr_sempred(_localctx.and_then(|x|x.downcast_ref()), pred_index, recog),
+			_ => true
+		}
+	}
+}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	fn expr_sempred(_localctx: Option<&ExprContext<'input>>, pred_index:i32,
+						recog:&mut <Self as Deref>::Target
+		) -> bool {
+		match pred_index {
+				0=>{
+					recog.precpred(None, 9)
+				}
+				1=>{
+					recog.precpred(None, 8)
+				}
+				2=>{
+					recog.precpred(None, 6)
+				}
+				3=>{
+					recog.precpred(None, 5)
+				}
+				4=>{
+					recog.precpred(None, 4)
+				}
+				5=>{
+					recog.precpred(None, 3)
+				}
+				6=>{
+					recog.precpred(None, 2)
+				}
+			_ => true
+		}
+	}
+}
+//------------------- bodyItem ----------------
+pub type BodyItemContextAll<'input> = BodyItemContext<'input>;
+
+
+pub type BodyItemContext<'input> = BaseParserRuleContext<'input,BodyItemContextExt<'input>>;
+
+#[derive(Clone)]
+pub struct BodyItemContextExt<'input>{
+ph:PhantomData<&'input str>
+}
+
+impl<'input> Kind2ParserContext<'input> for BodyItemContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for BodyItemContext<'input>{
+		fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.enter_every_rule(self)?;
+			listener.enter_bodyItem(self);
+			Ok(())
+		}fn exit(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.exit_bodyItem(self);
+			listener.exit_every_rule(self)?;
+			Ok(())
+		}
+}
+
+impl<'input> CustomRuleContext<'input> for BodyItemContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_bodyItem }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_bodyItem }
+}
+antlr4rust::tid!{BodyItemContextExt<'a>}
+
+impl<'input> BodyItemContextExt<'input>{
+	fn new(parent: Option<Rc<dyn Kind2ParserContext<'input> + 'input > >, invoking_state: i32) -> Rc<BodyItemContextAll<'input>> {
+		Rc::new(
+			BaseParserRuleContext::new_parser_ctx(parent, invoking_state,BodyItemContextExt{
+
+				ph:PhantomData
+			}),
+		)
+	}
+}
+
+pub trait BodyItemContextAttrs<'input>: Kind2ParserContext<'input> + BorrowMut<BodyItemContextExt<'input>>{
+
+fn equation(&self) -> Option<Rc<EquationContextAll<'input>>> where Self:Sized{
+	self.child_of_type(0)
+}
+fn property(&self) -> Option<Rc<PropertyContextAll<'input>>> where Self:Sized{
+	self.child_of_type(0)
+}
+
+}
+
+impl<'input> BodyItemContextAttrs<'input> for BodyItemContext<'input>{}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	pub fn bodyItem(&mut self,)
+	-> Result<Rc<BodyItemContextAll<'input>>,ANTLRError> {
+		let mut recog = self;
+		let _parentctx = recog.ctx.take();
+		let mut _localctx = BodyItemContextExt::new(_parentctx.clone(), recog.base.get_state());
+        recog.base.enter_rule(_localctx.clone(), 0, RULE_bodyItem);
+        let mut _localctx: Rc<BodyItemContextAll> = _localctx;
+		let result: Result<(), ANTLRError> = (|| {
+
+			recog.base.set_state(26);
+			recog.err_handler.sync(&mut recog.base)?;
+			match recog.base.input.la(1) {
+			Kind2_T__3 |Kind2_IDENT 
+				=> {
+					//recog.base.enter_outer_alt(_localctx.clone(), 1)?;
+					recog.base.enter_outer_alt(None, 1)?;
+					{
+					/*InvokeRule equation*/
+					recog.base.set_state(24);
+					recog.equation()?;
+
+					}
+				}
+
+			Kind2_T__0 |Kind2_PROPERTY 
+				=> {
+					//recog.base.enter_outer_alt(_localctx.clone(), 2)?;
+					recog.base.enter_outer_alt(None, 2)?;
+					{
+					/*InvokeRule property*/
+					recog.base.set_state(25);
+					recog.property()?;
+
+					}
+				}
+
+				_ => Err(ANTLRError::NoAltError(NoViableAltError::new(&mut recog.base)))?
+			}
+			Ok(())
+		})();
+		match result {
+		Ok(_)=>{},
+        Err(e @ ANTLRError::FallThrough(_)) => return Err(e),
+		Err(ref re) => {
+				//_localctx.exception = re;
+				recog.err_handler.report_error(&mut recog.base, re);
+				recog.err_handler.recover(&mut recog.base, re)?;
+			}
+		}
+		recog.base.exit_rule()?;
+
+		Ok(_localctx)
+	}
+}
+//------------------- property ----------------
+pub type PropertyContextAll<'input> = PropertyContext<'input>;
+
+
+pub type PropertyContext<'input> = BaseParserRuleContext<'input,PropertyContextExt<'input>>;
+
+#[derive(Clone)]
+pub struct PropertyContextExt<'input>{
+ph:PhantomData<&'input str>
+}
+
+impl<'input> Kind2ParserContext<'input> for PropertyContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for PropertyContext<'input>{
+		fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.enter_every_rule(self)?;
+			listener.enter_property(self);
+			Ok(())
+		}fn exit(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.exit_property(self);
+			listener.exit_every_rule(self)?;
+			Ok(())
+		}
+}
+
+impl<'input> CustomRuleContext<'input> for PropertyContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_property }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_property }
+}
+antlr4rust::tid!{PropertyContextExt<'a>}
+
+impl<'input> PropertyContextExt<'input>{
+	fn new(parent: Option<Rc<dyn Kind2ParserContext<'input> + 'input > >, invoking_state: i32) -> Rc<PropertyContextAll<'input>> {
+		Rc::new(
+			BaseParserRuleContext::new_parser_ctx(parent, invoking_state,PropertyContextExt{
+
+				ph:PhantomData
+			}),
+		)
+	}
+}
+
+pub trait PropertyContextAttrs<'input>: Kind2ParserContext<'input> + BorrowMut<PropertyContextExt<'input>>{
+
+fn expr(&self) -> Option<Rc<ExprContextAll<'input>>> where Self:Sized{
+	self.child_of_type(0)
+}
+/// Retrieves first TerminalNode corresponding to token PROPERTY
+/// Returns `None` if there is no child corresponding to token PROPERTY
+fn PROPERTY(&self) -> Option<Rc<TerminalNode<'input,Kind2ParserContextType>>> where Self:Sized{
+	self.get_token(Kind2_PROPERTY, 0)
+}
+
+}
+
+impl<'input> PropertyContextAttrs<'input> for PropertyContext<'input>{}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	pub fn property(&mut self,)
+	-> Result<Rc<PropertyContextAll<'input>>,ANTLRError> {
+		let mut recog = self;
+		let _parentctx = recog.ctx.take();
+		let mut _localctx = PropertyContextExt::new(_parentctx.clone(), recog.base.get_state());
+        recog.base.enter_rule(_localctx.clone(), 2, RULE_property);
+        let mut _localctx: Rc<PropertyContextAll> = _localctx;
+		let result: Result<(), ANTLRError> = (|| {
+
+			recog.base.set_state(36);
+			recog.err_handler.sync(&mut recog.base)?;
+			match recog.base.input.la(1) {
+			Kind2_T__0 
+				=> {
+					//recog.base.enter_outer_alt(_localctx.clone(), 1)?;
+					recog.base.enter_outer_alt(None, 1)?;
+					{
+					recog.base.set_state(28);
+					recog.base.match_token(Kind2_T__0,&mut recog.err_handler)?;
+
+					/*InvokeRule expr*/
+					recog.base.set_state(29);
+					recog.expr_rec(0)?;
+
+					recog.base.set_state(30);
+					recog.base.match_token(Kind2_T__1,&mut recog.err_handler)?;
+
+					}
+				}
+
+			Kind2_PROPERTY 
+				=> {
+					//recog.base.enter_outer_alt(_localctx.clone(), 2)?;
+					recog.base.enter_outer_alt(None, 2)?;
+					{
+					recog.base.set_state(32);
+					recog.base.match_token(Kind2_PROPERTY,&mut recog.err_handler)?;
+
+					/*InvokeRule expr*/
+					recog.base.set_state(33);
+					recog.expr_rec(0)?;
+
+					recog.base.set_state(34);
+					recog.base.match_token(Kind2_T__1,&mut recog.err_handler)?;
+
+					}
+				}
+
+				_ => Err(ANTLRError::NoAltError(NoViableAltError::new(&mut recog.base)))?
+			}
+			Ok(())
+		})();
+		match result {
+		Ok(_)=>{},
+        Err(e @ ANTLRError::FallThrough(_)) => return Err(e),
+		Err(ref re) => {
+				//_localctx.exception = re;
+				recog.err_handler.report_error(&mut recog.base, re);
+				recog.err_handler.recover(&mut recog.base, re)?;
+			}
+		}
+		recog.base.exit_rule()?;
+
+		Ok(_localctx)
+	}
+}
+//------------------- program ----------------
+pub type ProgramContextAll<'input> = ProgramContext<'input>;
+
+
+pub type ProgramContext<'input> = BaseParserRuleContext<'input,ProgramContextExt<'input>>;
+
+#[derive(Clone)]
+pub struct ProgramContextExt<'input>{
+ph:PhantomData<&'input str>
+}
+
+impl<'input> Kind2ParserContext<'input> for ProgramContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for ProgramContext<'input>{
+		fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.enter_every_rule(self)?;
+			listener.enter_program(self);
+			Ok(())
+		}fn exit(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.exit_program(self);
+			listener.exit_every_rule(self)?;
+			Ok(())
+		}
+}
+
+impl<'input> CustomRuleContext<'input> for ProgramContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_program }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_program }
+}
+antlr4rust::tid!{ProgramContextExt<'a>}
+
+impl<'input> ProgramContextExt<'input>{
+	fn new(parent: Option<Rc<dyn Kind2ParserContext<'input> + 'input > >, invoking_state: i32) -> Rc<ProgramContextAll<'input>> {
+		Rc::new(
+			BaseParserRuleContext::new_parser_ctx(parent, invoking_state,ProgramContextExt{
+
+				ph:PhantomData
+			}),
+		)
+	}
+}
+
+pub trait ProgramContextAttrs<'input>: Kind2ParserContext<'input> + BorrowMut<ProgramContextExt<'input>>{
+
+/// Retrieves first TerminalNode corresponding to token EOF
+/// Returns `None` if there is no child corresponding to token EOF
+fn EOF(&self) -> Option<Rc<TerminalNode<'input,Kind2ParserContextType>>> where Self:Sized{
+	self.get_token(Kind2_EOF, 0)
+}
+fn declaration_all(&self) ->  Vec<Rc<DeclarationContextAll<'input>>> where Self:Sized{
+	self.children_of_type()
+}
+fn declaration(&self, i: usize) -> Option<Rc<DeclarationContextAll<'input>>> where Self:Sized{
+	self.child_of_type(i)
+}
+
+}
+
+impl<'input> ProgramContextAttrs<'input> for ProgramContext<'input>{}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	pub fn program(&mut self,)
+	-> Result<Rc<ProgramContextAll<'input>>,ANTLRError> {
+		let mut recog = self;
+		let _parentctx = recog.ctx.take();
+		let mut _localctx = ProgramContextExt::new(_parentctx.clone(), recog.base.get_state());
+        recog.base.enter_rule(_localctx.clone(), 4, RULE_program);
+        let mut _localctx: Rc<ProgramContextAll> = _localctx;
+		let mut _la: i32 = -1;
+		let result: Result<(), ANTLRError> = (|| {
+
+			//recog.base.enter_outer_alt(_localctx.clone(), 1)?;
+			recog.base.enter_outer_alt(None, 1)?;
+			{
+			recog.base.set_state(41);
+			recog.err_handler.sync(&mut recog.base)?;
+			_la = recog.base.input.la(1);
+			while _la==Kind2_T__2 {
+				{
+				{
+				/*InvokeRule declaration*/
+				recog.base.set_state(38);
+				recog.declaration()?;
+
+				}
+				}
+				recog.base.set_state(43);
+				recog.err_handler.sync(&mut recog.base)?;
+				_la = recog.base.input.la(1);
+			}
+			recog.base.set_state(44);
+			recog.base.match_token(Kind2_EOF,&mut recog.err_handler)?;
+
+			}
+			Ok(())
+		})();
+		match result {
+		Ok(_)=>{},
+        Err(e @ ANTLRError::FallThrough(_)) => return Err(e),
+		Err(ref re) => {
+				//_localctx.exception = re;
+				recog.err_handler.report_error(&mut recog.base, re);
+				recog.err_handler.recover(&mut recog.base, re)?;
+			}
+		}
+		recog.base.exit_rule()?;
+
+		Ok(_localctx)
+	}
+}
+//------------------- declaration ----------------
+pub type DeclarationContextAll<'input> = DeclarationContext<'input>;
+
+
+pub type DeclarationContext<'input> = BaseParserRuleContext<'input,DeclarationContextExt<'input>>;
+
+#[derive(Clone)]
+pub struct DeclarationContextExt<'input>{
+ph:PhantomData<&'input str>
+}
+
+impl<'input> Kind2ParserContext<'input> for DeclarationContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for DeclarationContext<'input>{
+		fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.enter_every_rule(self)?;
+			listener.enter_declaration(self);
+			Ok(())
+		}fn exit(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.exit_declaration(self);
+			listener.exit_every_rule(self)?;
+			Ok(())
+		}
+}
+
+impl<'input> CustomRuleContext<'input> for DeclarationContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_declaration }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_declaration }
+}
+antlr4rust::tid!{DeclarationContextExt<'a>}
+
+impl<'input> DeclarationContextExt<'input>{
+	fn new(parent: Option<Rc<dyn Kind2ParserContext<'input> + 'input > >, invoking_state: i32) -> Rc<DeclarationContextAll<'input>> {
+		Rc::new(
+			BaseParserRuleContext::new_parser_ctx(parent, invoking_state,DeclarationContextExt{
+
+				ph:PhantomData
+			}),
+		)
+	}
+}
+
+pub trait DeclarationContextAttrs<'input>: Kind2ParserContext<'input> + BorrowMut<DeclarationContextExt<'input>>{
+
+fn nodeDecl(&self) -> Option<Rc<NodeDeclContextAll<'input>>> where Self:Sized{
+	self.child_of_type(0)
+}
+
+}
+
+impl<'input> DeclarationContextAttrs<'input> for DeclarationContext<'input>{}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	pub fn declaration(&mut self,)
+	-> Result<Rc<DeclarationContextAll<'input>>,ANTLRError> {
+		let mut recog = self;
+		let _parentctx = recog.ctx.take();
+		let mut _localctx = DeclarationContextExt::new(_parentctx.clone(), recog.base.get_state());
+        recog.base.enter_rule(_localctx.clone(), 6, RULE_declaration);
+        let mut _localctx: Rc<DeclarationContextAll> = _localctx;
+		let result: Result<(), ANTLRError> = (|| {
+
+			//recog.base.enter_outer_alt(_localctx.clone(), 1)?;
+			recog.base.enter_outer_alt(None, 1)?;
+			{
+			/*InvokeRule nodeDecl*/
+			recog.base.set_state(46);
+			recog.nodeDecl()?;
+
+			}
+			Ok(())
+		})();
+		match result {
+		Ok(_)=>{},
+        Err(e @ ANTLRError::FallThrough(_)) => return Err(e),
+		Err(ref re) => {
+				//_localctx.exception = re;
+				recog.err_handler.report_error(&mut recog.base, re);
+				recog.err_handler.recover(&mut recog.base, re)?;
+			}
+		}
+		recog.base.exit_rule()?;
+
+		Ok(_localctx)
+	}
+}
+//------------------- nodeDecl ----------------
+pub type NodeDeclContextAll<'input> = NodeDeclContext<'input>;
+
+
+pub type NodeDeclContext<'input> = BaseParserRuleContext<'input,NodeDeclContextExt<'input>>;
+
+#[derive(Clone)]
+pub struct NodeDeclContextExt<'input>{
+	pub name: Option<TokenType<'input>>,
+	pub inputs: Option<Rc<ParamListContextAll<'input>>>,
+	pub outputs: Option<Rc<ParamListContextAll<'input>>>,
+ph:PhantomData<&'input str>
+}
+
+impl<'input> Kind2ParserContext<'input> for NodeDeclContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for NodeDeclContext<'input>{
+		fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.enter_every_rule(self)?;
+			listener.enter_nodeDecl(self);
+			Ok(())
+		}fn exit(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.exit_nodeDecl(self);
+			listener.exit_every_rule(self)?;
+			Ok(())
+		}
+}
+
+impl<'input> CustomRuleContext<'input> for NodeDeclContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_nodeDecl }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_nodeDecl }
+}
+antlr4rust::tid!{NodeDeclContextExt<'a>}
+
+impl<'input> NodeDeclContextExt<'input>{
+	fn new(parent: Option<Rc<dyn Kind2ParserContext<'input> + 'input > >, invoking_state: i32) -> Rc<NodeDeclContextAll<'input>> {
+		Rc::new(
+			BaseParserRuleContext::new_parser_ctx(parent, invoking_state,NodeDeclContextExt{
+				name: None, 
+				inputs: None, outputs: None, 
+
+				ph:PhantomData
+			}),
+		)
+	}
+}
+
+pub trait NodeDeclContextAttrs<'input>: Kind2ParserContext<'input> + BorrowMut<NodeDeclContextExt<'input>>{
+
+/// Retrieves first TerminalNode corresponding to token IDENT
+/// Returns `None` if there is no child corresponding to token IDENT
+fn IDENT(&self) -> Option<Rc<TerminalNode<'input,Kind2ParserContextType>>> where Self:Sized{
+	self.get_token(Kind2_IDENT, 0)
+}
+fn paramList_all(&self) ->  Vec<Rc<ParamListContextAll<'input>>> where Self:Sized{
+	self.children_of_type()
+}
+fn paramList(&self, i: usize) -> Option<Rc<ParamListContextAll<'input>>> where Self:Sized{
+	self.child_of_type(i)
+}
+fn localDecls(&self) -> Option<Rc<LocalDeclsContextAll<'input>>> where Self:Sized{
+	self.child_of_type(0)
+}
+fn bodyItem_all(&self) ->  Vec<Rc<BodyItemContextAll<'input>>> where Self:Sized{
+	self.children_of_type()
+}
+fn bodyItem(&self, i: usize) -> Option<Rc<BodyItemContextAll<'input>>> where Self:Sized{
+	self.child_of_type(i)
+}
+
+}
+
+impl<'input> NodeDeclContextAttrs<'input> for NodeDeclContext<'input>{}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	pub fn nodeDecl(&mut self,)
+	-> Result<Rc<NodeDeclContextAll<'input>>,ANTLRError> {
+		let mut recog = self;
+		let _parentctx = recog.ctx.take();
+		let mut _localctx = NodeDeclContextExt::new(_parentctx.clone(), recog.base.get_state());
+        recog.base.enter_rule(_localctx.clone(), 8, RULE_nodeDecl);
+        let mut _localctx: Rc<NodeDeclContextAll> = _localctx;
+		let mut _la: i32 = -1;
+		let result: Result<(), ANTLRError> = (|| {
+
+			//recog.base.enter_outer_alt(_localctx.clone(), 1)?;
+			recog.base.enter_outer_alt(None, 1)?;
+			{
+			recog.base.set_state(48);
+			recog.base.match_token(Kind2_T__2,&mut recog.err_handler)?;
+
+			recog.base.set_state(49);
+			let tmp = recog.base.match_token(Kind2_IDENT,&mut recog.err_handler)?;
+			// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+			(unsafe { cast_mut::<NodeDeclContext >(&mut _localctx) }).name = Some(tmp.clone());
+			  
+
+			recog.base.set_state(50);
+			recog.base.match_token(Kind2_T__3,&mut recog.err_handler)?;
+
+			recog.base.set_state(52);
+			recog.err_handler.sync(&mut recog.base)?;
+			_la = recog.base.input.la(1);
+			if _la==Kind2_IDENT {
+				{
+				/*InvokeRule paramList*/
+				recog.base.set_state(51);
+				let tmp = recog.paramList()?;
+				// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+				(unsafe { cast_mut::<NodeDeclContext >(&mut _localctx) }).inputs = Some(tmp.clone());
+				  
+
+				}
+			}
+
+			recog.base.set_state(54);
+			recog.base.match_token(Kind2_T__4,&mut recog.err_handler)?;
+
+			recog.base.set_state(55);
+			recog.base.match_token(Kind2_T__5,&mut recog.err_handler)?;
+
+			recog.base.set_state(56);
+			recog.base.match_token(Kind2_T__3,&mut recog.err_handler)?;
+
+			/*InvokeRule paramList*/
+			recog.base.set_state(57);
+			let tmp = recog.paramList()?;
+			// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+			(unsafe { cast_mut::<NodeDeclContext >(&mut _localctx) }).outputs = Some(tmp.clone());
+			  
+
+			recog.base.set_state(58);
+			recog.base.match_token(Kind2_T__4,&mut recog.err_handler)?;
+
+			recog.base.set_state(60);
+			recog.err_handler.sync(&mut recog.base)?;
+			_la = recog.base.input.la(1);
+			if _la==Kind2_T__1 {
+				{
+				recog.base.set_state(59);
+				recog.base.match_token(Kind2_T__1,&mut recog.err_handler)?;
+
+				}
+			}
+
+			recog.base.set_state(63);
+			recog.err_handler.sync(&mut recog.base)?;
+			_la = recog.base.input.la(1);
+			if _la==Kind2_T__10 {
+				{
+				/*InvokeRule localDecls*/
+				recog.base.set_state(62);
+				recog.localDecls()?;
+
+				}
+			}
+
+			recog.base.set_state(65);
+			recog.base.match_token(Kind2_T__6,&mut recog.err_handler)?;
+
+			recog.base.set_state(69);
+			recog.err_handler.sync(&mut recog.base)?;
+			_la = recog.base.input.la(1);
+			while _la==Kind2_T__0 || _la==Kind2_T__3 || _la==Kind2_PROPERTY || _la==Kind2_IDENT {
+				{
+				{
+				/*InvokeRule bodyItem*/
+				recog.base.set_state(66);
+				recog.bodyItem()?;
+
+				}
+				}
+				recog.base.set_state(71);
+				recog.err_handler.sync(&mut recog.base)?;
+				_la = recog.base.input.la(1);
+			}
+			recog.base.set_state(72);
+			recog.base.match_token(Kind2_T__7,&mut recog.err_handler)?;
+
+			recog.base.set_state(74);
+			recog.err_handler.sync(&mut recog.base)?;
+			_la = recog.base.input.la(1);
+			if _la==Kind2_T__1 {
+				{
+				recog.base.set_state(73);
+				recog.base.match_token(Kind2_T__1,&mut recog.err_handler)?;
+
+				}
+			}
+
+			}
+			Ok(())
+		})();
+		match result {
+		Ok(_)=>{},
+        Err(e @ ANTLRError::FallThrough(_)) => return Err(e),
+		Err(ref re) => {
+				//_localctx.exception = re;
+				recog.err_handler.report_error(&mut recog.base, re);
+				recog.err_handler.recover(&mut recog.base, re)?;
+			}
+		}
+		recog.base.exit_rule()?;
+
+		Ok(_localctx)
+	}
+}
+//------------------- paramList ----------------
+pub type ParamListContextAll<'input> = ParamListContext<'input>;
+
+
+pub type ParamListContext<'input> = BaseParserRuleContext<'input,ParamListContextExt<'input>>;
+
+#[derive(Clone)]
+pub struct ParamListContextExt<'input>{
+ph:PhantomData<&'input str>
+}
+
+impl<'input> Kind2ParserContext<'input> for ParamListContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for ParamListContext<'input>{
+		fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.enter_every_rule(self)?;
+			listener.enter_paramList(self);
+			Ok(())
+		}fn exit(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.exit_paramList(self);
+			listener.exit_every_rule(self)?;
+			Ok(())
+		}
+}
+
+impl<'input> CustomRuleContext<'input> for ParamListContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_paramList }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_paramList }
+}
+antlr4rust::tid!{ParamListContextExt<'a>}
+
+impl<'input> ParamListContextExt<'input>{
+	fn new(parent: Option<Rc<dyn Kind2ParserContext<'input> + 'input > >, invoking_state: i32) -> Rc<ParamListContextAll<'input>> {
+		Rc::new(
+			BaseParserRuleContext::new_parser_ctx(parent, invoking_state,ParamListContextExt{
+
+				ph:PhantomData
+			}),
+		)
+	}
+}
+
+pub trait ParamListContextAttrs<'input>: Kind2ParserContext<'input> + BorrowMut<ParamListContextExt<'input>>{
+
+fn paramGroup_all(&self) ->  Vec<Rc<ParamGroupContextAll<'input>>> where Self:Sized{
+	self.children_of_type()
+}
+fn paramGroup(&self, i: usize) -> Option<Rc<ParamGroupContextAll<'input>>> where Self:Sized{
+	self.child_of_type(i)
+}
+
+}
+
+impl<'input> ParamListContextAttrs<'input> for ParamListContext<'input>{}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	pub fn paramList(&mut self,)
+	-> Result<Rc<ParamListContextAll<'input>>,ANTLRError> {
+		let mut recog = self;
+		let _parentctx = recog.ctx.take();
+		let mut _localctx = ParamListContextExt::new(_parentctx.clone(), recog.base.get_state());
+        recog.base.enter_rule(_localctx.clone(), 10, RULE_paramList);
+        let mut _localctx: Rc<ParamListContextAll> = _localctx;
+		let mut _la: i32 = -1;
+		let result: Result<(), ANTLRError> = (|| {
+
+			let mut _alt: i32;
+			//recog.base.enter_outer_alt(_localctx.clone(), 1)?;
+			recog.base.enter_outer_alt(None, 1)?;
+			{
+			/*InvokeRule paramGroup*/
+			recog.base.set_state(76);
+			recog.paramGroup()?;
+
+			recog.base.set_state(81);
+			recog.err_handler.sync(&mut recog.base)?;
+			_alt = recog.interpreter.adaptive_predict(8,&mut recog.base)?;
+			while { _alt!=2 && _alt!=INVALID_ALT } {
+				if _alt==1 {
+					{
+					{
+					recog.base.set_state(77);
+					recog.base.match_token(Kind2_T__1,&mut recog.err_handler)?;
+
+					/*InvokeRule paramGroup*/
+					recog.base.set_state(78);
+					recog.paramGroup()?;
+
+					}
+					} 
+				}
+				recog.base.set_state(83);
+				recog.err_handler.sync(&mut recog.base)?;
+				_alt = recog.interpreter.adaptive_predict(8,&mut recog.base)?;
+			}
+			recog.base.set_state(85);
+			recog.err_handler.sync(&mut recog.base)?;
+			_la = recog.base.input.la(1);
+			if _la==Kind2_T__1 {
+				{
+				recog.base.set_state(84);
+				recog.base.match_token(Kind2_T__1,&mut recog.err_handler)?;
+
+				}
+			}
+
+			}
+			Ok(())
+		})();
+		match result {
+		Ok(_)=>{},
+        Err(e @ ANTLRError::FallThrough(_)) => return Err(e),
+		Err(ref re) => {
+				//_localctx.exception = re;
+				recog.err_handler.report_error(&mut recog.base, re);
+				recog.err_handler.recover(&mut recog.base, re)?;
+			}
+		}
+		recog.base.exit_rule()?;
+
+		Ok(_localctx)
+	}
+}
+//------------------- paramGroup ----------------
+pub type ParamGroupContextAll<'input> = ParamGroupContext<'input>;
+
+
+pub type ParamGroupContext<'input> = BaseParserRuleContext<'input,ParamGroupContextExt<'input>>;
+
+#[derive(Clone)]
+pub struct ParamGroupContextExt<'input>{
+ph:PhantomData<&'input str>
+}
+
+impl<'input> Kind2ParserContext<'input> for ParamGroupContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for ParamGroupContext<'input>{
+		fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.enter_every_rule(self)?;
+			listener.enter_paramGroup(self);
+			Ok(())
+		}fn exit(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.exit_paramGroup(self);
+			listener.exit_every_rule(self)?;
+			Ok(())
+		}
+}
+
+impl<'input> CustomRuleContext<'input> for ParamGroupContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_paramGroup }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_paramGroup }
+}
+antlr4rust::tid!{ParamGroupContextExt<'a>}
+
+impl<'input> ParamGroupContextExt<'input>{
+	fn new(parent: Option<Rc<dyn Kind2ParserContext<'input> + 'input > >, invoking_state: i32) -> Rc<ParamGroupContextAll<'input>> {
+		Rc::new(
+			BaseParserRuleContext::new_parser_ctx(parent, invoking_state,ParamGroupContextExt{
+
+				ph:PhantomData
+			}),
+		)
+	}
+}
+
+pub trait ParamGroupContextAttrs<'input>: Kind2ParserContext<'input> + BorrowMut<ParamGroupContextExt<'input>>{
+
+/// Retrieves all `TerminalNode`s corresponding to token IDENT in current rule
+fn IDENT_all(&self) -> Vec<Rc<TerminalNode<'input,Kind2ParserContextType>>>  where Self:Sized{
+	self.children_of_type()
+}
+/// Retrieves 'i's TerminalNode corresponding to token IDENT, starting from 0.
+/// Returns `None` if number of children corresponding to token IDENT is less or equal than `i`.
+fn IDENT(&self, i: usize) -> Option<Rc<TerminalNode<'input,Kind2ParserContextType>>> where Self:Sized{
+	self.get_token(Kind2_IDENT, i)
+}
+fn typeName(&self) -> Option<Rc<TypeNameContextAll<'input>>> where Self:Sized{
+	self.child_of_type(0)
+}
+
+}
+
+impl<'input> ParamGroupContextAttrs<'input> for ParamGroupContext<'input>{}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	pub fn paramGroup(&mut self,)
+	-> Result<Rc<ParamGroupContextAll<'input>>,ANTLRError> {
+		let mut recog = self;
+		let _parentctx = recog.ctx.take();
+		let mut _localctx = ParamGroupContextExt::new(_parentctx.clone(), recog.base.get_state());
+        recog.base.enter_rule(_localctx.clone(), 12, RULE_paramGroup);
+        let mut _localctx: Rc<ParamGroupContextAll> = _localctx;
+		let mut _la: i32 = -1;
+		let result: Result<(), ANTLRError> = (|| {
+
+			//recog.base.enter_outer_alt(_localctx.clone(), 1)?;
+			recog.base.enter_outer_alt(None, 1)?;
+			{
+			recog.base.set_state(87);
+			recog.base.match_token(Kind2_IDENT,&mut recog.err_handler)?;
+
+			recog.base.set_state(92);
+			recog.err_handler.sync(&mut recog.base)?;
+			_la = recog.base.input.la(1);
+			while _la==Kind2_T__8 {
+				{
+				{
+				recog.base.set_state(88);
+				recog.base.match_token(Kind2_T__8,&mut recog.err_handler)?;
+
+				recog.base.set_state(89);
+				recog.base.match_token(Kind2_IDENT,&mut recog.err_handler)?;
+
+				}
+				}
+				recog.base.set_state(94);
+				recog.err_handler.sync(&mut recog.base)?;
+				_la = recog.base.input.la(1);
+			}
+			recog.base.set_state(95);
+			recog.base.match_token(Kind2_T__9,&mut recog.err_handler)?;
+
+			/*InvokeRule typeName*/
+			recog.base.set_state(96);
+			recog.typeName()?;
+
+			}
+			Ok(())
+		})();
+		match result {
+		Ok(_)=>{},
+        Err(e @ ANTLRError::FallThrough(_)) => return Err(e),
+		Err(ref re) => {
+				//_localctx.exception = re;
+				recog.err_handler.report_error(&mut recog.base, re);
+				recog.err_handler.recover(&mut recog.base, re)?;
+			}
+		}
+		recog.base.exit_rule()?;
+
+		Ok(_localctx)
+	}
+}
+//------------------- localDecls ----------------
+pub type LocalDeclsContextAll<'input> = LocalDeclsContext<'input>;
+
+
+pub type LocalDeclsContext<'input> = BaseParserRuleContext<'input,LocalDeclsContextExt<'input>>;
+
+#[derive(Clone)]
+pub struct LocalDeclsContextExt<'input>{
+ph:PhantomData<&'input str>
+}
+
+impl<'input> Kind2ParserContext<'input> for LocalDeclsContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for LocalDeclsContext<'input>{
+		fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.enter_every_rule(self)?;
+			listener.enter_localDecls(self);
+			Ok(())
+		}fn exit(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.exit_localDecls(self);
+			listener.exit_every_rule(self)?;
+			Ok(())
+		}
+}
+
+impl<'input> CustomRuleContext<'input> for LocalDeclsContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_localDecls }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_localDecls }
+}
+antlr4rust::tid!{LocalDeclsContextExt<'a>}
+
+impl<'input> LocalDeclsContextExt<'input>{
+	fn new(parent: Option<Rc<dyn Kind2ParserContext<'input> + 'input > >, invoking_state: i32) -> Rc<LocalDeclsContextAll<'input>> {
+		Rc::new(
+			BaseParserRuleContext::new_parser_ctx(parent, invoking_state,LocalDeclsContextExt{
+
+				ph:PhantomData
+			}),
+		)
+	}
+}
+
+pub trait LocalDeclsContextAttrs<'input>: Kind2ParserContext<'input> + BorrowMut<LocalDeclsContextExt<'input>>{
+
+fn paramGroup_all(&self) ->  Vec<Rc<ParamGroupContextAll<'input>>> where Self:Sized{
+	self.children_of_type()
+}
+fn paramGroup(&self, i: usize) -> Option<Rc<ParamGroupContextAll<'input>>> where Self:Sized{
+	self.child_of_type(i)
+}
+
+}
+
+impl<'input> LocalDeclsContextAttrs<'input> for LocalDeclsContext<'input>{}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	pub fn localDecls(&mut self,)
+	-> Result<Rc<LocalDeclsContextAll<'input>>,ANTLRError> {
+		let mut recog = self;
+		let _parentctx = recog.ctx.take();
+		let mut _localctx = LocalDeclsContextExt::new(_parentctx.clone(), recog.base.get_state());
+        recog.base.enter_rule(_localctx.clone(), 14, RULE_localDecls);
+        let mut _localctx: Rc<LocalDeclsContextAll> = _localctx;
+		let mut _la: i32 = -1;
+		let result: Result<(), ANTLRError> = (|| {
+
+			//recog.base.enter_outer_alt(_localctx.clone(), 1)?;
+			recog.base.enter_outer_alt(None, 1)?;
+			{
+			recog.base.set_state(98);
+			recog.base.match_token(Kind2_T__10,&mut recog.err_handler)?;
+
+			recog.base.set_state(102); 
+			recog.err_handler.sync(&mut recog.base)?;
+			_la = recog.base.input.la(1);
+			loop {
+				{
+				{
+				/*InvokeRule paramGroup*/
+				recog.base.set_state(99);
+				recog.paramGroup()?;
+
+				recog.base.set_state(100);
+				recog.base.match_token(Kind2_T__1,&mut recog.err_handler)?;
+
+				}
+				}
+				recog.base.set_state(104); 
+				recog.err_handler.sync(&mut recog.base)?;
+				_la = recog.base.input.la(1);
+				if !(_la==Kind2_IDENT) {break}
+			}
+			}
+			Ok(())
+		})();
+		match result {
+		Ok(_)=>{},
+        Err(e @ ANTLRError::FallThrough(_)) => return Err(e),
+		Err(ref re) => {
+				//_localctx.exception = re;
+				recog.err_handler.report_error(&mut recog.base, re);
+				recog.err_handler.recover(&mut recog.base, re)?;
+			}
+		}
+		recog.base.exit_rule()?;
+
+		Ok(_localctx)
+	}
+}
+//------------------- typeName ----------------
+pub type TypeNameContextAll<'input> = TypeNameContext<'input>;
+
+
+pub type TypeNameContext<'input> = BaseParserRuleContext<'input,TypeNameContextExt<'input>>;
+
+#[derive(Clone)]
+pub struct TypeNameContextExt<'input>{
+ph:PhantomData<&'input str>
+}
+
+impl<'input> Kind2ParserContext<'input> for TypeNameContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for TypeNameContext<'input>{
+		fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.enter_every_rule(self)?;
+			listener.enter_typeName(self);
+			Ok(())
+		}fn exit(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.exit_typeName(self);
+			listener.exit_every_rule(self)?;
+			Ok(())
+		}
+}
+
+impl<'input> CustomRuleContext<'input> for TypeNameContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_typeName }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_typeName }
+}
+antlr4rust::tid!{TypeNameContextExt<'a>}
+
+impl<'input> TypeNameContextExt<'input>{
+	fn new(parent: Option<Rc<dyn Kind2ParserContext<'input> + 'input > >, invoking_state: i32) -> Rc<TypeNameContextAll<'input>> {
+		Rc::new(
+			BaseParserRuleContext::new_parser_ctx(parent, invoking_state,TypeNameContextExt{
+
+				ph:PhantomData
+			}),
+		)
+	}
+}
+
+pub trait TypeNameContextAttrs<'input>: Kind2ParserContext<'input> + BorrowMut<TypeNameContextExt<'input>>{
+
+
+}
+
+impl<'input> TypeNameContextAttrs<'input> for TypeNameContext<'input>{}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	pub fn typeName(&mut self,)
+	-> Result<Rc<TypeNameContextAll<'input>>,ANTLRError> {
+		let mut recog = self;
+		let _parentctx = recog.ctx.take();
+		let mut _localctx = TypeNameContextExt::new(_parentctx.clone(), recog.base.get_state());
+        recog.base.enter_rule(_localctx.clone(), 16, RULE_typeName);
+        let mut _localctx: Rc<TypeNameContextAll> = _localctx;
+		let mut _la: i32 = -1;
+		let result: Result<(), ANTLRError> = (|| {
+
+			//recog.base.enter_outer_alt(_localctx.clone(), 1)?;
+			recog.base.enter_outer_alt(None, 1)?;
+			{
+			recog.base.set_state(106);
+			_la = recog.base.input.la(1);
+			if { !((((_la) & !0x3f) == 0 && ((1usize << _la) & 28672) != 0)) } {
+				recog.err_handler.recover_inline(&mut recog.base)?;
+
+			}
+			else {
+				if  recog.base.input.la(1)==TOKEN_EOF { recog.base.matched_eof = true };
+				recog.err_handler.report_match(&mut recog.base);
+				recog.base.consume(&mut recog.err_handler);
+			}
+			}
+			Ok(())
+		})();
+		match result {
+		Ok(_)=>{},
+        Err(e @ ANTLRError::FallThrough(_)) => return Err(e),
+		Err(ref re) => {
+				//_localctx.exception = re;
+				recog.err_handler.report_error(&mut recog.base, re);
+				recog.err_handler.recover(&mut recog.base, re)?;
+			}
+		}
+		recog.base.exit_rule()?;
+
+		Ok(_localctx)
+	}
+}
+//------------------- equation ----------------
+pub type EquationContextAll<'input> = EquationContext<'input>;
+
+
+pub type EquationContext<'input> = BaseParserRuleContext<'input,EquationContextExt<'input>>;
+
+#[derive(Clone)]
+pub struct EquationContextExt<'input>{
+ph:PhantomData<&'input str>
+}
+
+impl<'input> Kind2ParserContext<'input> for EquationContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for EquationContext<'input>{
+		fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.enter_every_rule(self)?;
+			listener.enter_equation(self);
+			Ok(())
+		}fn exit(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.exit_equation(self);
+			listener.exit_every_rule(self)?;
+			Ok(())
+		}
+}
+
+impl<'input> CustomRuleContext<'input> for EquationContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_equation }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_equation }
+}
+antlr4rust::tid!{EquationContextExt<'a>}
+
+impl<'input> EquationContextExt<'input>{
+	fn new(parent: Option<Rc<dyn Kind2ParserContext<'input> + 'input > >, invoking_state: i32) -> Rc<EquationContextAll<'input>> {
+		Rc::new(
+			BaseParserRuleContext::new_parser_ctx(parent, invoking_state,EquationContextExt{
+
+				ph:PhantomData
+			}),
+		)
+	}
+}
+
+pub trait EquationContextAttrs<'input>: Kind2ParserContext<'input> + BorrowMut<EquationContextExt<'input>>{
+
+fn lhs(&self) -> Option<Rc<LhsContextAll<'input>>> where Self:Sized{
+	self.child_of_type(0)
+}
+fn expr(&self) -> Option<Rc<ExprContextAll<'input>>> where Self:Sized{
+	self.child_of_type(0)
+}
+
+}
+
+impl<'input> EquationContextAttrs<'input> for EquationContext<'input>{}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	pub fn equation(&mut self,)
+	-> Result<Rc<EquationContextAll<'input>>,ANTLRError> {
+		let mut recog = self;
+		let _parentctx = recog.ctx.take();
+		let mut _localctx = EquationContextExt::new(_parentctx.clone(), recog.base.get_state());
+        recog.base.enter_rule(_localctx.clone(), 18, RULE_equation);
+        let mut _localctx: Rc<EquationContextAll> = _localctx;
+		let result: Result<(), ANTLRError> = (|| {
+
+			//recog.base.enter_outer_alt(_localctx.clone(), 1)?;
+			recog.base.enter_outer_alt(None, 1)?;
+			{
+			/*InvokeRule lhs*/
+			recog.base.set_state(108);
+			recog.lhs()?;
+
+			recog.base.set_state(109);
+			recog.base.match_token(Kind2_T__14,&mut recog.err_handler)?;
+
+			/*InvokeRule expr*/
+			recog.base.set_state(110);
+			recog.expr_rec(0)?;
+
+			recog.base.set_state(111);
+			recog.base.match_token(Kind2_T__1,&mut recog.err_handler)?;
+
+			}
+			Ok(())
+		})();
+		match result {
+		Ok(_)=>{},
+        Err(e @ ANTLRError::FallThrough(_)) => return Err(e),
+		Err(ref re) => {
+				//_localctx.exception = re;
+				recog.err_handler.report_error(&mut recog.base, re);
+				recog.err_handler.recover(&mut recog.base, re)?;
+			}
+		}
+		recog.base.exit_rule()?;
+
+		Ok(_localctx)
+	}
+}
+//------------------- lhs ----------------
+pub type LhsContextAll<'input> = LhsContext<'input>;
+
+
+pub type LhsContext<'input> = BaseParserRuleContext<'input,LhsContextExt<'input>>;
+
+#[derive(Clone)]
+pub struct LhsContextExt<'input>{
+ph:PhantomData<&'input str>
+}
+
+impl<'input> Kind2ParserContext<'input> for LhsContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for LhsContext<'input>{
+		fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.enter_every_rule(self)?;
+			listener.enter_lhs(self);
+			Ok(())
+		}fn exit(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+			listener.exit_lhs(self);
+			listener.exit_every_rule(self)?;
+			Ok(())
+		}
+}
+
+impl<'input> CustomRuleContext<'input> for LhsContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_lhs }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_lhs }
+}
+antlr4rust::tid!{LhsContextExt<'a>}
+
+impl<'input> LhsContextExt<'input>{
+	fn new(parent: Option<Rc<dyn Kind2ParserContext<'input> + 'input > >, invoking_state: i32) -> Rc<LhsContextAll<'input>> {
+		Rc::new(
+			BaseParserRuleContext::new_parser_ctx(parent, invoking_state,LhsContextExt{
+
+				ph:PhantomData
+			}),
+		)
+	}
+}
+
+pub trait LhsContextAttrs<'input>: Kind2ParserContext<'input> + BorrowMut<LhsContextExt<'input>>{
+
+/// Retrieves all `TerminalNode`s corresponding to token IDENT in current rule
+fn IDENT_all(&self) -> Vec<Rc<TerminalNode<'input,Kind2ParserContextType>>>  where Self:Sized{
+	self.children_of_type()
+}
+/// Retrieves 'i's TerminalNode corresponding to token IDENT, starting from 0.
+/// Returns `None` if number of children corresponding to token IDENT is less or equal than `i`.
+fn IDENT(&self, i: usize) -> Option<Rc<TerminalNode<'input,Kind2ParserContextType>>> where Self:Sized{
+	self.get_token(Kind2_IDENT, i)
+}
+
+}
+
+impl<'input> LhsContextAttrs<'input> for LhsContext<'input>{}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	pub fn lhs(&mut self,)
+	-> Result<Rc<LhsContextAll<'input>>,ANTLRError> {
+		let mut recog = self;
+		let _parentctx = recog.ctx.take();
+		let mut _localctx = LhsContextExt::new(_parentctx.clone(), recog.base.get_state());
+        recog.base.enter_rule(_localctx.clone(), 20, RULE_lhs);
+        let mut _localctx: Rc<LhsContextAll> = _localctx;
+		let mut _la: i32 = -1;
+		let result: Result<(), ANTLRError> = (|| {
+
+			recog.base.set_state(131);
+			recog.err_handler.sync(&mut recog.base)?;
+			match recog.base.input.la(1) {
+			Kind2_IDENT 
+				=> {
+					//recog.base.enter_outer_alt(_localctx.clone(), 1)?;
+					recog.base.enter_outer_alt(None, 1)?;
+					{
+					recog.base.set_state(113);
+					recog.base.match_token(Kind2_IDENT,&mut recog.err_handler)?;
+
+					recog.base.set_state(118);
+					recog.err_handler.sync(&mut recog.base)?;
+					_la = recog.base.input.la(1);
+					while _la==Kind2_T__8 {
+						{
+						{
+						recog.base.set_state(114);
+						recog.base.match_token(Kind2_T__8,&mut recog.err_handler)?;
+
+						recog.base.set_state(115);
+						recog.base.match_token(Kind2_IDENT,&mut recog.err_handler)?;
+
+						}
+						}
+						recog.base.set_state(120);
+						recog.err_handler.sync(&mut recog.base)?;
+						_la = recog.base.input.la(1);
+					}
+					}
+				}
+
+			Kind2_T__3 
+				=> {
+					//recog.base.enter_outer_alt(_localctx.clone(), 2)?;
+					recog.base.enter_outer_alt(None, 2)?;
+					{
+					recog.base.set_state(121);
+					recog.base.match_token(Kind2_T__3,&mut recog.err_handler)?;
+
+					recog.base.set_state(122);
+					recog.base.match_token(Kind2_IDENT,&mut recog.err_handler)?;
+
+					recog.base.set_state(127);
+					recog.err_handler.sync(&mut recog.base)?;
+					_la = recog.base.input.la(1);
+					while _la==Kind2_T__8 {
+						{
+						{
+						recog.base.set_state(123);
+						recog.base.match_token(Kind2_T__8,&mut recog.err_handler)?;
+
+						recog.base.set_state(124);
+						recog.base.match_token(Kind2_IDENT,&mut recog.err_handler)?;
+
+						}
+						}
+						recog.base.set_state(129);
+						recog.err_handler.sync(&mut recog.base)?;
+						_la = recog.base.input.la(1);
+					}
+					recog.base.set_state(130);
+					recog.base.match_token(Kind2_T__4,&mut recog.err_handler)?;
+
+					}
+				}
+
+				_ => Err(ANTLRError::NoAltError(NoViableAltError::new(&mut recog.base)))?
+			}
+			Ok(())
+		})();
+		match result {
+		Ok(_)=>{},
+        Err(e @ ANTLRError::FallThrough(_)) => return Err(e),
+		Err(ref re) => {
+				//_localctx.exception = re;
+				recog.err_handler.report_error(&mut recog.base, re);
+				recog.err_handler.recover(&mut recog.base, re)?;
+			}
+		}
+		recog.base.exit_rule()?;
+
+		Ok(_localctx)
+	}
+}
+//------------------- expr ----------------
+#[derive(Debug)]
+pub enum ExprContextAll<'input>{
+	CallContext(CallContext<'input>),
+	ParenContext(ParenContext<'input>),
+	BinaryContext(BinaryContext<'input>),
+	NameContext(NameContext<'input>),
+	UnaryContext(UnaryContext<'input>),
+	IteContext(IteContext<'input>),
+	LiteralContext(LiteralContext<'input>),
+Error(ExprContext<'input>)
+}
+antlr4rust::tid!{ExprContextAll<'a>}
+
+impl<'input> antlr4rust::parser_rule_context::DerefSeal for ExprContextAll<'input>{}
+
+impl<'input> Kind2ParserContext<'input> for ExprContextAll<'input>{}
+
+impl<'input> Deref for ExprContextAll<'input>{
+	type Target = dyn ExprContextAttrs<'input> + 'input;
+	fn deref(&self) -> &Self::Target{
+		use ExprContextAll::*;
+		match self{
+			CallContext(inner) => inner,
+			ParenContext(inner) => inner,
+			BinaryContext(inner) => inner,
+			NameContext(inner) => inner,
+			UnaryContext(inner) => inner,
+			IteContext(inner) => inner,
+			LiteralContext(inner) => inner,
+Error(inner) => inner
+		}
+	}
+}
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for ExprContextAll<'input>{
+    fn enter(&self, listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> { self.deref().enter(listener) }
+    fn exit(&self, listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> { self.deref().exit(listener) }
+}
+
+
+
+pub type ExprContext<'input> = BaseParserRuleContext<'input,ExprContextExt<'input>>;
+
+#[derive(Clone)]
+pub struct ExprContextExt<'input>{
+ph:PhantomData<&'input str>
+}
+
+impl<'input> Kind2ParserContext<'input> for ExprContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for ExprContext<'input>{
+}
+
+impl<'input> CustomRuleContext<'input> for ExprContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_expr }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_expr }
+}
+antlr4rust::tid!{ExprContextExt<'a>}
+
+impl<'input> ExprContextExt<'input>{
+	fn new(parent: Option<Rc<dyn Kind2ParserContext<'input> + 'input > >, invoking_state: i32) -> Rc<ExprContextAll<'input>> {
+		Rc::new(
+		ExprContextAll::Error(
+			BaseParserRuleContext::new_parser_ctx(parent, invoking_state,ExprContextExt{
+
+				ph:PhantomData
+			}),
+		)
+		)
+	}
+}
+
+pub trait ExprContextAttrs<'input>: Kind2ParserContext<'input> + BorrowMut<ExprContextExt<'input>>{
+
+
+}
+
+impl<'input> ExprContextAttrs<'input> for ExprContext<'input>{}
+
+pub type CallContext<'input> = BaseParserRuleContext<'input,CallContextExt<'input>>;
+
+pub trait CallContextAttrs<'input>: Kind2ParserContext<'input>{
+	/// Retrieves first TerminalNode corresponding to token IDENT
+	/// Returns `None` if there is no child corresponding to token IDENT
+	fn IDENT(&self) -> Option<Rc<TerminalNode<'input,Kind2ParserContextType>>> where Self:Sized{
+		self.get_token(Kind2_IDENT, 0)
+	}
+	fn expr_all(&self) ->  Vec<Rc<ExprContextAll<'input>>> where Self:Sized{
+		self.children_of_type()
+	}
+	fn expr(&self, i: usize) -> Option<Rc<ExprContextAll<'input>>> where Self:Sized{
+		self.child_of_type(i)
+	}
+}
+
+impl<'input> CallContextAttrs<'input> for CallContext<'input>{}
+
+pub struct CallContextExt<'input>{
+	base:ExprContextExt<'input>,
+	pub callee: Option<TokenType<'input>>,
+	ph:PhantomData<&'input str>
+}
+
+antlr4rust::tid!{CallContextExt<'a>}
+
+impl<'input> Kind2ParserContext<'input> for CallContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for CallContext<'input>{
+	fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+		listener.enter_every_rule(self)?;
+		listener.enter_call(self);
+		Ok(())
+	}
+}
+
+impl<'input> CustomRuleContext<'input> for CallContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_expr }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_expr }
+}
+
+impl<'input> Borrow<ExprContextExt<'input>> for CallContext<'input>{
+	fn borrow(&self) -> &ExprContextExt<'input> { &self.base }
+}
+impl<'input> BorrowMut<ExprContextExt<'input>> for CallContext<'input>{
+	fn borrow_mut(&mut self) -> &mut ExprContextExt<'input> { &mut self.base }
+}
+
+impl<'input> ExprContextAttrs<'input> for CallContext<'input> {}
+
+impl<'input> CallContextExt<'input>{
+	fn new(ctx: &dyn ExprContextAttrs<'input>) -> Rc<ExprContextAll<'input>>  {
+		Rc::new(
+			ExprContextAll::CallContext(
+				BaseParserRuleContext::copy_from(ctx,CallContextExt{
+					callee:None, 
+        			base: ctx.borrow().clone(),
+        			ph:PhantomData
+				})
+			)
+		)
+	}
+}
+
+pub type ParenContext<'input> = BaseParserRuleContext<'input,ParenContextExt<'input>>;
+
+pub trait ParenContextAttrs<'input>: Kind2ParserContext<'input>{
+	fn expr(&self) -> Option<Rc<ExprContextAll<'input>>> where Self:Sized{
+		self.child_of_type(0)
+	}
+}
+
+impl<'input> ParenContextAttrs<'input> for ParenContext<'input>{}
+
+pub struct ParenContextExt<'input>{
+	base:ExprContextExt<'input>,
+	ph:PhantomData<&'input str>
+}
+
+antlr4rust::tid!{ParenContextExt<'a>}
+
+impl<'input> Kind2ParserContext<'input> for ParenContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for ParenContext<'input>{
+	fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+		listener.enter_every_rule(self)?;
+		listener.enter_paren(self);
+		Ok(())
+	}
+}
+
+impl<'input> CustomRuleContext<'input> for ParenContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_expr }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_expr }
+}
+
+impl<'input> Borrow<ExprContextExt<'input>> for ParenContext<'input>{
+	fn borrow(&self) -> &ExprContextExt<'input> { &self.base }
+}
+impl<'input> BorrowMut<ExprContextExt<'input>> for ParenContext<'input>{
+	fn borrow_mut(&mut self) -> &mut ExprContextExt<'input> { &mut self.base }
+}
+
+impl<'input> ExprContextAttrs<'input> for ParenContext<'input> {}
+
+impl<'input> ParenContextExt<'input>{
+	fn new(ctx: &dyn ExprContextAttrs<'input>) -> Rc<ExprContextAll<'input>>  {
+		Rc::new(
+			ExprContextAll::ParenContext(
+				BaseParserRuleContext::copy_from(ctx,ParenContextExt{
+        			base: ctx.borrow().clone(),
+        			ph:PhantomData
+				})
+			)
+		)
+	}
+}
+
+pub type BinaryContext<'input> = BaseParserRuleContext<'input,BinaryContextExt<'input>>;
+
+pub trait BinaryContextAttrs<'input>: Kind2ParserContext<'input>{
+	fn expr_all(&self) ->  Vec<Rc<ExprContextAll<'input>>> where Self:Sized{
+		self.children_of_type()
+	}
+	fn expr(&self, i: usize) -> Option<Rc<ExprContextAll<'input>>> where Self:Sized{
+		self.child_of_type(i)
+	}
+}
+
+impl<'input> BinaryContextAttrs<'input> for BinaryContext<'input>{}
+
+pub struct BinaryContextExt<'input>{
+	base:ExprContextExt<'input>,
+	pub op: Option<TokenType<'input>>,
+	ph:PhantomData<&'input str>
+}
+
+antlr4rust::tid!{BinaryContextExt<'a>}
+
+impl<'input> Kind2ParserContext<'input> for BinaryContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for BinaryContext<'input>{
+	fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+		listener.enter_every_rule(self)?;
+		listener.enter_binary(self);
+		Ok(())
+	}
+}
+
+impl<'input> CustomRuleContext<'input> for BinaryContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_expr }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_expr }
+}
+
+impl<'input> Borrow<ExprContextExt<'input>> for BinaryContext<'input>{
+	fn borrow(&self) -> &ExprContextExt<'input> { &self.base }
+}
+impl<'input> BorrowMut<ExprContextExt<'input>> for BinaryContext<'input>{
+	fn borrow_mut(&mut self) -> &mut ExprContextExt<'input> { &mut self.base }
+}
+
+impl<'input> ExprContextAttrs<'input> for BinaryContext<'input> {}
+
+impl<'input> BinaryContextExt<'input>{
+	fn new(ctx: &dyn ExprContextAttrs<'input>) -> Rc<ExprContextAll<'input>>  {
+		Rc::new(
+			ExprContextAll::BinaryContext(
+				BaseParserRuleContext::copy_from(ctx,BinaryContextExt{
+					op:None, 
+        			base: ctx.borrow().clone(),
+        			ph:PhantomData
+				})
+			)
+		)
+	}
+}
+
+pub type NameContext<'input> = BaseParserRuleContext<'input,NameContextExt<'input>>;
+
+pub trait NameContextAttrs<'input>: Kind2ParserContext<'input>{
+	/// Retrieves first TerminalNode corresponding to token IDENT
+	/// Returns `None` if there is no child corresponding to token IDENT
+	fn IDENT(&self) -> Option<Rc<TerminalNode<'input,Kind2ParserContextType>>> where Self:Sized{
+		self.get_token(Kind2_IDENT, 0)
+	}
+}
+
+impl<'input> NameContextAttrs<'input> for NameContext<'input>{}
+
+pub struct NameContextExt<'input>{
+	base:ExprContextExt<'input>,
+	ph:PhantomData<&'input str>
+}
+
+antlr4rust::tid!{NameContextExt<'a>}
+
+impl<'input> Kind2ParserContext<'input> for NameContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for NameContext<'input>{
+	fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+		listener.enter_every_rule(self)?;
+		listener.enter_name(self);
+		Ok(())
+	}
+}
+
+impl<'input> CustomRuleContext<'input> for NameContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_expr }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_expr }
+}
+
+impl<'input> Borrow<ExprContextExt<'input>> for NameContext<'input>{
+	fn borrow(&self) -> &ExprContextExt<'input> { &self.base }
+}
+impl<'input> BorrowMut<ExprContextExt<'input>> for NameContext<'input>{
+	fn borrow_mut(&mut self) -> &mut ExprContextExt<'input> { &mut self.base }
+}
+
+impl<'input> ExprContextAttrs<'input> for NameContext<'input> {}
+
+impl<'input> NameContextExt<'input>{
+	fn new(ctx: &dyn ExprContextAttrs<'input>) -> Rc<ExprContextAll<'input>>  {
+		Rc::new(
+			ExprContextAll::NameContext(
+				BaseParserRuleContext::copy_from(ctx,NameContextExt{
+        			base: ctx.borrow().clone(),
+        			ph:PhantomData
+				})
+			)
+		)
+	}
+}
+
+pub type UnaryContext<'input> = BaseParserRuleContext<'input,UnaryContextExt<'input>>;
+
+pub trait UnaryContextAttrs<'input>: Kind2ParserContext<'input>{
+	fn expr(&self) -> Option<Rc<ExprContextAll<'input>>> where Self:Sized{
+		self.child_of_type(0)
+	}
+}
+
+impl<'input> UnaryContextAttrs<'input> for UnaryContext<'input>{}
+
+pub struct UnaryContextExt<'input>{
+	base:ExprContextExt<'input>,
+	pub op: Option<TokenType<'input>>,
+	ph:PhantomData<&'input str>
+}
+
+antlr4rust::tid!{UnaryContextExt<'a>}
+
+impl<'input> Kind2ParserContext<'input> for UnaryContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for UnaryContext<'input>{
+	fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+		listener.enter_every_rule(self)?;
+		listener.enter_unary(self);
+		Ok(())
+	}
+}
+
+impl<'input> CustomRuleContext<'input> for UnaryContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_expr }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_expr }
+}
+
+impl<'input> Borrow<ExprContextExt<'input>> for UnaryContext<'input>{
+	fn borrow(&self) -> &ExprContextExt<'input> { &self.base }
+}
+impl<'input> BorrowMut<ExprContextExt<'input>> for UnaryContext<'input>{
+	fn borrow_mut(&mut self) -> &mut ExprContextExt<'input> { &mut self.base }
+}
+
+impl<'input> ExprContextAttrs<'input> for UnaryContext<'input> {}
+
+impl<'input> UnaryContextExt<'input>{
+	fn new(ctx: &dyn ExprContextAttrs<'input>) -> Rc<ExprContextAll<'input>>  {
+		Rc::new(
+			ExprContextAll::UnaryContext(
+				BaseParserRuleContext::copy_from(ctx,UnaryContextExt{
+					op:None, 
+        			base: ctx.borrow().clone(),
+        			ph:PhantomData
+				})
+			)
+		)
+	}
+}
+
+pub type IteContext<'input> = BaseParserRuleContext<'input,IteContextExt<'input>>;
+
+pub trait IteContextAttrs<'input>: Kind2ParserContext<'input>{
+	fn expr_all(&self) ->  Vec<Rc<ExprContextAll<'input>>> where Self:Sized{
+		self.children_of_type()
+	}
+	fn expr(&self, i: usize) -> Option<Rc<ExprContextAll<'input>>> where Self:Sized{
+		self.child_of_type(i)
+	}
+}
+
+impl<'input> IteContextAttrs<'input> for IteContext<'input>{}
+
+pub struct IteContextExt<'input>{
+	base:ExprContextExt<'input>,
+	ph:PhantomData<&'input str>
+}
+
+antlr4rust::tid!{IteContextExt<'a>}
+
+impl<'input> Kind2ParserContext<'input> for IteContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for IteContext<'input>{
+	fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+		listener.enter_every_rule(self)?;
+		listener.enter_ite(self);
+		Ok(())
+	}
+}
+
+impl<'input> CustomRuleContext<'input> for IteContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_expr }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_expr }
+}
+
+impl<'input> Borrow<ExprContextExt<'input>> for IteContext<'input>{
+	fn borrow(&self) -> &ExprContextExt<'input> { &self.base }
+}
+impl<'input> BorrowMut<ExprContextExt<'input>> for IteContext<'input>{
+	fn borrow_mut(&mut self) -> &mut ExprContextExt<'input> { &mut self.base }
+}
+
+impl<'input> ExprContextAttrs<'input> for IteContext<'input> {}
+
+impl<'input> IteContextExt<'input>{
+	fn new(ctx: &dyn ExprContextAttrs<'input>) -> Rc<ExprContextAll<'input>>  {
+		Rc::new(
+			ExprContextAll::IteContext(
+				BaseParserRuleContext::copy_from(ctx,IteContextExt{
+        			base: ctx.borrow().clone(),
+        			ph:PhantomData
+				})
+			)
+		)
+	}
+}
+
+pub type LiteralContext<'input> = BaseParserRuleContext<'input,LiteralContextExt<'input>>;
+
+pub trait LiteralContextAttrs<'input>: Kind2ParserContext<'input>{
+	/// Retrieves first TerminalNode corresponding to token BOOL
+	/// Returns `None` if there is no child corresponding to token BOOL
+	fn BOOL(&self) -> Option<Rc<TerminalNode<'input,Kind2ParserContextType>>> where Self:Sized{
+		self.get_token(Kind2_BOOL, 0)
+	}
+	/// Retrieves first TerminalNode corresponding to token INT
+	/// Returns `None` if there is no child corresponding to token INT
+	fn INT(&self) -> Option<Rc<TerminalNode<'input,Kind2ParserContextType>>> where Self:Sized{
+		self.get_token(Kind2_INT, 0)
+	}
+	/// Retrieves first TerminalNode corresponding to token REAL
+	/// Returns `None` if there is no child corresponding to token REAL
+	fn REAL(&self) -> Option<Rc<TerminalNode<'input,Kind2ParserContextType>>> where Self:Sized{
+		self.get_token(Kind2_REAL, 0)
+	}
+}
+
+impl<'input> LiteralContextAttrs<'input> for LiteralContext<'input>{}
+
+pub struct LiteralContextExt<'input>{
+	base:ExprContextExt<'input>,
+	pub value: Option<TokenType<'input>>,
+	ph:PhantomData<&'input str>
+}
+
+antlr4rust::tid!{LiteralContextExt<'a>}
+
+impl<'input> Kind2ParserContext<'input> for LiteralContext<'input>{}
+
+impl<'input,'a> Listenable<dyn Kind2Listener<'input> + 'a> for LiteralContext<'input>{
+	fn enter(&self,listener: &mut (dyn Kind2Listener<'input> + 'a)) -> Result<(), ANTLRError> {
+		listener.enter_every_rule(self)?;
+		listener.enter_literal(self);
+		Ok(())
+	}
+}
+
+impl<'input> CustomRuleContext<'input> for LiteralContextExt<'input>{
+	type TF = LocalTokenFactory<'input>;
+	type Ctx = Kind2ParserContextType;
+	fn get_rule_index(&self) -> usize { RULE_expr }
+	//fn type_rule_index() -> usize where Self: Sized { RULE_expr }
+}
+
+impl<'input> Borrow<ExprContextExt<'input>> for LiteralContext<'input>{
+	fn borrow(&self) -> &ExprContextExt<'input> { &self.base }
+}
+impl<'input> BorrowMut<ExprContextExt<'input>> for LiteralContext<'input>{
+	fn borrow_mut(&mut self) -> &mut ExprContextExt<'input> { &mut self.base }
+}
+
+impl<'input> ExprContextAttrs<'input> for LiteralContext<'input> {}
+
+impl<'input> LiteralContextExt<'input>{
+	fn new(ctx: &dyn ExprContextAttrs<'input>) -> Rc<ExprContextAll<'input>>  {
+		Rc::new(
+			ExprContextAll::LiteralContext(
+				BaseParserRuleContext::copy_from(ctx,LiteralContextExt{
+					value:None, 
+        			base: ctx.borrow().clone(),
+        			ph:PhantomData
+				})
+			)
+		)
+	}
+}
+
+impl<'input, I> Kind2Parser<'input, I>
+where
+    I: TokenStream<'input, TF = LocalTokenFactory<'input> > + TidAble<'input>,
+{
+	pub fn  expr(&mut self,)
+	-> Result<Rc<ExprContextAll<'input>>,ANTLRError> {
+		self.expr_rec(0)
+	}
+
+	fn expr_rec(&mut self, _p: i32)
+	-> Result<Rc<ExprContextAll<'input>>,ANTLRError> {
+		let recog = self;
+		let _parentctx = recog.ctx.take();
+		let _parentState = recog.base.get_state();
+		let mut _localctx = ExprContextExt::new(_parentctx.clone(), recog.base.get_state());
+		recog.base.enter_recursion_rule(_localctx.clone(), 22, RULE_expr, _p);
+	    let mut _localctx: Rc<ExprContextAll> = _localctx;
+        let mut _prevctx = _localctx.clone();
+		let _startState = 22;
+		let mut _la: i32 = -1;
+		let result: Result<(), ANTLRError> = (|| {
+			let mut _alt: i32;
+			//recog.base.enter_outer_alt(_localctx.clone(), 1)?;
+			recog.base.enter_outer_alt(None, 1)?;
+			{
+			recog.base.set_state(164);
+			recog.err_handler.sync(&mut recog.base)?;
+			match  recog.interpreter.adaptive_predict(17,&mut recog.base)? {
+				1 =>{
+					{
+					let mut tmp = CallContextExt::new(&**_localctx);
+					recog.ctx = Some(tmp.clone());
+					_localctx = tmp;
+					_prevctx = _localctx.clone();
+
+					recog.base.set_state(134);
+					let tmp = recog.base.match_token(Kind2_IDENT,&mut recog.err_handler)?;
+					// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+					if let ExprContextAll::CallContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+					ctx.callee = Some(tmp.clone()); } else {unreachable!("cant cast");}  
+
+					recog.base.set_state(135);
+					recog.base.match_token(Kind2_T__3,&mut recog.err_handler)?;
+
+					recog.base.set_state(144);
+					recog.err_handler.sync(&mut recog.base)?;
+					_la = recog.base.input.la(1);
+					if (((_la) & !0x3f) == 0 && ((1usize << _la) & 8585232) != 0) || ((((_la - 34)) & !0x3f) == 0 && ((1usize << (_la - 34)) & 481) != 0) {
+						{
+						/*InvokeRule expr*/
+						recog.base.set_state(136);
+						recog.expr_rec(0)?;
+
+						recog.base.set_state(141);
+						recog.err_handler.sync(&mut recog.base)?;
+						_la = recog.base.input.la(1);
+						while _la==Kind2_T__8 {
+							{
+							{
+							recog.base.set_state(137);
+							recog.base.match_token(Kind2_T__8,&mut recog.err_handler)?;
+
+							/*InvokeRule expr*/
+							recog.base.set_state(138);
+							recog.expr_rec(0)?;
+
+							}
+							}
+							recog.base.set_state(143);
+							recog.err_handler.sync(&mut recog.base)?;
+							_la = recog.base.input.la(1);
+						}
+						}
+					}
+
+					recog.base.set_state(146);
+					recog.base.match_token(Kind2_T__4,&mut recog.err_handler)?;
+
+					}
+				}
+			,
+				2 =>{
+					{
+					let mut tmp = ParenContextExt::new(&**_localctx);
+					recog.ctx = Some(tmp.clone());
+					_localctx = tmp;
+					_prevctx = _localctx.clone();
+					recog.base.set_state(147);
+					recog.base.match_token(Kind2_T__3,&mut recog.err_handler)?;
+
+					/*InvokeRule expr*/
+					recog.base.set_state(148);
+					recog.expr_rec(0)?;
+
+					recog.base.set_state(149);
+					recog.base.match_token(Kind2_T__4,&mut recog.err_handler)?;
+
+					}
+				}
+			,
+				3 =>{
+					{
+					let mut tmp = LiteralContextExt::new(&**_localctx);
+					recog.ctx = Some(tmp.clone());
+					_localctx = tmp;
+					_prevctx = _localctx.clone();
+					recog.base.set_state(151);
+					// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+					if let ExprContextAll::LiteralContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+					ctx.value = recog.base.input.lt(1).cloned(); } else {unreachable!("cant cast");} 
+					_la = recog.base.input.la(1);
+					if { !(((((_la - 39)) & !0x3f) == 0 && ((1usize << (_la - 39)) & 13) != 0)) } {
+						let tmp = recog.err_handler.recover_inline(&mut recog.base)?;
+						// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+						if let ExprContextAll::LiteralContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+						ctx.value = Some(tmp.clone()); } else {unreachable!("cant cast");}  
+
+					}
+					else {
+						if  recog.base.input.la(1)==TOKEN_EOF { recog.base.matched_eof = true };
+						recog.err_handler.report_match(&mut recog.base);
+						recog.base.consume(&mut recog.err_handler);
+					}
+					}
+				}
+			,
+				4 =>{
+					{
+					let mut tmp = NameContextExt::new(&**_localctx);
+					recog.ctx = Some(tmp.clone());
+					_localctx = tmp;
+					_prevctx = _localctx.clone();
+					recog.base.set_state(152);
+					recog.base.match_token(Kind2_IDENT,&mut recog.err_handler)?;
+
+					}
+				}
+			,
+				5 =>{
+					{
+					let mut tmp = UnaryContextExt::new(&**_localctx);
+					recog.ctx = Some(tmp.clone());
+					_localctx = tmp;
+					_prevctx = _localctx.clone();
+					recog.base.set_state(153);
+					// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+					if let ExprContextAll::UnaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+					ctx.op = recog.base.input.lt(1).cloned(); } else {unreachable!("cant cast");} 
+					_la = recog.base.input.la(1);
+					if { !(_la==Kind2_T__15 || _la==Kind2_T__16) } {
+						let tmp = recog.err_handler.recover_inline(&mut recog.base)?;
+						// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+						if let ExprContextAll::UnaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+						ctx.op = Some(tmp.clone()); } else {unreachable!("cant cast");}  
+
+					}
+					else {
+						if  recog.base.input.la(1)==TOKEN_EOF { recog.base.matched_eof = true };
+						recog.err_handler.report_match(&mut recog.base);
+						recog.base.consume(&mut recog.err_handler);
+					}
+					/*InvokeRule expr*/
+					recog.base.set_state(154);
+					recog.expr_rec(10)?;
+
+					}
+				}
+			,
+				6 =>{
+					{
+					let mut tmp = UnaryContextExt::new(&**_localctx);
+					recog.ctx = Some(tmp.clone());
+					_localctx = tmp;
+					_prevctx = _localctx.clone();
+					recog.base.set_state(155);
+					let tmp = recog.base.match_token(Kind2_T__22,&mut recog.err_handler)?;
+					// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+					if let ExprContextAll::UnaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+					ctx.op = Some(tmp.clone()); } else {unreachable!("cant cast");}  
+
+					/*InvokeRule expr*/
+					recog.base.set_state(156);
+					recog.expr_rec(7)?;
+
+					}
+				}
+			,
+				7 =>{
+					{
+					let mut tmp = IteContextExt::new(&**_localctx);
+					recog.ctx = Some(tmp.clone());
+					_localctx = tmp;
+					_prevctx = _localctx.clone();
+					recog.base.set_state(157);
+					recog.base.match_token(Kind2_T__33,&mut recog.err_handler)?;
+
+					/*InvokeRule expr*/
+					recog.base.set_state(158);
+					recog.expr_rec(0)?;
+
+					recog.base.set_state(159);
+					recog.base.match_token(Kind2_T__34,&mut recog.err_handler)?;
+
+					/*InvokeRule expr*/
+					recog.base.set_state(160);
+					recog.expr_rec(0)?;
+
+					recog.base.set_state(161);
+					recog.base.match_token(Kind2_T__35,&mut recog.err_handler)?;
+
+					/*InvokeRule expr*/
+					recog.base.set_state(162);
+					recog.expr_rec(1)?;
+
+					}
+				}
+
+				_ => {}
+			}
+			let tmp = recog.input.lt(-1).cloned();
+			recog.ctx.as_ref().unwrap().set_stop(tmp);
+			recog.base.set_state(189);
+			recog.err_handler.sync(&mut recog.base)?;
+			_alt = recog.interpreter.adaptive_predict(19,&mut recog.base)?;
+			while { _alt!=2 && _alt!=INVALID_ALT } {
+				if _alt==1 {
+					recog.trigger_exit_rule_event()?;
+					_prevctx = _localctx.clone();
+					{
+					recog.base.set_state(187);
+					recog.err_handler.sync(&mut recog.base)?;
+					match  recog.interpreter.adaptive_predict(18,&mut recog.base)? {
+						1 =>{
+							{
+							/*recRuleLabeledAltStartAction*/
+							let mut tmp = BinaryContextExt::new(&**ExprContextExt::new(_parentctx.clone(), _parentState));
+							recog.push_new_recursion_context(tmp.clone(), _startState, RULE_expr)?;
+							_localctx = tmp;
+							recog.base.set_state(166);
+							if !({let _localctx = Some(_localctx.clone());
+							recog.precpred(None, 9)}) {
+								Err(FailedPredicateError::new(&mut recog.base, Some("recog.precpred(None, 9)".to_owned()), None))?;
+							}
+							recog.base.set_state(167);
+							// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+							if let ExprContextAll::BinaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+							ctx.op = recog.base.input.lt(1).cloned(); } else {unreachable!("cant cast");} 
+							_la = recog.base.input.la(1);
+							if { !((((_la) & !0x3f) == 0 && ((1usize << _la) & 3932160) != 0)) } {
+								let tmp = recog.err_handler.recover_inline(&mut recog.base)?;
+								// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+								if let ExprContextAll::BinaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+								ctx.op = Some(tmp.clone()); } else {unreachable!("cant cast");}  
+
+							}
+							else {
+								if  recog.base.input.la(1)==TOKEN_EOF { recog.base.matched_eof = true };
+								recog.err_handler.report_match(&mut recog.base);
+								recog.base.consume(&mut recog.err_handler);
+							}
+							/*InvokeRule expr*/
+							recog.base.set_state(168);
+							recog.expr_rec(10)?;
+
+							}
+						}
+					,
+						2 =>{
+							{
+							/*recRuleLabeledAltStartAction*/
+							let mut tmp = BinaryContextExt::new(&**ExprContextExt::new(_parentctx.clone(), _parentState));
+							recog.push_new_recursion_context(tmp.clone(), _startState, RULE_expr)?;
+							_localctx = tmp;
+							recog.base.set_state(169);
+							if !({let _localctx = Some(_localctx.clone());
+							recog.precpred(None, 8)}) {
+								Err(FailedPredicateError::new(&mut recog.base, Some("recog.precpred(None, 8)".to_owned()), None))?;
+							}
+							recog.base.set_state(170);
+							// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+							if let ExprContextAll::BinaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+							ctx.op = recog.base.input.lt(1).cloned(); } else {unreachable!("cant cast");} 
+							_la = recog.base.input.la(1);
+							if { !(_la==Kind2_T__15 || _la==Kind2_T__21) } {
+								let tmp = recog.err_handler.recover_inline(&mut recog.base)?;
+								// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+								if let ExprContextAll::BinaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+								ctx.op = Some(tmp.clone()); } else {unreachable!("cant cast");}  
+
+							}
+							else {
+								if  recog.base.input.la(1)==TOKEN_EOF { recog.base.matched_eof = true };
+								recog.err_handler.report_match(&mut recog.base);
+								recog.base.consume(&mut recog.err_handler);
+							}
+							/*InvokeRule expr*/
+							recog.base.set_state(171);
+							recog.expr_rec(9)?;
+
+							}
+						}
+					,
+						3 =>{
+							{
+							/*recRuleLabeledAltStartAction*/
+							let mut tmp = BinaryContextExt::new(&**ExprContextExt::new(_parentctx.clone(), _parentState));
+							recog.push_new_recursion_context(tmp.clone(), _startState, RULE_expr)?;
+							_localctx = tmp;
+							recog.base.set_state(172);
+							if !({let _localctx = Some(_localctx.clone());
+							recog.precpred(None, 6)}) {
+								Err(FailedPredicateError::new(&mut recog.base, Some("recog.precpred(None, 6)".to_owned()), None))?;
+							}
+							recog.base.set_state(173);
+							// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+							if let ExprContextAll::BinaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+							ctx.op = recog.base.input.lt(1).cloned(); } else {unreachable!("cant cast");} 
+							_la = recog.base.input.la(1);
+							if { !((((_la) & !0x3f) == 0 && ((1usize << _la) & 520126464) != 0)) } {
+								let tmp = recog.err_handler.recover_inline(&mut recog.base)?;
+								// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+								if let ExprContextAll::BinaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+								ctx.op = Some(tmp.clone()); } else {unreachable!("cant cast");}  
+
+							}
+							else {
+								if  recog.base.input.la(1)==TOKEN_EOF { recog.base.matched_eof = true };
+								recog.err_handler.report_match(&mut recog.base);
+								recog.base.consume(&mut recog.err_handler);
+							}
+							/*InvokeRule expr*/
+							recog.base.set_state(174);
+							recog.expr_rec(7)?;
+
+							}
+						}
+					,
+						4 =>{
+							{
+							/*recRuleLabeledAltStartAction*/
+							let mut tmp = BinaryContextExt::new(&**ExprContextExt::new(_parentctx.clone(), _parentState));
+							recog.push_new_recursion_context(tmp.clone(), _startState, RULE_expr)?;
+							_localctx = tmp;
+							recog.base.set_state(175);
+							if !({let _localctx = Some(_localctx.clone());
+							recog.precpred(None, 5)}) {
+								Err(FailedPredicateError::new(&mut recog.base, Some("recog.precpred(None, 5)".to_owned()), None))?;
+							}
+							recog.base.set_state(176);
+							let tmp = recog.base.match_token(Kind2_T__28,&mut recog.err_handler)?;
+							// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+							if let ExprContextAll::BinaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+							ctx.op = Some(tmp.clone()); } else {unreachable!("cant cast");}  
+
+							/*InvokeRule expr*/
+							recog.base.set_state(177);
+							recog.expr_rec(6)?;
+
+							}
+						}
+					,
+						5 =>{
+							{
+							/*recRuleLabeledAltStartAction*/
+							let mut tmp = BinaryContextExt::new(&**ExprContextExt::new(_parentctx.clone(), _parentState));
+							recog.push_new_recursion_context(tmp.clone(), _startState, RULE_expr)?;
+							_localctx = tmp;
+							recog.base.set_state(178);
+							if !({let _localctx = Some(_localctx.clone());
+							recog.precpred(None, 4)}) {
+								Err(FailedPredicateError::new(&mut recog.base, Some("recog.precpred(None, 4)".to_owned()), None))?;
+							}
+							recog.base.set_state(179);
+							// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+							if let ExprContextAll::BinaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+							ctx.op = recog.base.input.lt(1).cloned(); } else {unreachable!("cant cast");} 
+							_la = recog.base.input.la(1);
+							if { !(_la==Kind2_T__29 || _la==Kind2_T__30) } {
+								let tmp = recog.err_handler.recover_inline(&mut recog.base)?;
+								// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+								if let ExprContextAll::BinaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+								ctx.op = Some(tmp.clone()); } else {unreachable!("cant cast");}  
+
+							}
+							else {
+								if  recog.base.input.la(1)==TOKEN_EOF { recog.base.matched_eof = true };
+								recog.err_handler.report_match(&mut recog.base);
+								recog.base.consume(&mut recog.err_handler);
+							}
+							/*InvokeRule expr*/
+							recog.base.set_state(180);
+							recog.expr_rec(5)?;
+
+							}
+						}
+					,
+						6 =>{
+							{
+							/*recRuleLabeledAltStartAction*/
+							let mut tmp = BinaryContextExt::new(&**ExprContextExt::new(_parentctx.clone(), _parentState));
+							recog.push_new_recursion_context(tmp.clone(), _startState, RULE_expr)?;
+							_localctx = tmp;
+							recog.base.set_state(181);
+							if !({let _localctx = Some(_localctx.clone());
+							recog.precpred(None, 3)}) {
+								Err(FailedPredicateError::new(&mut recog.base, Some("recog.precpred(None, 3)".to_owned()), None))?;
+							}
+							recog.base.set_state(182);
+							let tmp = recog.base.match_token(Kind2_T__31,&mut recog.err_handler)?;
+							// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+							if let ExprContextAll::BinaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+							ctx.op = Some(tmp.clone()); } else {unreachable!("cant cast");}  
+
+							/*InvokeRule expr*/
+							recog.base.set_state(183);
+							recog.expr_rec(3)?;
+
+							}
+						}
+					,
+						7 =>{
+							{
+							/*recRuleLabeledAltStartAction*/
+							let mut tmp = BinaryContextExt::new(&**ExprContextExt::new(_parentctx.clone(), _parentState));
+							recog.push_new_recursion_context(tmp.clone(), _startState, RULE_expr)?;
+							_localctx = tmp;
+							recog.base.set_state(184);
+							if !({let _localctx = Some(_localctx.clone());
+							recog.precpred(None, 2)}) {
+								Err(FailedPredicateError::new(&mut recog.base, Some("recog.precpred(None, 2)".to_owned()), None))?;
+							}
+							recog.base.set_state(185);
+							let tmp = recog.base.match_token(Kind2_T__32,&mut recog.err_handler)?;
+							// SAFETY: the borrow only covers this one field access, during which no other handle to the context is dereferenced.
+							if let ExprContextAll::BinaryContext(ctx) = unsafe { cast_mut::<ExprContextAll >(&mut _localctx) } {
+							ctx.op = Some(tmp.clone()); } else {unreachable!("cant cast");}  
+
+							/*InvokeRule expr*/
+							recog.base.set_state(186);
+							recog.expr_rec(2)?;
+
+							}
+						}
+
+						_ => {}
+					}
+					} 
+				}
+				recog.base.set_state(191);
+				recog.err_handler.sync(&mut recog.base)?;
+				_alt = recog.interpreter.adaptive_predict(19,&mut recog.base)?;
+			}
+			}
+			Ok(())
+		})();
+		match result {
+		Ok(_) => {},
+        Err(e @ ANTLRError::FallThrough(_)) => return Err(e),
+		Err(ref re)=>{
+			//_localctx.exception = re;
+			recog.err_handler.report_error(&mut recog.base, re);
+	        recog.err_handler.recover(&mut recog.base, re)?;}
+		}
+		recog.base.unroll_recursion_context(_parentctx)?;
+
+		Ok(_localctx)
+	}
+}
+	lazy_static!{
+    static ref _ATN: Arc<ATN> =
+        Arc::new(ATNDeserializer::new(None).deserialize(&mut _serializedATN.iter()));
+    static ref _decision_to_DFA: Arc<Vec<antlr4rust::RwLock<DFA>>> = {
+        let mut dfa = Vec::new();
+        let size = _ATN.decision_to_state.len() as i32;
+        for i in 0..size {
+            dfa.push(DFA::new(
+                _ATN.clone(),
+                _ATN.get_decision_state(i),
+                i,
+            ).into())
+        }
+        Arc::new(dfa)
+    };
+	static ref _serializedATN: Vec<i32> = vec![
+		4, 1, 44, 193, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7, 
+		4, 2, 5, 7, 5, 2, 6, 7, 6, 2, 7, 7, 7, 2, 8, 7, 8, 2, 9, 7, 9, 2, 10, 
+		7, 10, 2, 11, 7, 11, 1, 0, 1, 0, 3, 0, 27, 8, 0, 1, 1, 1, 1, 1, 1, 1, 
+		1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 1, 37, 8, 1, 1, 2, 5, 2, 40, 8, 2, 10, 2, 
+		12, 2, 43, 9, 2, 1, 2, 1, 2, 1, 3, 1, 3, 1, 4, 1, 4, 1, 4, 1, 4, 3, 4, 
+		53, 8, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 1, 4, 3, 4, 61, 8, 4, 1, 4, 3, 
+		4, 64, 8, 4, 1, 4, 1, 4, 5, 4, 68, 8, 4, 10, 4, 12, 4, 71, 9, 4, 1, 4, 
+		1, 4, 3, 4, 75, 8, 4, 1, 5, 1, 5, 1, 5, 5, 5, 80, 8, 5, 10, 5, 12, 5, 
+		83, 9, 5, 1, 5, 3, 5, 86, 8, 5, 1, 6, 1, 6, 1, 6, 5, 6, 91, 8, 6, 10, 
+		6, 12, 6, 94, 9, 6, 1, 6, 1, 6, 1, 6, 1, 7, 1, 7, 1, 7, 1, 7, 4, 7, 103, 
+		8, 7, 11, 7, 12, 7, 104, 1, 8, 1, 8, 1, 9, 1, 9, 1, 9, 1, 9, 1, 9, 1, 
+		10, 1, 10, 1, 10, 5, 10, 117, 8, 10, 10, 10, 12, 10, 120, 9, 10, 1, 10, 
+		1, 10, 1, 10, 1, 10, 5, 10, 126, 8, 10, 10, 10, 12, 10, 129, 9, 10, 1, 
+		10, 3, 10, 132, 8, 10, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 5, 11, 
+		140, 8, 11, 10, 11, 12, 11, 143, 9, 11, 3, 11, 145, 8, 11, 1, 11, 1, 11, 
+		1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 
+		1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 3, 11, 165, 8, 11, 1, 11, 1, 
+		11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 
+		11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 5, 
+		11, 188, 8, 11, 10, 11, 12, 11, 191, 9, 11, 1, 11, 0, 1, 22, 12, 0, 2, 
+		4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 0, 7, 1, 0, 12, 14, 2, 0, 39, 39, 
+		41, 42, 1, 0, 16, 17, 1, 0, 18, 21, 2, 0, 16, 16, 22, 22, 2, 0, 15, 15, 
+		24, 28, 1, 0, 30, 31, 210, 0, 26, 1, 0, 0, 0, 2, 36, 1, 0, 0, 0, 4, 41, 
+		1, 0, 0, 0, 6, 46, 1, 0, 0, 0, 8, 48, 1, 0, 0, 0, 10, 76, 1, 0, 0, 0, 
+		12, 87, 1, 0, 0, 0, 14, 98, 1, 0, 0, 0, 16, 106, 1, 0, 0, 0, 18, 108, 
+		1, 0, 0, 0, 20, 131, 1, 0, 0, 0, 22, 164, 1, 0, 0, 0, 24, 27, 3, 18, 9, 
+		0, 25, 27, 3, 2, 1, 0, 26, 24, 1, 0, 0, 0, 26, 25, 1, 0, 0, 0, 27, 1, 
+		1, 0, 0, 0, 28, 29, 5, 1, 0, 0, 29, 30, 3, 22, 11, 0, 30, 31, 5, 2, 0, 
+		0, 31, 37, 1, 0, 0, 0, 32, 33, 5, 37, 0, 0, 33, 34, 3, 22, 11, 0, 34, 
+		35, 5, 2, 0, 0, 35, 37, 1, 0, 0, 0, 36, 28, 1, 0, 0, 0, 36, 32, 1, 0, 
+		0, 0, 37, 3, 1, 0, 0, 0, 38, 40, 3, 6, 3, 0, 39, 38, 1, 0, 0, 0, 40, 43, 
+		1, 0, 0, 0, 41, 39, 1, 0, 0, 0, 41, 42, 1, 0, 0, 0, 42, 44, 1, 0, 0, 0, 
+		43, 41, 1, 0, 0, 0, 44, 45, 5, 0, 0, 1, 45, 5, 1, 0, 0, 0, 46, 47, 3, 
+		8, 4, 0, 47, 7, 1, 0, 0, 0, 48, 49, 5, 3, 0, 0, 49, 50, 5, 40, 0, 0, 50, 
+		52, 5, 4, 0, 0, 51, 53, 3, 10, 5, 0, 52, 51, 1, 0, 0, 0, 52, 53, 1, 0, 
+		0, 0, 53, 54, 1, 0, 0, 0, 54, 55, 5, 5, 0, 0, 55, 56, 5, 6, 0, 0, 56, 
+		57, 5, 4, 0, 0, 57, 58, 3, 10, 5, 0, 58, 60, 5, 5, 0, 0, 59, 61, 5, 2, 
+		0, 0, 60, 59, 1, 0, 0, 0, 60, 61, 1, 0, 0, 0, 61, 63, 1, 0, 0, 0, 62, 
+		64, 3, 14, 7, 0, 63, 62, 1, 0, 0, 0, 63, 64, 1, 0, 0, 0, 64, 65, 1, 0, 
+		0, 0, 65, 69, 5, 7, 0, 0, 66, 68, 3, 0, 0, 0, 67, 66, 1, 0, 0, 0, 68, 
+		71, 1, 0, 0, 0, 69, 67, 1, 0, 0, 0, 69, 70, 1, 0, 0, 0, 70, 72, 1, 0, 
+		0, 0, 71, 69, 1, 0, 0, 0, 72, 74, 5, 8, 0, 0, 73, 75, 5, 2, 0, 0, 74, 
+		73, 1, 0, 0, 0, 74, 75, 1, 0, 0, 0, 75, 9, 1, 0, 0, 0, 76, 81, 3, 12, 
+		6, 0, 77, 78, 5, 2, 0, 0, 78, 80, 3, 12, 6, 0, 79, 77, 1, 0, 0, 0, 80, 
+		83, 1, 0, 0, 0, 81, 79, 1, 0, 0, 0, 81, 82, 1, 0, 0, 0, 82, 85, 1, 0, 
+		0, 0, 83, 81, 1, 0, 0, 0, 84, 86, 5, 2, 0, 0, 85, 84, 1, 0, 0, 0, 85, 
+		86, 1, 0, 0, 0, 86, 11, 1, 0, 0, 0, 87, 92, 5, 40, 0, 0, 88, 89, 5, 9, 
+		0, 0, 89, 91, 5, 40, 0, 0, 90, 88, 1, 0, 0, 0, 91, 94, 1, 0, 0, 0, 92, 
+		90, 1, 0, 0, 0, 92, 93, 1, 0, 0, 0, 93, 95, 1, 0, 0, 0, 94, 92, 1, 0, 
+		0, 0, 95, 96, 5, 10, 0, 0, 96, 97, 3, 16, 8, 0, 97, 13, 1, 0, 0, 0, 98, 
+		102, 5, 11, 0, 0, 99, 100, 3, 12, 6, 0, 100, 101, 5, 2, 0, 0, 101, 103, 
+		1, 0, 0, 0, 102, 99, 1, 0, 0, 0, 103, 104, 1, 0, 0, 0, 104, 102, 1, 0, 
+		0, 0, 104, 105, 1, 0, 0, 0, 105, 15, 1, 0, 0, 0, 106, 107, 7, 0, 0, 0, 
+		107, 17, 1, 0, 0, 0, 108, 109, 3, 20, 10, 0, 109, 110, 5, 15, 0, 0, 110, 
+		111, 3, 22, 11, 0, 111, 112, 5, 2, 0, 0, 112, 19, 1, 0, 0, 0, 113, 118, 
+		5, 40, 0, 0, 114, 115, 5, 9, 0, 0, 115, 117, 5, 40, 0, 0, 116, 114, 1, 
+		0, 0, 0, 117, 120, 1, 0, 0, 0, 118, 116, 1, 0, 0, 0, 118, 119, 1, 0, 0, 
+		0, 119, 132, 1, 0, 0, 0, 120, 118, 1, 0, 0, 0, 121, 122, 5, 4, 0, 0, 122, 
+		127, 5, 40, 0, 0, 123, 124, 5, 9, 0, 0, 124, 126, 5, 40, 0, 0, 125, 123, 
+		1, 0, 0, 0, 126, 129, 1, 0, 0, 0, 127, 125, 1, 0, 0, 0, 127, 128, 1, 0, 
+		0, 0, 128, 130, 1, 0, 0, 0, 129, 127, 1, 0, 0, 0, 130, 132, 5, 5, 0, 0, 
+		131, 113, 1, 0, 0, 0, 131, 121, 1, 0, 0, 0, 132, 21, 1, 0, 0, 0, 133, 
+		134, 6, 11, -1, 0, 134, 135, 5, 40, 0, 0, 135, 144, 5, 4, 0, 0, 136, 141, 
+		3, 22, 11, 0, 137, 138, 5, 9, 0, 0, 138, 140, 3, 22, 11, 0, 139, 137, 
+		1, 0, 0, 0, 140, 143, 1, 0, 0, 0, 141, 139, 1, 0, 0, 0, 141, 142, 1, 0, 
+		0, 0, 142, 145, 1, 0, 0, 0, 143, 141, 1, 0, 0, 0, 144, 136, 1, 0, 0, 0, 
+		144, 145, 1, 0, 0, 0, 145, 146, 1, 0, 0, 0, 146, 165, 5, 5, 0, 0, 147, 
+		148, 5, 4, 0, 0, 148, 149, 3, 22, 11, 0, 149, 150, 5, 5, 0, 0, 150, 165, 
+		1, 0, 0, 0, 151, 165, 7, 1, 0, 0, 152, 165, 5, 40, 0, 0, 153, 154, 7, 
+		2, 0, 0, 154, 165, 3, 22, 11, 10, 155, 156, 5, 23, 0, 0, 156, 165, 3, 
+		22, 11, 7, 157, 158, 5, 34, 0, 0, 158, 159, 3, 22, 11, 0, 159, 160, 5, 
+		35, 0, 0, 160, 161, 3, 22, 11, 0, 161, 162, 5, 36, 0, 0, 162, 163, 3, 
+		22, 11, 1, 163, 165, 1, 0, 0, 0, 164, 133, 1, 0, 0, 0, 164, 147, 1, 0, 
+		0, 0, 164, 151, 1, 0, 0, 0, 164, 152, 1, 0, 0, 0, 164, 153, 1, 0, 0, 0, 
+		164, 155, 1, 0, 0, 0, 164, 157, 1, 0, 0, 0, 165, 189, 1, 0, 0, 0, 166, 
+		167, 10, 9, 0, 0, 167, 168, 7, 3, 0, 0, 168, 188, 3, 22, 11, 10, 169, 
+		170, 10, 8, 0, 0, 170, 171, 7, 4, 0, 0, 171, 188, 3, 22, 11, 9, 172, 173, 
+		10, 6, 0, 0, 173, 174, 7, 5, 0, 0, 174, 188, 3, 22, 11, 7, 175, 176, 10, 
+		5, 0, 0, 176, 177, 5, 29, 0, 0, 177, 188, 3, 22, 11, 6, 178, 179, 10, 
+		4, 0, 0, 179, 180, 7, 6, 0, 0, 180, 188, 3, 22, 11, 5, 181, 182, 10, 3, 
+		0, 0, 182, 183, 5, 32, 0, 0, 183, 188, 3, 22, 11, 3, 184, 185, 10, 2, 
+		0, 0, 185, 186, 5, 33, 0, 0, 186, 188, 3, 22, 11, 2, 187, 166, 1, 0, 0, 
+		0, 187, 169, 1, 0, 0, 0, 187, 172, 1, 0, 0, 0, 187, 175, 1, 0, 0, 0, 187, 
+		178, 1, 0, 0, 0, 187, 181, 1, 0, 0, 0, 187, 184, 1, 0, 0, 0, 188, 191, 
+		1, 0, 0, 0, 189, 187, 1, 0, 0, 0, 189, 190, 1, 0, 0, 0, 190, 23, 1, 0, 
+		0, 0, 191, 189, 1, 0, 0, 0, 20, 26, 36, 41, 52, 60, 63, 69, 74, 81, 85, 
+		92, 104, 118, 127, 131, 141, 144, 164, 187, 189
+	];
+}

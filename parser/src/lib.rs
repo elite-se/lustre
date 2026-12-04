@@ -1,0 +1,58 @@
+//! Lustre parser.
+//!
+//! The public API is [`parse`]: source text and a dialect in, our own AST and
+//! syntax diagnostics out. No ANTLR type appears in it, so the parser
+//! technology can be replaced without touching any other package.
+
+pub mod ast;
+mod diagnostic;
+mod kind2;
+mod span;
+
+/// Output of the ANTLR tool; see `scripts/generate.sh`. Never edit by hand.
+#[allow(clippy::all, clippy::pedantic, unsafe_code, unused, nonstandard_style)]
+mod generated {
+    #[rustfmt::skip]
+    pub mod kind2baselistener;
+    #[rustfmt::skip]
+    pub mod kind2lexer;
+    #[rustfmt::skip]
+    pub mod kind2listener;
+    #[rustfmt::skip]
+    pub mod kind2parser;
+}
+
+pub use diagnostic::{Diagnostic, Severity};
+pub use span::Span;
+
+/// A named variant of the Lustre language.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Dialect {
+    /// A subset of the language accepted by the Kind 2 model checker.
+    #[default]
+    Kind2,
+}
+
+/// The result of parsing one source file.
+///
+/// A program is always returned. After syntax errors it holds whatever could
+/// be recovered, and `diagnostics` says what went wrong.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Parsed {
+    pub program: ast::Program,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Parsed {
+    pub fn has_errors(&self) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+    }
+}
+
+pub fn parse(source: &str, dialect: Dialect) -> Parsed {
+    match dialect {
+        Dialect::Kind2 => kind2::parse(source),
+    }
+}

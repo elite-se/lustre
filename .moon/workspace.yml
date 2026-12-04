@@ -1,0 +1,13 @@
+# One moon project per top-level package.
+projects:
+  parser: 'parser'
+  core: 'core'
+  cli: 'cli'
+  wasm: 'wasm'
+  web: 'web'
+
+vcs:
+  client: 'git'
+  defaultBranch: 'main'
+
+versionConstraint: '>=2.6.0'

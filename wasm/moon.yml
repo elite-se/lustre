@@ -1,0 +1,19 @@
+language: 'rust'
+layer: 'library'
+
+project:
+  title: 'WASM'
+  description: 'WebAssembly bindings over core. The TypeScript wrapper arrives in M4.'
+
+dependsOn:
+  - 'core'
+
+tasks:
+  # Keeps the promise that core and everything below it compile to WebAssembly.
+  build-wasm:
+    command: 'cargo build --target wasm32-unknown-unknown'
+    inputs:
+      - '@group(sources)'
+    deps:
+      - target: '^:build'
+        cacheStrategy: 'hash'

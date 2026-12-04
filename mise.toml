@@ -1,0 +1,8 @@
+# The one place where tool versions are pinned. `mise install` sets them all up.
+[tools]
+rust = { version = "1.99.1", components = "clippy,rustfmt", targets = "wasm32-unknown-unknown" }
+node = "26.13.1"
+pnpm = "12.11.2"
+"aqua:moonrepo/moon" = "2.6.8"
+# Only parser:generate needs Java; it runs the ANTLR tool.
+java = "temurin-jre-25"

@@ -1,0 +1,9 @@
+[package]
+name = "lustre-core"
+description = "Lustre dialects, typechecker, interpreter, SMT layer and proof engines"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+lustre-parser.workspace = true

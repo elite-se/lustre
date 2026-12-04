@@ -1,0 +1,9 @@
+language: 'rust'
+layer: 'application'
+
+project:
+  title: 'CLI'
+  description: 'The `lustre` command-line tool.'
+
+dependsOn:
+  - 'core'

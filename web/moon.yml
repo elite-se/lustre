@@ -1,0 +1,49 @@
+language: 'typescript'
+layer: 'application'
+
+project:
+  title: 'Web'
+  description: 'React app. A placeholder until M4.'
+
+fileGroups:
+  sources:
+    - 'src/**/*'
+    - 'index.html'
+    - 'package.json'
+    - 'tsconfig.json'
+    - 'vite.config.ts'
+
+tasks:
+  build:
+    command: 'vite build'
+    inputs:
+      - '@group(sources)'
+    outputs:
+      - 'dist'
+
+  test:
+    command: 'vitest run'
+    inputs:
+      - '@group(sources)'
+
+  typecheck:
+    command: 'tsc --noEmit'
+    inputs:
+      - '@group(sources)'
+
+  lint:
+    command: 'oxlint --deny-warnings'
+    inputs:
+      - '@group(sources)'
+      - '.oxlintrc.json'
+
+  format:
+    command: 'oxfmt --check'
+    inputs:
+      - '@group(sources)'
+      - '.oxfmtrc.json'
+      - '.oxlintrc.json'
+
+  dev:
+    command: 'vite'
+    preset: 'server'

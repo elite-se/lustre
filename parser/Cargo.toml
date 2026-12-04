@@ -1,0 +1,9 @@
+[package]
+name = "lustre-parser"
+description = "Lustre grammars, parser, AST and syntax diagnostics"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+antlr4rust.workspace = true

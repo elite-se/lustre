@@ -1,0 +1,23 @@
+-- A saturating counter with a reset.
+node counter(reset: bool; limit: int) returns (n: int; at_limit: bool);
+var
+  prev: int;
+let
+  prev = 0 -> pre n;
+  n = if reset then 0
+      else if prev >= limit then limit
+      else prev + 1;
+  at_limit = n = limit;
+tel
+
+(* The observer states what we expect of the counter. *)
+node observer(reset: bool) returns (ok: bool);
+var
+  n: int;
+  full: bool;
+let
+  (n, full) = counter(reset, 10);
+  ok = n >= 0 and n <= 10 and (full => n = 10);
+  check ok;
+  --%PROPERTY not reset or n = 0;
+tel

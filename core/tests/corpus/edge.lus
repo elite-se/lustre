@@ -1,0 +1,15 @@
+-- Rising edge detector: `rise` is true exactly when `x` goes from false to true.
+node edge(x: bool) returns (rise: bool);
+let
+  rise = false -> x and not pre x;
+tel
+
+-- An edge can only be reported while the input is true.
+node edge_observer(x: bool) returns (ok: bool);
+var
+  rise: bool;
+let
+  rise = edge(x);
+  ok = rise => x;
+  check ok;
+tel

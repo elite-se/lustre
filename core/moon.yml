@@ -1,0 +1,9 @@
+language: 'rust'
+layer: 'library'
+
+project:
+  title: 'Core'
+  description: 'Dialects, typechecker, interpreter, SMT layer and proof engines.'
+
+dependsOn:
+  - 'parser'
