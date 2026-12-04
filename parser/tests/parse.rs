@@ -470,7 +470,7 @@ fn real_literals_are_those_of_kind2() {
 fn expectations_come_from_the_place_of_the_error() {
     assert_eq!(
         messages("node n(a: int) returns (); let tel"),
-        ["expected an identifier, found `)`"]
+        ["expected `const` or an identifier, found `)`"]
     );
 }
 
@@ -582,4 +582,60 @@ warning[W9999]: `pre x` has no value in the first step
   = note: a note
   = help: give it an initial value: `0 -> pre x`"
     );
+}
+
+/// Checked against Kind 2 3.0.0's lexer: `--%MAIN` and `--%PROPERTY` (also
+/// with `!`) are annotations, and any other line that starts with `--%` is a
+/// comment.
+#[test]
+fn kind2_annotations_and_the_comments_that_look_like_them() {
+    let source = "\
+node a(x: int) returns (y: int);
+let
+  y = x;
+  --%MAIN;
+  --%PROPERTY \"positive\" y >= 0;
+  --!PROPERTY y = x;
+  check \"named\" y = x;
+  --%UNKNOWN annotation, so a comment
+  --% also a comment
+  --%PROPERTIES is not the keyword
+  --%MAI
+  --%
+tel
+
+node b(x: int) returns (y: int);
+let
+  y = x;
+  --!MAIN : false;
+tel
+";
+    let parsed = parse_ok(source);
+    let [a, b] = nodes(&parsed.program)[..] else {
+        panic!("expected two nodes");
+    };
+    assert!(a.is_main);
+    assert!(!b.is_main);
+
+    let names: Vec<Option<&str>> = a
+        .body
+        .iter()
+        .filter_map(|item| match item {
+            Item::Property(property) => Some(property.name.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, [Some("positive"), None, Some("named")]);
+}
+
+#[test]
+fn an_input_can_be_declared_constant() {
+    let parsed =
+        parse_ok("node n(x: int; const k, m: int) returns (y: int); let y = x + k + m; tel");
+    let constant: Vec<bool> = nodes(&parsed.program)[0]
+        .inputs
+        .iter()
+        .map(|input| input.constant)
+        .collect();
+    assert_eq!(constant, [false, true, true]);
 }

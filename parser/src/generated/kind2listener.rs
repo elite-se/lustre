@@ -5,6 +5,16 @@ use super::kind2parser::*;
 
 pub trait Kind2Listener<'input> : ParseTreeListener<'input,Kind2ParserContextType>{
 /**
+ * Enter a parse tree produced by {@link Kind2Parser#paramGroup}.
+ * @param ctx the parse tree
+ */
+fn enter_paramGroup(&mut self, _ctx: &ParamGroupContext<'input>) { }
+/**
+ * Exit a parse tree produced by {@link Kind2Parser#paramGroup}.
+ * @param ctx the parse tree
+ */
+fn exit_paramGroup(&mut self, _ctx: &ParamGroupContext<'input>) { }
+/**
  * Enter a parse tree produced by {@link Kind2Parser#bodyItem}.
  * @param ctx the parse tree
  */
@@ -24,6 +34,16 @@ fn enter_property(&mut self, _ctx: &PropertyContext<'input>) { }
  * @param ctx the parse tree
  */
 fn exit_property(&mut self, _ctx: &PropertyContext<'input>) { }
+/**
+ * Enter a parse tree produced by {@link Kind2Parser#mainAnnotation}.
+ * @param ctx the parse tree
+ */
+fn enter_mainAnnotation(&mut self, _ctx: &MainAnnotationContext<'input>) { }
+/**
+ * Exit a parse tree produced by {@link Kind2Parser#mainAnnotation}.
+ * @param ctx the parse tree
+ */
+fn exit_mainAnnotation(&mut self, _ctx: &MainAnnotationContext<'input>) { }
 /**
  * Enter a parse tree produced by {@link Kind2Parser#program}.
  * @param ctx the parse tree
@@ -114,16 +134,6 @@ fn enter_paramList(&mut self, _ctx: &ParamListContext<'input>) { }
  * @param ctx the parse tree
  */
 fn exit_paramList(&mut self, _ctx: &ParamListContext<'input>) { }
-/**
- * Enter a parse tree produced by {@link Kind2Parser#paramGroup}.
- * @param ctx the parse tree
- */
-fn enter_paramGroup(&mut self, _ctx: &ParamGroupContext<'input>) { }
-/**
- * Exit a parse tree produced by {@link Kind2Parser#paramGroup}.
- * @param ctx the parse tree
- */
-fn exit_paramGroup(&mut self, _ctx: &ParamGroupContext<'input>) { }
 /**
  * Enter a parse tree produced by the {@code localVars}
  * labeled alternative in {@link Kind2Parser#localDecl}.

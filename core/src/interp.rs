@@ -140,6 +140,11 @@ struct Instance<'a> {
     calls: HashMap<Span, Instance<'a>>,
     /// The values of the node's own constants. They never change.
     constants: Option<HashMap<&'a str, Value>>,
+    /// The equation that defines each variable.
+    equations: HashMap<&'a str, &'a ast::Equation>,
+    /// The operand of every `pre` and the right-hand side of every `fby`, with
+    /// the place of the operator: what phase 2 has to store.
+    delayed: Vec<(Span, &'a ast::Expr)>,
 }
 
 /// What is known within one step of one instance.
@@ -155,12 +160,41 @@ struct Frame<'a> {
 
 impl<'a> Instance<'a> {
     fn of(node: &'a ast::Node) -> Self {
+        let mut equations = HashMap::new();
+        let mut delayed = Vec::new();
+        for item in &node.body {
+            let expr = match item {
+                ast::Item::Equation(equation) => {
+                    for target in &equation.lhs {
+                        equations.insert(target.name.as_str(), equation);
+                    }
+                    &equation.rhs
+                }
+                ast::Item::Assert(assert) => &assert.expr,
+                ast::Item::Property(property) => &property.expr,
+            };
+            expr.walk(&mut |expr| match &expr.kind {
+                ExprKind::Unary {
+                    op: UnaryOp::Pre,
+                    operand,
+                    ..
+                } => delayed.push((expr.span, operand.as_ref())),
+                ExprKind::Binary {
+                    op: BinaryOp::Fby,
+                    rhs,
+                    ..
+                } => delayed.push((expr.span, rhs.as_ref())),
+                _ => {}
+            });
+        }
         Self {
             node: Some(node),
             steps_done: 0,
             memory: HashMap::new(),
             calls: HashMap::new(),
             constants: None,
+            equations,
+            delayed,
         }
     }
 
@@ -172,6 +206,8 @@ impl<'a> Instance<'a> {
             memory: HashMap::new(),
             calls: HashMap::new(),
             constants: None,
+            equations: HashMap::new(),
+            delayed: Vec::new(),
         }
     }
 
@@ -237,29 +273,9 @@ impl<'a> Instance<'a> {
             .collect::<Result<_, _>>()?;
 
         // Phase 2: what `pre` and `fby` will read in the next step.
-        let mut next_memory = HashMap::new();
-        let mut delayed = Vec::new();
-        for item in &node.body {
-            let expr = match item {
-                ast::Item::Equation(equation) => &equation.rhs,
-                ast::Item::Assert(assert) => &assert.expr,
-                ast::Item::Property(property) => &property.expr,
-            };
-            expr.walk(&mut |expr| match &expr.kind {
-                ExprKind::Unary {
-                    op: UnaryOp::Pre,
-                    operand,
-                    ..
-                } => delayed.push((expr.span, operand.as_ref())),
-                ExprKind::Binary {
-                    op: BinaryOp::Fby,
-                    rhs,
-                    ..
-                } => delayed.push((expr.span, rhs.as_ref())),
-                _ => {}
-            });
-        }
-        for (place, operand) in delayed {
+        let mut next_memory = HashMap::with_capacity(self.delayed.len());
+        for index in 0..self.delayed.len() {
+            let (place, operand) = self.delayed[index];
             next_memory.insert(place, self.eval(program, &frame, operand)?);
         }
         self.memory = next_memory;
@@ -316,16 +332,7 @@ impl<'a> Instance<'a> {
         if let Some(value) = frame.variables.borrow().get(name) {
             return Ok(value.clone());
         }
-        let equation = self.node.and_then(|node| {
-            node.body.iter().find_map(|item| match item {
-                ast::Item::Equation(equation)
-                    if equation.lhs.iter().any(|target| target.name == name) =>
-                {
-                    Some(equation)
-                }
-                _ => None,
-            })
-        });
+        let equation = self.equations.get(name).copied();
         if let Some(equation) = equation {
             self.define(program, frame, equation)?;
             if let Some(value) = frame.variables.borrow().get(name) {

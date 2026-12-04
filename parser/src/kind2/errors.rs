@@ -330,7 +330,7 @@ const GROUPS: &[Group] = &[
     Group {
         description: "an equation",
         required: &["'('", "IDENT", "'assert'"],
-        optional: &["'check'", "'--%PROPERTY'"],
+        optional: &["'check'", "PROPERTY", "MAIN"],
     },
     Group {
         description: "a declaration",
@@ -409,6 +409,7 @@ fn describe_token(name: &str) -> String {
         "BOOL" => "`true` or `false`".to_owned(),
         "STRING" => "a string".to_owned(),
         "PROPERTY" => "`--%PROPERTY`".to_owned(),
+        "MAIN" => "`--%MAIN`".to_owned(),
         other => other.to_owned(),
     }
 }

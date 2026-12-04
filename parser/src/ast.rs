@@ -101,6 +101,9 @@ pub struct Node {
     pub locals: Vec<VarDecl>,
     pub constants: Vec<ConstDecl>,
     pub body: Vec<Item>,
+    /// Whether the node carries the annotation that makes it the one to
+    /// analyse (`--%MAIN;` in the `kind2` dialect).
+    pub is_main: bool,
     pub span: Span,
 }
 
@@ -114,6 +117,8 @@ pub struct Ident {
 pub struct VarDecl {
     pub name: Ident,
     pub ty: Type,
+    /// An input declared `const`: its value is fixed for the whole run.
+    pub constant: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,6 +160,8 @@ pub struct Assert {
 /// A property to prove: `check e;` or `--%PROPERTY e;` in the `kind2` dialect.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Property {
+    /// The name given to the property, without the quotes.
+    pub name: Option<String>,
     pub expr: Expr,
     pub span: Span,
 }

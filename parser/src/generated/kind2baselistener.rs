@@ -12,6 +12,18 @@ pub trait Kind2BaseListener<'input>:
      * Enter a parse tree produced by \{@link Kind2BaseParser#s}.
      * @param ctx the parse tree
      */
+    fn enter_paramgroup(&mut self, _ctx: &ParamGroupContext<'input>) {}
+    /**
+     * Exit a parse tree produced by \{@link  Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn exit_paramgroup(&mut self, _ctx: &ParamGroupContext<'input>) {}
+
+
+    /**
+     * Enter a parse tree produced by \{@link Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
     fn enter_bodyitem(&mut self, _ctx: &BodyItemContext<'input>) {}
     /**
      * Exit a parse tree produced by \{@link  Kind2BaseParser#s}.
@@ -30,6 +42,18 @@ pub trait Kind2BaseListener<'input>:
      * @param ctx the parse tree
      */
     fn exit_property(&mut self, _ctx: &PropertyContext<'input>) {}
+
+
+    /**
+     * Enter a parse tree produced by \{@link Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn enter_mainannotation(&mut self, _ctx: &MainAnnotationContext<'input>) {}
+    /**
+     * Exit a parse tree produced by \{@link  Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn exit_mainannotation(&mut self, _ctx: &MainAnnotationContext<'input>) {}
 
 
     /**
@@ -138,18 +162,6 @@ pub trait Kind2BaseListener<'input>:
      * @param ctx the parse tree
      */
     fn exit_paramlist(&mut self, _ctx: &ParamListContext<'input>) {}
-
-
-    /**
-     * Enter a parse tree produced by \{@link Kind2BaseParser#s}.
-     * @param ctx the parse tree
-     */
-    fn enter_paramgroup(&mut self, _ctx: &ParamGroupContext<'input>) {}
-    /**
-     * Exit a parse tree produced by \{@link  Kind2BaseParser#s}.
-     * @param ctx the parse tree
-     */
-    fn exit_paramgroup(&mut self, _ctx: &ParamGroupContext<'input>) {}
 
 
     /**

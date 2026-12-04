@@ -1,0 +1,12 @@
+node scale(x: int; const factor: int) returns (y: int);
+const twice: int = 2 * factor;
+let
+  y = x * twice;
+tel
+
+node n(x, k: int; const c: int) returns (a, b, d: int);
+let
+  a = scale(x, 3);
+  b = scale(x, c + 1);
+  d = scale(x, k);
+tel

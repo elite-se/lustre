@@ -169,6 +169,12 @@ pub fn simulate(
             let text = &inputs.rows[step][*column];
             let value = Value::parse(text, ty)
                 .map_err(|error| message(format!("step {step}, input `{name}`: {error}")))?;
+            let index = values.len();
+            if signature.constant_inputs[index] && step > 0 && *text != inputs.rows[0][*column] {
+                return Err(message(format!(
+                    "step {step}: input `{name}` is declared `const`, and its value changes"
+                )));
+            }
             values.push(value);
         }
         let result = simulator.step(&values).map_err(|mut error| {
@@ -211,8 +217,19 @@ pub fn simulate(
     })
 }
 
-/// The node to run when none is named: the one that no other node calls.
+/// The node to run when none is named: the one marked as main, or else the one
+/// that no other node calls.
 pub fn main_node(analysis: &Analysis) -> Result<String, String> {
+    let marked: Vec<&str> = analysis
+        .program
+        .nodes()
+        .filter(|node| node.is_main)
+        .map(|node| node.name.name.as_str())
+        .collect();
+    if let [only] = marked.as_slice() {
+        return Ok((*only).to_owned());
+    }
+
     let mut called = Vec::new();
     analysis.program.for_each_expr(&mut |expr| {
         if let lustre_parser::ast::ExprKind::Call { callee, .. } = &expr.kind {

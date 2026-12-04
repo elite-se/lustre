@@ -447,9 +447,6 @@ About twenty more syntax forms were run through both parsers (tuples, conversion
 functions, local constants, optional semicolons, comments, annotations, includes).
 They agree except for the following, where we are stricter or not there yet:
 
-- `--%MAIN;` is accepted by Kind 2 and is an error for us. It is planned for M3.
-- A line that starts with `--%` and is not a known annotation is a comment for
-  Kind 2 and an error for us.
 - `returns ()`, a node without outputs, is accepted by Kind 2 and rejected by us.
 - Hexadecimal integers such as `0x1F` are accepted by Kind 2 and rejected by us.
 - Kind 2 rejects `pre` and `->` inside a `function`. We do not check that yet; it
@@ -532,6 +529,53 @@ New diagnostic codes, each with an explanation and a snapshot:
 - An input of an abstract type cannot be simulated, because no value of it can be
   written.
 
+### 7.5 The examples of the Kind 2 web interface
+
+The 40 example programs of the web interface at `kind.cs.uiowa.edu/app` are in
+`core/tests/corpus/kind2-web/`, copied unchanged from its API. They are what a new
+Kind 2 user meets first.
+
+**Accepted: 32 of 40.** `STATUS.tsv` records the result for each example, and a test
+fails when it changes. The eight that are not accepted need features from later
+milestones:
+
+| Example | Needs |
+|---|---|
+| `BacteriaPopulation`, `ElevatorSpec`, `StopwatchSpec` | contracts (M6) |
+| `RailroadController`, `Thermostat` | enums (M5) |
+| `Array` | arrays (M5) |
+| `CruiseController` | imported nodes |
+| `Alur` | imported nodes; Kind 2 3.0.0 itself rejects this example |
+
+To get from 19 to 32, the `kind2` dialect gained four things that these examples
+use:
+
+- `--%MAIN;` and `--!MAIN : true;`, which mark the node to analyse;
+- a name on a property: `check "name" e;` and `--%PROPERTY "name" e;`;
+- inputs declared `const`, whose arguments must be constant;
+- a line that starts with `--%` and is no known annotation is a comment, as in
+  Kind 2.
+
+**Simulated: 59 nodes, 300 steps each.** For every accepted example, each node that
+no other node calls was run on generated inputs, and the run is recorded as
+`NAME.NODE.trace.csv`. A test replays all of them. The inputs come from a seeded
+generator in the test, so a trace can be recorded again.
+
+**Compared with Kind 2 3.0.0's interpreter** on the same inputs:
+
+- 58 of the 59 traces agree in every value: 133 output streams.
+- For three nodes of `Car`, only the first 30 steps were compared. Kind 2's
+  interpreter calls the solver in every step and did not finish 300 steps of them in
+  45 seconds.
+- `ReqIgnoresSecond.ReqN` could not be compared. The generated inputs violate an
+  assertion of the node, and Kind 2's interpreter then stops with "Transition
+  relation not satisfiable". Ours reports the violated assertion and goes on.
+
+The comparison was run by hand with a script; Kind 2 is not part of CI yet.
+
+Development builds now optimize dependencies, and lightly our own code. Without
+that, replaying the traces took 13 seconds; it takes one.
+
 ## 8. Risks
 
 - **R1: `antlr4rust` is not an official ANTLR target.** Its generator lives in a fork
@@ -563,8 +607,11 @@ New diagnostic codes, each with an explanation and a snapshot:
 4. Editor component for the web app: CodeMirror or Monaco. Decide in M4.
 5. Project and binary name. `lustre` is a placeholder.
 6. Should the `kind2` dialect accept the forms where it is stricter than Kind 2
-   today (section 7.3): nodes without outputs, hexadecimal integers, unknown `--%`
-   lines as comments?
+   today (section 7.3): nodes without outputs, hexadecimal integers?
+7. Under which terms may the web interface's examples be redistributed? They carry
+   no licence notice. This matters before the repository is published.
+8. `const` is accepted on outputs and local variables too, and ignored there. Find
+   out what Kind 2 does and match it.
 
 ## 10. References
 

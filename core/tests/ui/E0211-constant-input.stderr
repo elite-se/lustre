@@ -1,0 +1,8 @@
+error[E0211]: input `factor` of `scale` is constant, and this argument is not
+  --> E0211-constant-input.lus:11:16
+   |
+ 1 | node scale(x: int; const factor: int) returns (y: int);
+   |      ----- `factor` is declared `const` here
+...
+11 |   d = scale(x, k);
+   |                ^ changes from step to step

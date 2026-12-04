@@ -1,0 +1,40 @@
+5810	ok
+Abs	ok
+Alur	line 30: [E0002] expected `(`, found `bool_choose`
+Array	line 1: [E0001] unknown character `^`
+BacteriaPopulation	line 24: [E0002] expected a declaration or end of file, found `contract`
+Car	ok
+Const123	ok
+CruiseController	line 41: [E0002] expected `(`, found `SetSpeed`
+DownCounter	ok
+DownCounters	ok
+EdgeReq	ok
+ElevatorSpec	line 98: [E0002] expected a declaration or end of file, found `contract`
+EvensFrom	ok
+Factorial	ok
+FallingEdge	ok
+FallingEdge2	ok
+Fibonacci	ok
+First	ok
+RailroadController	line 14: [E0001] unknown character `{`
+ReqIgnoresSecond	ok
+ReqSwitchInt	ok
+ReqSwitches	ok
+ReqTrafficLight1	ok
+ReqTrafficLight2	ok
+ReqTrafficLight3	ok
+RisingEdge	ok
+SimpleSwitch	ok
+Since	ok
+SinceIncl	ok
+Sofar	ok
+StopwatchSpec	line 6: [E0002] expected a declaration or end of file, found `contract`
+Sum	ok
+Switch	ok
+SwitchReq	ok
+Switches	ok
+Thermostat	line 8: [E0001] unknown character `{`
+TrafficLight1	ok
+TrafficLight2	ok
+TrafficLight3	ok
+UpCounter	ok

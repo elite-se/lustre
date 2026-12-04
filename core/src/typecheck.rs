@@ -19,6 +19,8 @@ use crate::{Diagnostic, Span, codes};
 pub struct Signature {
     pub kind: ast::NodeKind,
     pub inputs: Vec<(String, Type)>,
+    /// For each input, whether it is declared `const`.
+    pub constant_inputs: Vec<bool>,
     pub outputs: Vec<(String, Type)>,
     /// Where the name is declared.
     pub span: Span,
@@ -78,6 +80,9 @@ struct Constant {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum VarKind {
     Input,
+    /// An input declared `const`: read-only like an input, and usable where a
+    /// constant is required.
+    ConstantInput,
     Output,
     Local,
     Constant,
@@ -173,6 +178,7 @@ impl Checker<'_> {
             let signature = Signature {
                 kind: node.kind,
                 inputs: params(self, &node.inputs),
+                constant_inputs: node.inputs.iter().map(|decl| decl.constant).collect(),
                 outputs: params(self, &node.outputs),
                 span: node.name.span,
             };
@@ -286,6 +292,10 @@ impl Checker<'_> {
         for (decls, kind) in groups {
             for decl in decls {
                 let ty = self.resolve(&decl.ty);
+                let kind = match kind {
+                    VarKind::Input if decl.constant => VarKind::ConstantInput,
+                    kind => kind,
+                };
                 self.declare(&mut scope, &decl.name, ty, kind);
             }
         }
@@ -398,7 +408,9 @@ impl Checker<'_> {
             return Type::Error;
         };
         match var.kind {
-            VarKind::Input => self.cannot_define(target, "an input", Some(var.span)),
+            VarKind::Input | VarKind::ConstantInput => {
+                self.cannot_define(target, "an input", Some(var.span))
+            }
             VarKind::Constant => self.cannot_define(target, "a constant", Some(var.span)),
             VarKind::Output | VarKind::Local => {
                 if let Some(first) = defined.insert(target.name.as_str(), target.span) {
@@ -532,6 +544,7 @@ impl Checker<'_> {
                     .iter()
                     .map(|arg| self.infer(arg, scope, context))
                     .collect();
+                self.constant_arguments(callee, args, scope);
                 self.call(callee, args, &found, expr.span, context)
             }
         }
@@ -546,7 +559,8 @@ impl Checker<'_> {
     ) -> Type {
         let var = scope.and_then(|scope| scope.vars.get(name));
         if let Some(var) = var {
-            if context == Context::Constant && var.kind != VarKind::Constant {
+            let fixed = matches!(var.kind, VarKind::Constant | VarKind::ConstantInput);
+            if context == Context::Constant && !fixed {
                 self.out.push(
                     Diagnostic::error(
                         codes::NOT_CONSTANT,
@@ -569,6 +583,75 @@ impl Checker<'_> {
         }
         self.out.push(unknown("variable", name, span, &known));
         Type::Error
+    }
+
+    /// An argument for an input declared `const` must itself be fixed for the
+    /// whole run.
+    fn constant_arguments(
+        &mut self,
+        callee: &ast::Ident,
+        args: &[ast::Expr],
+        scope: Option<&Scope<'_>>,
+    ) {
+        let Some(signature) = self.nodes.get(&callee.name).cloned() else {
+            return;
+        };
+        for (index, arg) in args.iter().enumerate() {
+            let constant = signature
+                .constant_inputs
+                .get(index)
+                .copied()
+                .unwrap_or(false);
+            if !constant || self.is_fixed(arg, scope) {
+                continue;
+            }
+            let name = signature
+                .inputs
+                .get(index)
+                .map_or("", |(name, _)| name.as_str());
+            self.out.push(
+                Diagnostic::error(
+                    codes::NOT_CONSTANT,
+                    format!(
+                        "input `{name}` of `{}` is constant, and this argument is not",
+                        callee.name
+                    ),
+                    arg.span,
+                )
+                .label("changes from step to step")
+                .secondary(signature.span, format!("`{name}` is declared `const` here")),
+            );
+        }
+    }
+
+    /// Whether `expr` has the same value in every step: it uses constants and
+    /// constant inputs only, and no memory.
+    fn is_fixed(&self, expr: &ast::Expr, scope: Option<&Scope<'_>>) -> bool {
+        let mut fixed = true;
+        expr.walk(&mut |part| match &part.kind {
+            ExprKind::Name(name) => {
+                let var = scope.and_then(|scope| scope.vars.get(name));
+                fixed &= match var {
+                    Some(var) => matches!(var.kind, VarKind::Constant | VarKind::ConstantInput),
+                    None => self.constants.contains_key(name),
+                };
+            }
+            ExprKind::Unary {
+                op: UnaryOp::Pre, ..
+            }
+            | ExprKind::Binary {
+                op: BinaryOp::Arrow | BinaryOp::Fby,
+                ..
+            } => fixed = false,
+            ExprKind::Call { callee, .. } => {
+                fixed &= self
+                    .nodes
+                    .get(&callee.name)
+                    .is_some_and(|signature| signature.kind == ast::NodeKind::Function);
+            }
+            _ => {}
+        });
+        fixed
     }
 
     fn needs_memory(&mut self, context: Context, span: Span, what: &str) {

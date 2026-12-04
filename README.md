@@ -73,6 +73,10 @@ BLESS=1 cargo test -p lustre-core --test ui
 (`PROGRAM.NODE.trace.csv`) that a test replays. They were compared with Kind 2's
 interpreter when they were recorded.
 
+`core/tests/corpus/kind2-web/` holds the 40 examples of the Kind 2 web
+interface, a record of which ones the toolchain accepts, and a 300-step trace
+for each node of those. See the README in that directory.
+
 ## Changing a grammar
 
 The grammars are in `parser/grammar/`. The Rust code generated from them is

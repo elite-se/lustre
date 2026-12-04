@@ -225,6 +225,14 @@ impl Lowerer<'_> {
                 .iter()
                 .filter_map(|item| self.item(item))
                 .collect(),
+            // `--%MAIN;` marks the node; `--!MAIN : false;` does not.
+            is_main: ctx.bodyItem_all().iter().any(|item| {
+                item.mainAnnotation().is_some_and(|main| {
+                    main.value
+                        .as_deref()
+                        .is_none_or(|value| value.get_text() == "true")
+                })
+            }),
             span: ctx_span(ctx),
         })
     }
@@ -246,8 +254,13 @@ impl Lowerer<'_> {
         }
         let property = ctx.property()?;
         let span = ctx_span(&*property);
+        let name = property
+            .name
+            .as_deref()
+            .and_then(real_token)
+            .map(|name| name.get_text().trim_matches('"').to_owned());
         let expr = self.operand(property.expr(), span);
-        Some(ast::Item::Property(ast::Property { expr, span }))
+        Some(ast::Item::Property(ast::Property { name, expr, span }))
     }
 
     /// Lowers a sub-expression that the grammar requires. If the parser could
@@ -403,10 +416,12 @@ fn var_decls(groups: &[Rc<ParamGroupContextAll<'_>>]) -> Vec<ast::VarDecl> {
         let Some(ty) = group.typeName().and_then(|ty| type_name(&ty)) else {
             continue;
         };
+        let constant = group.constant.as_deref().and_then(real_token).is_some();
         for name in idents(&group.IDENT_all()) {
             decls.push(ast::VarDecl {
                 name,
                 ty: ty.clone(),
+                constant,
             });
         }
     }
