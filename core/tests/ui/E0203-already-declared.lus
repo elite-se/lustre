@@ -1,0 +1,13 @@
+const limit: int = 10;
+const limit: int = 20;
+
+node n(x: int) returns (y: int);
+var x: int; limit: int;
+let
+  y = 0;
+tel
+
+node n(x: int) returns (y: int);
+let
+  y = x;
+tel

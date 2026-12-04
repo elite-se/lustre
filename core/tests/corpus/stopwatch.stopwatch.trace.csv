@@ -1,0 +1,11 @@
+step,toggle,clear,time,running
+0,false,false,0,false
+1,true,false,1,true
+2,false,false,2,true
+3,false,false,3,true
+4,true,false,3,false
+5,false,false,3,false
+6,true,true,0,true
+7,false,false,1,true
+8,false,true,0,true
+9,false,false,1,true

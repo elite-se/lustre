@@ -1,0 +1,16 @@
+error[E0201]: mismatched types
+ --> E0201-call-argument.lus:8:13
+  |
+1 | node scale(x: real; factor: int) returns (y: real);
+  |      ----- input `x` of `scale` is `real`
+...
+8 |   y = scale(a, 2);
+  |             ^ expected `real`, found `int`
+  |
+  = help: convert the value with `real ...`
+
+error[E0201]: mismatched types
+ --> E0201-call-argument.lus:9:12
+  |
+9 |   (p, q) = scale(1.0, a);
+  |            ^^^^^^^^^^^^^ expected `(int, int)`, found `real`

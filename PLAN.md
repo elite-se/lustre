@@ -1,6 +1,6 @@
 # Lustre toolchain: plan
 
-Status: M0 and M1 done, M2 next. Last updated 2026-12-04.
+Status: M0, M1 and M2 done, M3 next. Last updated 2026-12-04.
 
 ## 1. Goal
 
@@ -136,7 +136,7 @@ Extensions over the core, in the order they are planned:
 
 | Extension | Milestone |
 |---|---|
-| Properties: `check e;`, `--%PROPERTY e;`, `--%MAIN;` | M3 |
+| Properties: `check e;`, `--%PROPERTY e;`, `--%MAIN;` | M3 | Normalization, transition system, SMT layer, `SolverSession`, BMC and k-induction, subprocess backend, property syntax. CLI `prove`. Carried over from M2: `include`, JSON output. | Verdicts match Kind 2 on the core corpus; all counterexamples replay. |
 | Machine integers `int8` `int16` `int32` `int64` `uint8` `uint16` `uint32` `uint64`, with explicit conversions | M5 |
 | Enums, records, arrays (no slices or concatenation, as in Kind 2) | M5 |
 | Subrange types | M5 |
@@ -303,7 +303,7 @@ Worker.
 |---|---|---|
 | M0 ✓ | moon workspace, five empty packages, CI. ANTLR spike: a core grammar, a dialect grammar that imports it, generated to Rust. | A test parses a 20-line node through the `parser` API. Done 2026-12-04; see section 7.1. |
 | M1 ✓ | Full V4 core grammar, AST, `kind2` dialect with its feature flags. Diagnostic types, text renderer, an error strategy for the parser, targeted syntax errors. | Core corpus parses and is valid Kind 2; a switched-off feature is reported by name; a file with several syntax errors reports all of them. Done 2026-12-04; see section 7.2. |
-| M2 | Typechecker and interpreter. CLI `check` and `sim`. | Corpus traces match expected outputs. |
+| M2 ✓ | Typechecker and interpreter. CLI `check` and `sim`. | Corpus traces match expected outputs. Done 2026-12-04; see section 7.4. |
 | M3 | Normalization, transition system, SMT layer, `SolverSession`, BMC and k-induction, subprocess backend, property syntax. CLI `prove`. | Verdicts match Kind 2 on the core corpus; all counterexamples replay. |
 | M4 | WASM build and web app with in-browser solving. | A property is proved and a counterexample is shown, with no server. |
 | M5 | Machine integers, enums, records, arrays, subranges. | Verdicts match Kind 2 on programs using them. |
@@ -454,6 +454,83 @@ They agree except for the following, where we are stricter or not there yet:
 - Hexadecimal integers such as `0x1F` are accepted by Kind 2 and rejected by us.
 - Kind 2 rejects `pre` and `->` inside a `function`. We do not check that yet; it
   belongs to the typechecker in M2.
+
+### 7.4 M2 results
+
+**Typechecker** (`core/src/typecheck.rs`). It resolves names and checks types by
+Kind 2's rules, each of which was probed against Kind 2 3.0.0 first:
+
+- `int` and `real` never mix. `+ - *` take two `int` or two `real`; `div` and `mod`
+  take `int`; `/` works on both and is `div` on integers.
+- `int x` and `real x` convert, and are allowed on a value that already has the type.
+- Declarations may come in any order. A local name must not hide a global constant.
+- Every output and local variable has exactly one equation. Inputs and constants
+  have none.
+- A function uses no `pre`, `->` or `fby` and calls no node.
+- The value of a constant uses no variable.
+
+An expression with an error gets an error type that fits everywhere, so one mistake
+is reported once. After a syntax error the typechecker does not run, because the gaps
+in the tree would show up as unknown names. Unknown names get a "similar name"
+suggestion, and an `int` literal where a `real` is needed gets a fix.
+
+**Causality** (`core/src/causality.rs`). A variable that needs its own value within
+one step is an error, shown as the chain of equations. Dependencies through calls are
+exact: for each node the pass works out which inputs each output needs in the same
+step, so `(p, q) = pass(q + a)` is accepted when `pass` delays the input on its way
+to `q`. Kind 2 accepts the same program. Recursion between nodes is an error.
+
+**Interpreter** (`core/src/interp.rs`). `int` is unbounded and `real` an exact
+rational. A step has two phases: first every variable is computed, with `pre` reading
+what the previous step stored; then the operand of every `pre` is evaluated and
+stored. Every expression runs in every step, so a node inside an untaken `if` branch
+still advances. `pre` in the first step has no value, shown as `_`.
+
+The interpreter works on the syntax tree, not on the normalized form that section
+5.1 plans. That is deliberate: M3's encoding will be checked by replaying its
+counterexamples here, and an interpreter that shares no code with the encoding is the
+stronger check.
+
+**`lustre sim`** reads a CSV table of inputs and prints a table of inputs and
+outputs. It reports each property as holding, violated in a step, or without value,
+and fails if a property is violated. A node without inputs needs `--steps`.
+
+**Checked against Kind 2's interpreter.** Seven nodes of the corpus were run in both
+tools on the same inputs: 17 output streams over 8 to 18 steps, including Euclidean
+`div` and `mod` on negative numbers, `int` rounding down, and unary minus. All values
+agree. The traces are checked in as `core/tests/corpus/*.trace.csv` and replayed by a
+test.
+
+One difference was Kind 2's: its interpreter reads the input `-0.5` as `1/2`. A
+negative decimal with a zero before the point loses its sign (`-1.5` is read
+correctly). Our trace keeps such a value; the comparison used `-1.125` in its place.
+
+New diagnostic codes, each with an explanation and a snapshot:
+
+| Code | Meaning |
+|---|---|
+| `E0201` | Mismatched types |
+| `E0202` | Unknown name |
+| `E0203` | Name declared twice |
+| `E0204` | Wrong number of arguments |
+| `E0205` | Equation for an input or a constant |
+| `E0206` | Output or local variable without an equation |
+| `E0207` | Variable defined twice |
+| `E0208` | Causality cycle |
+| `E0209` | Recursive node |
+| `E0210` | State in a function |
+| `E0211` | Constant that depends on a variable |
+| `E0212` | `include`, which is not resolved yet |
+| `W0201` | Local variable that nothing reads |
+
+**Not done, and why.**
+
+- `include` is reported as unsupported (`E0212`). Reading other files needs spans
+  that name their file, which touches every diagnostic. Moved to M3.
+- JSON output of diagnostics. Moved to M3.
+- No warning yet for a `pre` that is read in the first step without `->`.
+- An input of an abstract type cannot be simulated, because no value of it can be
+  written.
 
 ## 8. Risks
 

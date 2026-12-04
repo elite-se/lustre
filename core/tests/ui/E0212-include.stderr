@@ -1,0 +1,7 @@
+error[E0212]: `include` is not supported yet
+ --> E0212-include.lus:1:1
+  |
+1 | include "library.lus"
+  | ^^^^^^^^^^^^^^^^^^^^^ this file is not read
+  |
+  = help: copy the declarations that the program needs into this file

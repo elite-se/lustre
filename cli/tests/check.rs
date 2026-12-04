@@ -107,10 +107,14 @@ fn explain_without_a_code_lists_all_codes() {
                 .to_owned()
         })
         .collect();
-    assert_eq!(
-        listed,
-        ["E0001", "E0002", "E0003", "E0004", "E0005", "E0102"]
-    );
+    // Codes from every stage, in order.
+    for code in ["E0001", "E0102", "E0201", "W0201"] {
+        assert!(
+            listed.iter().any(|listed| listed == code),
+            "{code} is missing"
+        );
+    }
+    assert!(listed.is_sorted(), "{listed:?}");
 }
 
 #[test]

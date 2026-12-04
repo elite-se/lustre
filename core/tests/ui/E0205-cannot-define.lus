@@ -1,0 +1,10 @@
+const limit: int = 10;
+
+node n(x: int) returns (y: int);
+const k: int = 1;
+let
+  x = 1;
+  k = 2;
+  limit = 3;
+  y = x;
+tel

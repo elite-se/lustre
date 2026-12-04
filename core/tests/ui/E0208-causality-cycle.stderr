@@ -1,0 +1,27 @@
+error[E0208]: `x` needs its own value in the same step, through `y` and `z`
+ --> E0208-causality-cycle.lus:3:3
+  |
+3 |   x = y + a;
+  |   ^ `x` needs `y`
+4 |   y = z;
+  |   - `y` needs `z`
+5 |   z = x;
+  |   - `z` needs `x`
+  |
+  = help: break the cycle with `pre`, which reads the value of the previous step
+
+error[E0208]: `w` needs its own value in the same step
+ --> E0208-causality-cycle.lus:6:3
+  |
+6 |   w = w + 1;
+  |   ^ `w` needs `w`
+  |
+  = help: break the cycle with `pre`, which reads the value of the previous step
+
+error[E0208]: `p` needs its own value in the same step
+  --> E0208-causality-cycle.lus:23:4
+   |
+23 |   (p, q) = pass(p + a);
+   |    ^ `p` needs `p`
+   |
+   = help: break the cycle with `pre`, which reads the value of the previous step

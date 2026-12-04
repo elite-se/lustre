@@ -1,0 +1,14 @@
+-- Arithmetic where tools tend to disagree: division and remainder of negative
+-- numbers, conversions, and the precedence of unary minus.
+node arith(a, b: int; r: real)
+returns (q, m, s, floor, neg, total: int; x: real; small: bool);
+let
+  q = a div b;
+  m = a mod b;
+  s = a / b;
+  floor = int r;
+  neg = - a mod b;
+  total = 0 -> pre total + a;
+  x = real a / 4.0 + r;
+  small = x < 1.5 and not (a = b);
+tel

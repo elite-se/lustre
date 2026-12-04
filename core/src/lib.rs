@@ -4,10 +4,21 @@
 //! This crate must compile to WebAssembly, so it does no I/O and starts no
 //! processes. Solvers are reached through a trait that the host implements.
 
+mod causality;
 pub mod codes;
+mod interp;
 pub mod kind2;
+pub mod trace;
+mod typecheck;
+mod types;
+mod value;
 
 use std::fmt;
+
+pub use interp::{SimError, Simulator, Step};
+pub use typecheck::{Signature, Symbols};
+pub use types::Type;
+pub use value::Value;
 
 pub use lustre_parser::{
     Code, Diagnostic, Dialect, Edit, Explanation, Label, Severity, Span, Style, Suggestion, ast,
@@ -88,18 +99,62 @@ impl fmt::Display for UnknownFeature {
 
 impl std::error::Error for UnknownFeature {}
 
-/// Reports every problem found in `source`, in source order.
-///
-/// Runs the parser and the dialect's feature checks. The typechecker joins in
-/// M2.
-pub fn check(source: &str, options: &Options) -> Vec<Diagnostic> {
+/// A program after all checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Analysis {
+    pub program: ast::Program,
+    /// The resolved names. Complete only if there are no errors.
+    pub symbols: Symbols,
+    /// Every problem found, in source order.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Analysis {
+    pub fn has_errors(&self) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity == Severity::Error)
+    }
+}
+
+/// Parses and checks `source`: syntax, the dialect's feature flags, names,
+/// types, and causality.
+pub fn analyze(source: &str, options: &Options) -> Analysis {
     let parsed = lustre_parser::parse(source, options.dialect());
     let mut diagnostics = parsed.diagnostics;
+
+    // After a syntax error parts of the program are missing. Checking the rest
+    // would report the gaps as unknown names and missing equations.
+    let complete = !diagnostics.iter().any(|diagnostic| {
+        [
+            lustre_parser::codes::UNKNOWN_CHARACTER,
+            lustre_parser::codes::SYNTAX_ERROR,
+        ]
+        .contains(&diagnostic.code)
+    });
+
     match options {
         Options::Kind2(features) => kind2::check(&parsed.program, features, &mut diagnostics),
     }
+    let mut symbols = Symbols::default();
+    if complete {
+        symbols = typecheck::check(&parsed.program, &mut diagnostics);
+        causality::check(&parsed.program, &symbols, &mut diagnostics);
+    }
+
     diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
-    diagnostics
+    // A type that is written once can be resolved in several passes.
+    diagnostics.dedup();
+    Analysis {
+        program: parsed.program,
+        symbols,
+        diagnostics,
+    }
+}
+
+/// Reports every problem found in `source`, in source order.
+pub fn check(source: &str, options: &Options) -> Vec<Diagnostic> {
+    analyze(source, options).diagnostics
 }
 
 /// The long-form explanation of every diagnostic code, ordered by code.

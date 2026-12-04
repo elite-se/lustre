@@ -1,0 +1,7 @@
+warning[W0201]: local variable `doubled` is never read
+ --> W0201-unused-variable.lus:2:5
+  |
+2 | var doubled, _spare: int;
+  |     ^^^^^^^ no equation or property uses it
+  |
+  = help: remove it, or rename it to `_doubled` if it is unused on purpose

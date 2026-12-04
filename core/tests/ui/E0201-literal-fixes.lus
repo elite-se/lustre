@@ -1,0 +1,5 @@
+node n(r: real) returns (a: real; b: int);
+let
+  a = r + 1;
+  b = 2.0;
+tel

@@ -1,0 +1,7 @@
+-- A node without inputs. It runs on the base clock like any other node.
+node ticker() returns (n: int; even: bool);
+let
+  n = 0 -> pre n + 1;
+  even = n mod 2 = 0;
+  check n >= 0;
+tel

@@ -1,0 +1,15 @@
+error[E0206]: output `z` has no equation
+ --> E0206-not-defined.lus:1:28
+  |
+1 | node n(x: int) returns (y, z: int);
+  |                            ^ declared here, and never defined
+  |
+  = help: add an equation `z = ...;` to the body
+
+error[E0206]: local variable `t` has no equation
+ --> E0206-not-defined.lus:2:5
+  |
+2 | var t: int;
+  |     ^ declared here, and never defined
+  |
+  = help: add an equation `t = ...;` to the body

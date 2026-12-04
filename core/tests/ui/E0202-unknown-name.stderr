@@ -1,0 +1,45 @@
+error[E0202]: unknown type `sped`
+ --> E0202-unknown-name.lus:3:47
+  |
+3 | node count(step: int) returns (total: int; v: sped);
+  |                                               ^^^^ not declared
+  |
+help: a type with a similar name exists
+  |
+3 | node count(step: int) returns (total: int; v: speed);
+  |                                                  +
+
+error[E0202]: unknown variable `totl`
+ --> E0202-unknown-name.lus:5:20
+  |
+5 |   total = 0 -> pre totl + setp;
+  |                    ^^^^ not declared
+  |
+help: a variable with a similar name exists
+  |
+5 |   total = 0 -> pre total + setp;
+  |                       +
+
+error[E0202]: unknown variable `setp`
+ --> E0202-unknown-name.lus:5:27
+  |
+5 |   total = 0 -> pre totl + setp;
+  |                           ^^^^ not declared
+  |
+help: a variable with a similar name exists
+  |
+5 -   total = 0 -> pre totl + setp;
+5 +   total = 0 -> pre totl + step;
+  |
+
+error[E0202]: unknown node `clmap`
+ --> E0202-unknown-name.lus:6:7
+  |
+6 |   v = clmap(1.0);
+  |       ^^^^^ not declared
+  |
+help: a node with a similar name exists
+  |
+6 -   v = clmap(1.0);
+6 +   v = clamp(1.0);
+  |

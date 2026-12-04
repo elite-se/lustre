@@ -1,0 +1,17 @@
+error[E0204]: `add` takes 2 arguments, and 1 is given
+ --> E0204-wrong-argument-count.lus:8:7
+  |
+1 | node add(a, b: int) returns (s: int);
+  |      --- declared here
+...
+8 |   y = add(x) + add(x, x, x);
+  |       ^^^^^^ 1 argument
+
+error[E0204]: `add` takes 2 arguments, and 3 are given
+ --> E0204-wrong-argument-count.lus:8:16
+  |
+1 | node add(a, b: int) returns (s: int);
+  |      --- declared here
+...
+8 |   y = add(x) + add(x, x, x);
+  |                ^^^^^^^^^^^^ 3 arguments

@@ -1,0 +1,28 @@
+error[E0201]: `+` cannot be applied to `real` and `int`
+ --> E0201-literal-fixes.lus:3:9
+  |
+3 |   a = r + 1;
+  |       - ^ - `int`
+  |       | |
+  |       | takes two `int` or two `real` operands
+  |       `real`
+  |
+help: write the literal as a `real`
+  |
+3 |   a = r + 1.0;
+  |            ++
+
+error[E0201]: mismatched types
+ --> E0201-literal-fixes.lus:4:7
+  |
+1 | node n(r: real) returns (a: real; b: int);
+  |                                   - declared here
+...
+4 |   b = 2.0;
+  |       ^^^ expected `int`, found `real`
+  |
+help: write the literal as `int`
+  |
+4 -   b = 2.0;
+4 +   b = 2;
+  |

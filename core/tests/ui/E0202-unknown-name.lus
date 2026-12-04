@@ -1,0 +1,12 @@
+type speed = real;
+
+node count(step: int) returns (total: int; v: sped);
+let
+  total = 0 -> pre totl + setp;
+  v = clmap(1.0);
+tel
+
+function clamp(x: real) returns (y: real);
+let
+  y = x;
+tel

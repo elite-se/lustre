@@ -1,10 +1,12 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anstream::{eprintln, println};
 use clap::{Parser, Subcommand};
-use lustre_core::{Dialect, Options, Severity, Style};
+use lustre_core::trace::{self, Table};
+use lustre_core::{Analysis, Dialect, Options, Severity, Style};
 
 #[derive(Parser)]
 #[command(
@@ -36,6 +38,36 @@ enum Command {
         #[arg(long)]
         deny_warnings: bool,
     },
+    /// Run a node step by step and print its inputs and outputs as CSV
+    Sim {
+        /// The Lustre source file
+        file: PathBuf,
+
+        /// The node to run. Default: the node that no other node calls
+        #[arg(long)]
+        node: Option<String>,
+
+        /// A CSV file with one column per input and one row per step
+        #[arg(long, value_name = "FILE")]
+        input: Option<PathBuf>,
+
+        /// The number of steps. Default: the number of rows of the input file.
+        /// Required for a node without inputs
+        #[arg(long)]
+        steps: Option<usize>,
+
+        /// The value of a constant that the program declares without one
+        #[arg(long = "const", value_name = "NAME=VALUE", value_parser = parse_constant)]
+        constants: Vec<(String, String)>,
+
+        /// The Lustre dialect the file is written in
+        #[arg(long, default_value = Dialect::Kind2.name(), value_parser = parse_dialect)]
+        dialect: Dialect,
+
+        /// Switch a feature of the dialect on or off, as NAME=on or NAME=off
+        #[arg(long = "feature", value_name = "NAME=on|off", value_parser = parse_feature)]
+        features: Vec<(String, bool)>,
+    },
     /// Explain a diagnostic code such as E0002, or list all codes
     Explain {
         /// The code to explain
@@ -55,20 +87,43 @@ fn main() -> ExitCode {
             dialect,
             features,
             deny_warnings,
-        } => {
-            let mut options = Options::for_dialect(dialect);
-            for (name, enabled) in features {
-                // Feature flags belong to the dialect, so the name can only be
-                // checked once the dialect is known.
-                if let Err(error) = options.set_feature(&name, enabled) {
-                    eprintln!("error: {error}");
-                    return ExitCode::from(EXIT_FAILURE);
-                }
-            }
-            check(&file, &options, deny_warnings)
-        }
+        } => match options(dialect, features) {
+            Ok(options) => check(&file, &options, deny_warnings),
+            Err(code) => code,
+        },
+        Command::Sim {
+            file,
+            node,
+            input,
+            steps,
+            constants,
+            dialect,
+            features,
+        } => match options(dialect, features) {
+            Ok(options) => sim(&file, &options, node, input.as_deref(), steps, constants),
+            Err(code) => code,
+        },
         Command::Explain { code } => explain(code.as_deref()),
     }
+}
+
+/// The dialect with the feature settings from the command line.
+fn options(dialect: Dialect, features: Vec<(String, bool)>) -> Result<Options, ExitCode> {
+    let mut options = Options::for_dialect(dialect);
+    for (name, enabled) in features {
+        // Feature flags belong to the dialect, so the name can only be checked
+        // once the dialect is known.
+        if let Err(error) = options.set_feature(&name, enabled) {
+            eprintln!("error: {error}");
+            return Err(ExitCode::from(EXIT_FAILURE));
+        }
+    }
+    Ok(options)
+}
+
+fn parse_constant(setting: &str) -> Result<(String, String), String> {
+    let (name, value) = setting.split_once('=').ok_or("expected NAME=VALUE")?;
+    Ok((name.to_owned(), value.to_owned()))
 }
 
 fn parse_dialect(name: &str) -> Result<Dialect, String> {
@@ -90,24 +145,28 @@ fn parse_feature(setting: &str) -> Result<(String, bool), String> {
     Ok((name.to_owned(), enabled))
 }
 
-fn check(file: &Path, options: &Options, deny_warnings: bool) -> ExitCode {
+/// Reads and analyses `file` and prints what is wrong with it. Returns the
+/// analysis with the number of errors and warnings, or the exit code if the
+/// file cannot be read.
+fn analyze(file: &Path, options: &Options) -> Result<(String, Analysis, usize, usize), ExitCode> {
     let name = file.display().to_string();
     let source = match fs::read_to_string(file) {
         Ok(source) => source,
         Err(error) => {
             eprintln!("error: cannot read {name}: {error}");
-            return ExitCode::from(EXIT_FAILURE);
+            return Err(ExitCode::from(EXIT_FAILURE));
         }
     };
 
-    let diagnostics = lustre_core::check(&source, options);
-    for diagnostic in &diagnostics {
+    let analysis = lustre_core::analyze(&source, options);
+    for diagnostic in &analysis.diagnostics {
         // anstream removes the colours again when stderr is not a terminal.
         eprintln!("{}\n", diagnostic.render(&name, &source, Style::Colored));
     }
 
     let count = |severity| {
-        diagnostics
+        analysis
+            .diagnostics
             .iter()
             .filter(|d| d.severity == severity)
             .count()
@@ -121,8 +180,100 @@ fn check(file: &Path, options: &Options, deny_warnings: bool) -> ExitCode {
     if !summary.is_empty() {
         eprintln!("{name}: {}", summary.join(" and "));
     }
+    Ok((source, analysis, errors, warnings))
+}
 
-    if errors > 0 || (deny_warnings && warnings > 0) {
+fn check(file: &Path, options: &Options, deny_warnings: bool) -> ExitCode {
+    match analyze(file, options) {
+        Err(code) => code,
+        Ok((_, _, errors, warnings)) if errors > 0 || (deny_warnings && warnings > 0) => {
+            ExitCode::from(EXIT_PROBLEMS)
+        }
+        Ok(_) => ExitCode::SUCCESS,
+    }
+}
+
+fn sim(
+    file: &Path,
+    options: &Options,
+    node: Option<String>,
+    input: Option<&Path>,
+    steps: Option<usize>,
+    constants: Vec<(String, String)>,
+) -> ExitCode {
+    let (source, analysis, errors, _) = match analyze(file, options) {
+        Ok(analyzed) => analyzed,
+        Err(code) => return code,
+    };
+    if errors > 0 {
+        return ExitCode::from(EXIT_PROBLEMS);
+    }
+    let fail = |message: String| {
+        eprintln!("error: {message}");
+        ExitCode::from(EXIT_FAILURE)
+    };
+
+    let node = match node.map(Ok).unwrap_or_else(|| trace::main_node(&analysis)) {
+        Ok(node) => node,
+        Err(message) => return fail(message),
+    };
+    let inputs = match input {
+        None => Table::default(),
+        Some(path) => match fs::read_to_string(path) {
+            Err(error) => return fail(format!("cannot read {}: {error}", path.display())),
+            Ok(text) => match Table::parse(&text) {
+                Ok(table) => table,
+                Err(message) => return fail(format!("{}: {message}", path.display())),
+            },
+        },
+    };
+    let constants: BTreeMap<String, String> = constants.into_iter().collect();
+
+    let name = file.display().to_string();
+    let place = |span: lustre_core::Span| {
+        let (line, column) = span.line_col(&source);
+        format!("{name}:{line}:{column}")
+    };
+    let run = match trace::simulate(&analysis, &node, &inputs, steps, &constants) {
+        Ok(run) => run,
+        Err(error) => {
+            return match error.span {
+                Some(span) => fail(format!("{}\n --> {}", error.message, place(span))),
+                None => fail(error.message),
+            };
+        }
+    };
+    print!("{}", run.table.to_csv());
+
+    let steps = run.table.rows.len();
+    for (span, step) in &run.failed_assertions {
+        eprintln!(
+            "note: the assertion at {} is false in step {step}; the inputs are outside what the node assumes",
+            place(*span)
+        );
+    }
+    let mut violated = false;
+    for property in &run.properties {
+        match (property.violated_at, property.undefined_at) {
+            (Some(step), _) => {
+                violated = true;
+                eprintln!(
+                    "error: the property at {} is false in step {step}",
+                    place(property.span)
+                );
+            }
+            (None, Some(step)) => eprintln!(
+                "warning: the property at {} has no value in step {step}",
+                place(property.span)
+            ),
+            (None, None) => eprintln!(
+                "the property at {} holds in all {}",
+                place(property.span),
+                plural(steps, "step")
+            ),
+        }
+    }
+    if violated {
         ExitCode::from(EXIT_PROBLEMS)
     } else {
         ExitCode::SUCCESS

@@ -1,0 +1,23 @@
+error[E0205]: cannot define `x`: it is an input
+ --> E0205-cannot-define.lus:6:3
+  |
+3 | node n(x: int) returns (y: int);
+  |        - declared here
+...
+6 |   x = 1;
+  |   ^ an input cannot have an equation
+
+error[E0205]: cannot define `k`: it is a constant
+ --> E0205-cannot-define.lus:7:3
+  |
+4 | const k: int = 1;
+  |       - declared here
+...
+7 |   k = 2;
+  |   ^ a constant cannot have an equation
+
+error[E0205]: cannot define `limit`: it is a constant
+ --> E0205-cannot-define.lus:8:3
+  |
+8 |   limit = 3;
+  |   ^^^^^ a constant cannot have an equation

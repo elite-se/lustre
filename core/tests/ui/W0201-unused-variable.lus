@@ -1,0 +1,7 @@
+node n(x: int) returns (y: int);
+var doubled, _spare: int;
+let
+  doubled = 2 * x;
+  _spare = x;
+  y = x;
+tel

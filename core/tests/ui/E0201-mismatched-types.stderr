@@ -1,0 +1,44 @@
+error[E0201]: `->` cannot be applied to `int` and `real`
+ --> E0201-mismatched-types.lus:3:9
+  |
+3 |   v = 0 -> pre v + 1.5;
+  |       - ^^ ----------- `real`
+  |       | |
+  |       | takes two operands of the same type
+  |       `int`
+  |
+help: write the literal as a `real`
+  |
+3 |   v = 0.0 -> pre v + 1.5;
+  |        ++
+
+error[E0201]: `+` cannot be applied to `int` and `real`
+ --> E0201-mismatched-types.lus:4:9
+  |
+4 |   y = x + r;
+  |       - ^ - `real`
+  |       | |
+  |       | takes two `int` or two `real` operands
+  |       `int`
+  |
+  = help: convert one operand with `real` or `int`
+
+error[E0201]: mismatched types
+ --> E0201-mismatched-types.lus:5:10
+  |
+5 |   c = if x then b else not r;
+  |          ^ expected `bool`, found `int`
+
+error[E0201]: mismatched types
+ --> E0201-mismatched-types.lus:5:28
+  |
+5 |   c = if x then b else not r;
+  |                        --- ^ expected `bool`, found `real`
+  |                        |
+  |                        `not` takes a `bool`
+
+error[E0201]: mismatched types
+ --> E0201-mismatched-types.lus:6:10
+  |
+6 |   assert x;
+  |          ^ expected `bool`, found `int`

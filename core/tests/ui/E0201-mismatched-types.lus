@@ -1,0 +1,7 @@
+node n(x: int; r: real; b: bool) returns (v: real; y: int; c: bool);
+let
+  v = 0 -> pre v + 1.5;
+  y = x + r;
+  c = if x then b else not r;
+  assert x;
+tel

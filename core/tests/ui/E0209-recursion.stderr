@@ -1,0 +1,17 @@
+error[E0209]: node `n` calls itself
+ --> E0209-recursion.lus:3:7
+  |
+3 |   y = n(x) + 1;
+  |       ^ this call closes the cycle
+  |
+  = note: the chain of calls is n -> n
+  = note: every call is a separate copy of the node, so a node cannot contain itself
+
+error[E0209]: node `ping` calls itself through other nodes
+  --> E0209-recursion.lus:13:7
+   |
+13 |   y = ping(x);
+   |       ^^^^ this call closes the cycle
+   |
+   = note: the chain of calls is ping -> pong -> ping
+   = note: every call is a separate copy of the node, so a node cannot contain itself

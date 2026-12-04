@@ -1,0 +1,14 @@
+node n(x: int) returns (y: int);
+let
+  y = n(x) + 1;
+tel
+
+node ping(x: int) returns (y: int);
+let
+  y = pong(x);
+tel
+
+node pong(x: int) returns (y: int);
+let
+  y = ping(x);
+tel

@@ -1,0 +1,6 @@
+include "library.lus"
+
+node n(x: int) returns (y: int);
+let
+  y = x;
+tel

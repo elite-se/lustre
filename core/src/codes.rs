@@ -5,8 +5,45 @@ use crate::{Code, Explanation};
 
 pub const FBY: Code = Code("E0102");
 
-pub const EXPLANATIONS: &[Explanation] = &[Explanation {
-    code: FBY,
-    summary: "the `fby` operator, while the feature is off",
-    text: include_str!("explanations/E0102.md"),
-}];
+pub const MISMATCHED_TYPES: Code = Code("E0201");
+pub const UNKNOWN_NAME: Code = Code("E0202");
+pub const ALREADY_DECLARED: Code = Code("E0203");
+pub const WRONG_ARGUMENT_COUNT: Code = Code("E0204");
+pub const CANNOT_DEFINE: Code = Code("E0205");
+pub const NOT_DEFINED: Code = Code("E0206");
+pub const DEFINED_TWICE: Code = Code("E0207");
+pub const CAUSALITY_CYCLE: Code = Code("E0208");
+pub const RECURSION: Code = Code("E0209");
+pub const STATE_IN_FUNCTION: Code = Code("E0210");
+pub const NOT_CONSTANT: Code = Code("E0211");
+pub const INCLUDE_UNSUPPORTED: Code = Code("E0212");
+pub const UNUSED_VARIABLE: Code = Code("W0201");
+
+macro_rules! explanations {
+    ($($code:ident: $summary:literal,)*) => {
+        pub const EXPLANATIONS: &[Explanation] = &[$(
+            Explanation {
+                code: $code,
+                summary: $summary,
+                text: include_str!(concat!("explanations/", stringify!($code), ".md")),
+            },
+        )*];
+    };
+}
+
+explanations! {
+    FBY: "the `fby` operator, while the feature is off",
+    MISMATCHED_TYPES: "a value of one type where another type is required",
+    UNKNOWN_NAME: "a name that is not declared",
+    ALREADY_DECLARED: "a name that is declared twice",
+    WRONG_ARGUMENT_COUNT: "a call with too few or too many arguments",
+    CANNOT_DEFINE: "an equation for an input or a constant",
+    NOT_DEFINED: "an output or local variable without an equation",
+    DEFINED_TWICE: "two equations for one variable",
+    CAUSALITY_CYCLE: "a variable that depends on itself within one step",
+    RECURSION: "a node that calls itself",
+    STATE_IN_FUNCTION: "a function that keeps state",
+    NOT_CONSTANT: "a constant whose value depends on a variable",
+    INCLUDE_UNSUPPORTED: "an `include`, which is not resolved yet",
+    UNUSED_VARIABLE: "a local variable that nothing reads",
+}

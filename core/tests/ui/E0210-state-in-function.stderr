@@ -1,0 +1,28 @@
+error[E0210]: `->` cannot be used in a function
+ --> E0210-state-in-function.lus:8:10
+  |
+8 |   y = (0 -> pre x) + counter(tick);
+  |          ^^ needs memory from one step to the next
+  |
+  = note: the outputs of a function depend only on its inputs in the same step
+  = help: declare it with `node` instead of `function`
+
+error[E0210]: `pre` cannot be used in a function
+ --> E0210-state-in-function.lus:8:13
+  |
+8 |   y = (0 -> pre x) + counter(tick);
+  |             ^^^ needs memory from one step to the next
+  |
+  = note: the outputs of a function depend only on its inputs in the same step
+  = help: declare it with `node` instead of `function`
+
+error[E0210]: a function cannot call the node `counter`
+ --> E0210-state-in-function.lus:8:22
+  |
+1 | node counter(tick: bool) returns (n: int);
+  |      ------- declared as a node here
+...
+8 |   y = (0 -> pre x) + counter(tick);
+  |                      ^^^^^^^ a node may keep state
+  |
+  = note: only functions can be called here

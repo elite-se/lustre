@@ -1,5 +1,4 @@
 -- Declarations of the V4 core: constants, type aliases and functions.
-include "edge.lus"
 
 const
   sample_time: real = 0.01;

@@ -1,0 +1,5 @@
+node count(tick: bool) returns (n: int);
+let
+  n = 0 -> if tick then pre n + 1 else pre n;
+  check n < 2;
+tel

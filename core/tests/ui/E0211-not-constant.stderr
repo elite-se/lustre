@@ -1,0 +1,9 @@
+error[E0211]: the value of a constant cannot use the variable `x`
+ --> E0211-not-constant.lus:2:24
+  |
+1 | node n(x: int) returns (y: int);
+  |        - declared as a variable here
+2 | const twice: int = 2 * x;
+  |                        ^ changes from step to step
+  |
+  = help: use a local variable with an equation instead of a constant

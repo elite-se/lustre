@@ -16,4 +16,8 @@ antlr4rust = "0.6.0"
 annotate-snippets = "0.12.18"
 anstream = "1"
 clap = { version = "4.6", features = ["derive"] }
+# num-rational 0.4 builds on num-bigint 0.4; the two must stay in step.
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
 wasm-bindgen = "0.2.130"

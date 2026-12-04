@@ -1,0 +1,5 @@
+node n(x: int) returns (y, z: int);
+var t: int;
+let
+  y = x + t;
+tel

@@ -1,0 +1,9 @@
+error[E0207]: `y` is defined twice
+ --> E0207-defined-twice.lus:4:3
+  |
+3 |   y = x;
+  |   - first equation
+4 |   y = x + 1;
+  |   ^ second equation
+  |
+  = note: an equation defines a stream for every step; it is not an assignment

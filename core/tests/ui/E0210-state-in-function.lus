@@ -1,0 +1,9 @@
+node counter(tick: bool) returns (n: int);
+let
+  n = 0 -> if tick then pre n + 1 else pre n;
+tel
+
+function f(x: int; tick: bool) returns (y: int);
+let
+  y = (0 -> pre x) + counter(tick);
+tel

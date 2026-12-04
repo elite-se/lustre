@@ -1,0 +1,9 @@
+node add(a, b: int) returns (s: int);
+let
+  s = a + b;
+tel
+
+node n(x: int) returns (y: int);
+let
+  y = add(x) + add(x, x, x);
+tel

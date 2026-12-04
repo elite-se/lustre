@@ -10,9 +10,9 @@ tel
 node stopwatch_observer(toggle, clear: bool) returns (ok: bool);
 var
   time: int;
-  running: bool;
+  _running: bool;
 let
-  (time, running) = stopwatch(toggle, clear);
+  (time, _running) = stopwatch(toggle, clear);
   -- Time never runs backwards unless the stopwatch is cleared.
   ok = true -> clear or time >= pre time;
   check ok;

@@ -1,0 +1,888 @@
+//! Name resolution and typechecking.
+//!
+//! The rules follow Kind 2: `int` and `real` never mix, every output and local
+//! variable has exactly one equation, declarations may come in any order, and
+//! a function keeps no state.
+//!
+//! An expression with an error gets the type [`Type::Error`], which is
+//! compatible with everything. One mistake is therefore reported once.
+
+use std::collections::BTreeMap;
+
+use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
+
+use crate::types::Type;
+use crate::{Diagnostic, Span, codes};
+
+/// What later stages need to know about a node, beyond its syntax.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signature {
+    pub kind: ast::NodeKind,
+    pub inputs: Vec<(String, Type)>,
+    pub outputs: Vec<(String, Type)>,
+    /// Where the name is declared.
+    pub span: Span,
+}
+
+impl Signature {
+    /// The type of a call: the output's type, or a tuple of several.
+    fn result(&self) -> Type {
+        match self.outputs.as_slice() {
+            [(_, only)] => only.clone(),
+            outputs => Type::Tuple(outputs.iter().map(|(_, ty)| ty.clone()).collect()),
+        }
+    }
+}
+
+/// The resolved names of a program.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Symbols {
+    pub nodes: BTreeMap<String, Signature>,
+    /// Global constants and their types.
+    pub constants: BTreeMap<String, Type>,
+    /// The type of every variable and local constant, per node.
+    pub variables: BTreeMap<String, BTreeMap<String, Type>>,
+}
+
+pub(crate) fn check(program: &ast::Program, out: &mut Vec<Diagnostic>) -> Symbols {
+    let mut checker = Checker {
+        out,
+        types: BTreeMap::new(),
+        constants: BTreeMap::new(),
+        nodes: BTreeMap::new(),
+    };
+    checker.declare_globals(program);
+    let variables = checker.check_bodies(program);
+    Symbols {
+        nodes: checker.nodes,
+        constants: checker
+            .constants
+            .into_iter()
+            .map(|(name, constant)| (name, constant.ty))
+            .collect(),
+        variables,
+    }
+}
+
+struct TypeDef {
+    /// `None` for an abstract type.
+    definition: Option<ast::Type>,
+    span: Span,
+}
+
+struct Constant {
+    ty: Type,
+    span: Span,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VarKind {
+    Input,
+    Output,
+    Local,
+    Constant,
+}
+
+struct Var {
+    ty: Type,
+    kind: VarKind,
+    span: Span,
+}
+
+/// The names visible inside one node.
+struct Scope<'a> {
+    node: &'a ast::Node,
+    vars: BTreeMap<String, Var>,
+}
+
+/// Where an expression stands, which decides what it may contain.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Context {
+    Node,
+    /// No `pre`, `->`, `fby` or calls to nodes.
+    Function,
+    /// No variables.
+    Constant,
+}
+
+struct Checker<'a> {
+    out: &'a mut Vec<Diagnostic>,
+    types: BTreeMap<String, TypeDef>,
+    constants: BTreeMap<String, Constant>,
+    nodes: BTreeMap<String, Signature>,
+}
+
+impl Checker<'_> {
+    // ---- declarations -----------------------------------------------------
+
+    fn declare_globals(&mut self, program: &ast::Program) {
+        for declaration in &program.declarations {
+            match declaration {
+                ast::Declaration::Include(include) => self.out.push(
+                    Diagnostic::error(
+                        codes::INCLUDE_UNSUPPORTED,
+                        "`include` is not supported yet",
+                        include.span,
+                    )
+                    .label("this file is not read")
+                    .help("copy the declarations that the program needs into this file"),
+                ),
+                ast::Declaration::Type(ty) => {
+                    if let Some(first) = self.types.get(&ty.name.name) {
+                        self.already_declared("type", &ty.name, first.span);
+                    } else {
+                        self.types.insert(
+                            ty.name.name.clone(),
+                            TypeDef {
+                                definition: ty.definition.clone(),
+                                span: ty.name.span,
+                            },
+                        );
+                    }
+                }
+                ast::Declaration::Const(_) | ast::Declaration::Node(_) => {}
+            }
+        }
+
+        // Constants and signatures need the types, so they come second.
+        for constant in program.constants() {
+            if let Some(first) = self.constants.get(&constant.name.name) {
+                self.already_declared("constant", &constant.name, first.span);
+                continue;
+            }
+            let ty = self.constant_type(constant, None);
+            self.constants.insert(
+                constant.name.name.clone(),
+                Constant {
+                    ty,
+                    span: constant.name.span,
+                },
+            );
+        }
+        for node in program.nodes() {
+            if let Some(first) = self.nodes.get(&node.name.name) {
+                self.already_declared("node", &node.name, first.span);
+                continue;
+            }
+            let params = |checker: &mut Self, decls: &[ast::VarDecl]| -> Vec<(String, Type)> {
+                decls
+                    .iter()
+                    .map(|decl| (decl.name.name.clone(), checker.resolve(&decl.ty)))
+                    .collect()
+            };
+            let signature = Signature {
+                kind: node.kind,
+                inputs: params(self, &node.inputs),
+                outputs: params(self, &node.outputs),
+                span: node.name.span,
+            };
+            self.nodes.insert(node.name.name.clone(), signature);
+        }
+    }
+
+    fn already_declared(&mut self, what: &str, name: &ast::Ident, first: Span) {
+        self.out.push(
+            Diagnostic::error(
+                codes::ALREADY_DECLARED,
+                format!("{what} `{}` is already declared", name.name),
+                name.span,
+            )
+            .label("declared again here")
+            .secondary(first, "first declared here"),
+        );
+    }
+
+    /// The type that a written type stands for.
+    fn resolve(&mut self, ty: &ast::Type) -> Type {
+        let mut current = ty;
+        // An alias may name another alias. The chain is at most as long as
+        // the number of types, unless it is circular.
+        for _ in 0..=self.types.len() {
+            match &current.kind {
+                ast::TypeKind::Bool => return Type::Bool,
+                ast::TypeKind::Int => return Type::Int,
+                ast::TypeKind::Real => return Type::Real,
+                ast::TypeKind::Named(name) => match self.types.get(name) {
+                    Some(TypeDef {
+                        definition: Some(definition),
+                        ..
+                    }) => current = definition,
+                    Some(TypeDef {
+                        definition: None, ..
+                    }) => return Type::Abstract(name.clone()),
+                    None => {
+                        let known: Vec<&str> = self.types.keys().map(String::as_str).collect();
+                        self.out.push(unknown("type", name, current.span, &known));
+                        return Type::Error;
+                    }
+                },
+            }
+        }
+        self.out.push(
+            Diagnostic::error(
+                codes::MISMATCHED_TYPES,
+                "this type is defined in terms of itself",
+                ty.span,
+            )
+            .label("the chain of aliases never reaches a type"),
+        );
+        Type::Error
+    }
+
+    /// Checks a constant's value against its declared type and returns the
+    /// constant's type.
+    fn constant_type(&mut self, constant: &ast::ConstDecl, scope: Option<&Scope<'_>>) -> Type {
+        let declared = constant.ty.as_ref().map(|ty| (self.resolve(ty), ty.span));
+        let value = constant
+            .value
+            .as_ref()
+            .map(|value| (self.infer(value, scope, Context::Constant), value));
+        match (declared, value) {
+            (Some((declared, declared_at)), Some((found, value))) => {
+                if !declared.accepts(&found) {
+                    self.mismatch(
+                        &declared,
+                        &found,
+                        value,
+                        Some((declared_at, "declared here")),
+                    );
+                }
+                declared
+            }
+            (Some((declared, _)), None) => declared,
+            // The parser has reported the missing type already.
+            (None, Some((found, _))) => found,
+            (None, None) => Type::Error,
+        }
+    }
+
+    // ---- nodes ------------------------------------------------------------
+
+    fn check_bodies(&mut self, program: &ast::Program) -> BTreeMap<String, BTreeMap<String, Type>> {
+        let mut variables = BTreeMap::new();
+        for node in program.nodes() {
+            let scope = self.scope_of(node);
+            self.check_body(&scope);
+            let types = scope
+                .vars
+                .into_iter()
+                .map(|(name, var)| (name, var.ty))
+                .collect();
+            variables.entry(node.name.name.clone()).or_insert(types);
+        }
+        variables
+    }
+
+    fn scope_of<'n>(&mut self, node: &'n ast::Node) -> Scope<'n> {
+        let mut scope = Scope {
+            node,
+            vars: BTreeMap::new(),
+        };
+        let groups = [
+            (&node.inputs, VarKind::Input),
+            (&node.outputs, VarKind::Output),
+            (&node.locals, VarKind::Local),
+        ];
+        for (decls, kind) in groups {
+            for decl in decls {
+                let ty = self.resolve(&decl.ty);
+                self.declare(&mut scope, &decl.name, ty, kind);
+            }
+        }
+        for constant in &node.constants {
+            let ty = self.constant_type(constant, Some(&scope));
+            self.declare(&mut scope, &constant.name, ty, VarKind::Constant);
+        }
+        scope
+    }
+
+    fn declare(&mut self, scope: &mut Scope<'_>, name: &ast::Ident, ty: Type, kind: VarKind) {
+        let first = scope
+            .vars
+            .get(&name.name)
+            .map(|var| var.span)
+            .or_else(|| self.constants.get(&name.name).map(|c| c.span));
+        match first {
+            Some(first) => self.already_declared("name", name, first),
+            None => {
+                scope.vars.insert(
+                    name.name.clone(),
+                    Var {
+                        ty,
+                        kind,
+                        span: name.span,
+                    },
+                );
+            }
+        }
+    }
+
+    fn check_body(&mut self, scope: &Scope<'_>) {
+        let node = scope.node;
+        let context = match node.kind {
+            ast::NodeKind::Node => Context::Node,
+            ast::NodeKind::Function => Context::Function,
+        };
+
+        // Where each variable is defined, to find the ones defined twice or
+        // never.
+        let mut defined: BTreeMap<&str, Span> = BTreeMap::new();
+        for item in &node.body {
+            match item {
+                ast::Item::Equation(equation) => {
+                    let found = self.infer(&equation.rhs, Some(scope), context);
+                    let mut targets = Vec::new();
+                    for target in &equation.lhs {
+                        targets.push(self.target(scope, target, &mut defined));
+                    }
+                    let (expected, declared_at) =
+                        match (targets.as_slice(), equation.lhs.as_slice()) {
+                            ([only], [name]) => {
+                                (only.clone(), scope.vars.get(&name.name).map(|var| var.span))
+                            }
+                            _ => (Type::Tuple(targets), None),
+                        };
+                    if !expected.accepts(&found) {
+                        let reason = declared_at.map(|span| (span, "declared here"));
+                        self.mismatch(&expected, &found, &equation.rhs, reason);
+                    }
+                }
+                ast::Item::Assert(ast::Assert { expr, .. })
+                | ast::Item::Property(ast::Property { expr, .. }) => {
+                    let found = self.infer(expr, Some(scope), context);
+                    if !Type::Bool.accepts(&found) {
+                        self.mismatch(&Type::Bool, &found, expr, None);
+                    }
+                }
+            }
+        }
+
+        for (name, var) in &scope.vars {
+            let needs_equation = matches!(var.kind, VarKind::Output | VarKind::Local);
+            if needs_equation && !defined.contains_key(name.as_str()) {
+                let what = if var.kind == VarKind::Output {
+                    "output"
+                } else {
+                    "local variable"
+                };
+                self.out.push(
+                    Diagnostic::error(
+                        codes::NOT_DEFINED,
+                        format!("{what} `{name}` has no equation"),
+                        var.span,
+                    )
+                    .label("declared here, and never defined")
+                    .help(format!("add an equation `{name} = ...;` to the body")),
+                );
+            }
+        }
+
+        self.unused_locals(scope);
+    }
+
+    /// The type of a variable on the left-hand side of an equation.
+    fn target<'s>(
+        &mut self,
+        scope: &'s Scope<'_>,
+        target: &'s ast::Ident,
+        defined: &mut BTreeMap<&'s str, Span>,
+    ) -> Type {
+        let Some(var) = scope.vars.get(&target.name) else {
+            if self.constants.contains_key(&target.name) {
+                self.cannot_define(target, "a constant", None);
+            } else {
+                let known: Vec<&str> = scope.vars.keys().map(String::as_str).collect();
+                self.out
+                    .push(unknown("variable", &target.name, target.span, &known));
+            }
+            return Type::Error;
+        };
+        match var.kind {
+            VarKind::Input => self.cannot_define(target, "an input", Some(var.span)),
+            VarKind::Constant => self.cannot_define(target, "a constant", Some(var.span)),
+            VarKind::Output | VarKind::Local => {
+                if let Some(first) = defined.insert(target.name.as_str(), target.span) {
+                    self.out.push(
+                        Diagnostic::error(
+                            codes::DEFINED_TWICE,
+                            format!("`{}` is defined twice", target.name),
+                            target.span,
+                        )
+                        .label("second equation")
+                        .secondary(first, "first equation")
+                        .note(
+                            "an equation defines a stream for every step; it is not an assignment",
+                        ),
+                    );
+                }
+            }
+        }
+        var.ty.clone()
+    }
+
+    fn cannot_define(&mut self, target: &ast::Ident, what: &str, declared: Option<Span>) {
+        let mut diagnostic = Diagnostic::error(
+            codes::CANNOT_DEFINE,
+            format!("cannot define `{}`: it is {what}", target.name),
+            target.span,
+        )
+        .label(format!("{what} cannot have an equation"));
+        if let Some(declared) = declared {
+            diagnostic = diagnostic.secondary(declared, "declared here");
+        }
+        self.out.push(diagnostic);
+    }
+
+    fn unused_locals(&mut self, scope: &Scope<'_>) {
+        let mut used = Vec::new();
+        let mut collect = |expr: &ast::Expr| {
+            if let ExprKind::Name(name) = &expr.kind {
+                used.push(name.clone());
+            }
+        };
+        for item in &scope.node.body {
+            match item {
+                ast::Item::Equation(equation) => equation.rhs.walk(&mut collect),
+                ast::Item::Assert(assert) => assert.expr.walk(&mut collect),
+                ast::Item::Property(property) => property.expr.walk(&mut collect),
+            }
+        }
+        for (name, var) in &scope.vars {
+            // A leading underscore says that the variable is unused on purpose.
+            if var.kind == VarKind::Local && !used.contains(name) && !name.starts_with('_') {
+                self.out.push(
+                    Diagnostic::warning(
+                        codes::UNUSED_VARIABLE,
+                        format!("local variable `{name}` is never read"),
+                        var.span,
+                    )
+                    .label("no equation or property uses it")
+                    .help(format!(
+                        "remove it, or rename it to `_{name}` if it is unused on purpose"
+                    )),
+                );
+            }
+        }
+    }
+
+    // ---- expressions ------------------------------------------------------
+
+    fn infer(&mut self, expr: &ast::Expr, scope: Option<&Scope<'_>>, context: Context) -> Type {
+        match &expr.kind {
+            ExprKind::Bool(_) => Type::Bool,
+            ExprKind::Int(_) => Type::Int,
+            ExprKind::Real(_) => Type::Real,
+            ExprKind::Error => Type::Error,
+            ExprKind::Name(name) => self.name(name, expr.span, scope, context),
+            ExprKind::Tuple(elements) => Type::Tuple(
+                elements
+                    .iter()
+                    .map(|element| self.infer(element, scope, context))
+                    .collect(),
+            ),
+            ExprKind::Unary {
+                op,
+                op_span,
+                operand,
+            } => {
+                let ty = self.infer(operand, scope, context);
+                self.unary(*op, *op_span, operand, ty, context)
+            }
+            ExprKind::Binary {
+                op,
+                op_span,
+                lhs,
+                rhs,
+            } => {
+                let left = self.infer(lhs, scope, context);
+                let right = self.infer(rhs, scope, context);
+                if matches!(op, BinaryOp::Arrow | BinaryOp::Fby) {
+                    self.needs_memory(context, *op_span, binary_symbol(*op));
+                }
+                self.binary(*op, *op_span, (lhs, left), (rhs, right))
+            }
+            ExprKind::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                let found = self.infer(condition, scope, context);
+                if !Type::Bool.accepts(&found) {
+                    self.mismatch(&Type::Bool, &found, condition, None);
+                }
+                let then_type = self.infer(then_branch, scope, context);
+                let else_type = self.infer(else_branch, scope, context);
+                if !then_type.accepts(&else_type) {
+                    self.mismatch(
+                        &then_type,
+                        &else_type,
+                        else_branch,
+                        Some((then_branch.span, "the other branch has this type")),
+                    );
+                    return Type::Error;
+                }
+                if then_type == Type::Error {
+                    else_type
+                } else {
+                    then_type
+                }
+            }
+            ExprKind::Call { callee, args } => {
+                let found: Vec<Type> = args
+                    .iter()
+                    .map(|arg| self.infer(arg, scope, context))
+                    .collect();
+                self.call(callee, args, &found, expr.span, context)
+            }
+        }
+    }
+
+    fn name(
+        &mut self,
+        name: &str,
+        span: Span,
+        scope: Option<&Scope<'_>>,
+        context: Context,
+    ) -> Type {
+        let var = scope.and_then(|scope| scope.vars.get(name));
+        if let Some(var) = var {
+            if context == Context::Constant && var.kind != VarKind::Constant {
+                self.out.push(
+                    Diagnostic::error(
+                        codes::NOT_CONSTANT,
+                        format!("the value of a constant cannot use the variable `{name}`"),
+                        span,
+                    )
+                    .label("changes from step to step")
+                    .secondary(var.span, "declared as a variable here")
+                    .help("use a local variable with an equation instead of a constant"),
+                );
+            }
+            return var.ty.clone();
+        }
+        if let Some(constant) = self.constants.get(name) {
+            return constant.ty.clone();
+        }
+        let mut known: Vec<&str> = self.constants.keys().map(String::as_str).collect();
+        if let Some(scope) = scope {
+            known.extend(scope.vars.keys().map(String::as_str));
+        }
+        self.out.push(unknown("variable", name, span, &known));
+        Type::Error
+    }
+
+    fn needs_memory(&mut self, context: Context, span: Span, what: &str) {
+        if context != Context::Function {
+            return;
+        }
+        self.out.push(
+            Diagnostic::error(
+                codes::STATE_IN_FUNCTION,
+                format!("`{what}` cannot be used in a function"),
+                span,
+            )
+            .label("needs memory from one step to the next")
+            .note("the outputs of a function depend only on its inputs in the same step")
+            .help("declare it with `node` instead of `function`"),
+        );
+    }
+
+    fn unary(
+        &mut self,
+        op: UnaryOp,
+        op_span: Span,
+        operand: &ast::Expr,
+        ty: Type,
+        context: Context,
+    ) -> Type {
+        match op {
+            UnaryOp::Pre => {
+                self.needs_memory(context, op_span, "pre");
+                ty
+            }
+            UnaryOp::Not => {
+                if !Type::Bool.accepts(&ty) {
+                    self.mismatch(
+                        &Type::Bool,
+                        &ty,
+                        operand,
+                        Some((op_span, "`not` takes a `bool`")),
+                    );
+                }
+                Type::Bool
+            }
+            UnaryOp::Neg => {
+                if !ty.is_numeric() {
+                    self.operand_kind(op_span, "-", "a number", operand, &ty);
+                    return Type::Error;
+                }
+                ty
+            }
+            // Kind 2 also accepts a conversion that changes nothing.
+            UnaryOp::ToInt | UnaryOp::ToReal => {
+                let (symbol, result) = match op {
+                    UnaryOp::ToInt => ("int", Type::Int),
+                    _ => ("real", Type::Real),
+                };
+                if !ty.is_numeric() {
+                    self.operand_kind(op_span, symbol, "a number", operand, &ty);
+                }
+                result
+            }
+        }
+    }
+
+    fn operand_kind(
+        &mut self,
+        op_span: Span,
+        symbol: &str,
+        wanted: &str,
+        operand: &ast::Expr,
+        ty: &Type,
+    ) {
+        self.out.push(
+            Diagnostic::error(
+                codes::MISMATCHED_TYPES,
+                format!("`{symbol}` cannot be applied to `{ty}`"),
+                operand.span,
+            )
+            .label(format!("expected {wanted}, found `{ty}`"))
+            .secondary(op_span, format!("`{symbol}` takes {wanted}")),
+        );
+    }
+
+    fn binary(
+        &mut self,
+        op: BinaryOp,
+        op_span: Span,
+        (lhs, left): (&ast::Expr, Type),
+        (rhs, right): (&ast::Expr, Type),
+    ) -> Type {
+        use BinaryOp::*;
+        let symbol = binary_symbol(op);
+        let (wanted, result) = match op {
+            Add | Sub | Mul | Div => ("two `int` or two `real` operands", None),
+            IntDiv | Mod => ("two `int` operands", Some(Type::Int)),
+            Lt | Le | Gt | Ge => ("two `int` or two `real` operands", Some(Type::Bool)),
+            Eq | Ne => ("two operands of the same type", Some(Type::Bool)),
+            And | Or | Xor | Implies => ("two `bool` operands", Some(Type::Bool)),
+            Arrow | Fby => ("two operands of the same type", None),
+        };
+        let fits = |ty: &Type| match op {
+            Add | Sub | Mul | Div | Lt | Le | Gt | Ge => ty.is_numeric(),
+            IntDiv | Mod => Type::Int.accepts(ty),
+            And | Or | Xor | Implies => Type::Bool.accepts(ty),
+            Eq | Ne | Arrow | Fby => true,
+        };
+
+        if fits(&left) && fits(&right) && left.accepts(&right) {
+            // The type of the operands, where it is known.
+            let operands = if left == Type::Error { right } else { left };
+            return result.unwrap_or(operands);
+        }
+
+        let mut diagnostic = Diagnostic::error(
+            codes::MISMATCHED_TYPES,
+            format!("`{symbol}` cannot be applied to `{left}` and `{right}`"),
+            op_span,
+        )
+        .label(format!("takes {wanted}"))
+        .secondary(lhs.span, format!("`{left}`"))
+        .secondary(rhs.span, format!("`{right}`"));
+        // The usual cause is an `int` literal next to a `real`.
+        let literal_fix = match (&left, &right) {
+            (Type::Int, Type::Real) => literal_as(lhs, &Type::Real),
+            (Type::Real, Type::Int) => literal_as(rhs, &Type::Real),
+            _ => None,
+        };
+        diagnostic = match literal_fix {
+            Some((span, replacement)) => {
+                diagnostic.suggest("write the literal as a `real`", span, replacement)
+            }
+            None if left.is_numeric() && right.is_numeric() => {
+                diagnostic.help("convert one operand with `real` or `int`")
+            }
+            None => diagnostic,
+        };
+        self.out.push(diagnostic);
+        result.unwrap_or(Type::Error)
+    }
+
+    fn call(
+        &mut self,
+        callee: &ast::Ident,
+        args: &[ast::Expr],
+        found: &[Type],
+        span: Span,
+        context: Context,
+    ) -> Type {
+        let Some(signature) = self.nodes.get(&callee.name).cloned() else {
+            let known: Vec<&str> = self.nodes.keys().map(String::as_str).collect();
+            self.out
+                .push(unknown("node", &callee.name, callee.span, &known));
+            return Type::Error;
+        };
+
+        if signature.kind == ast::NodeKind::Node && context != Context::Node {
+            let caller = if context == Context::Function {
+                "a function"
+            } else {
+                "the value of a constant"
+            };
+            self.out.push(
+                Diagnostic::error(
+                    codes::STATE_IN_FUNCTION,
+                    format!("{caller} cannot call the node `{}`", callee.name),
+                    callee.span,
+                )
+                .label("a node may keep state")
+                .secondary(signature.span, "declared as a node here")
+                .note("only functions can be called here"),
+            );
+        }
+
+        if args.len() != signature.inputs.len() {
+            let plural = |count: usize| if count == 1 { "argument" } else { "arguments" };
+            self.out.push(
+                Diagnostic::error(
+                    codes::WRONG_ARGUMENT_COUNT,
+                    format!(
+                        "`{}` takes {} {}, and {} {} given",
+                        callee.name,
+                        signature.inputs.len(),
+                        plural(signature.inputs.len()),
+                        args.len(),
+                        if args.len() == 1 { "is" } else { "are" },
+                    ),
+                    span,
+                )
+                .label(format!("{} {}", args.len(), plural(args.len())))
+                .secondary(signature.span, "declared here"),
+            );
+            return signature.result();
+        }
+
+        for ((arg, found), (name, expected)) in args.iter().zip(found).zip(&signature.inputs) {
+            if !expected.accepts(found) {
+                let reason = format!("input `{name}` of `{}` is `{expected}`", callee.name);
+                self.mismatch(expected, found, arg, Some((signature.span, &reason)));
+            }
+        }
+        signature.result()
+    }
+
+    /// Reports that `expr` has type `found` where `expected` is required.
+    fn mismatch(
+        &mut self,
+        expected: &Type,
+        found: &Type,
+        expr: &ast::Expr,
+        reason: Option<(Span, &str)>,
+    ) {
+        let mut diagnostic =
+            Diagnostic::error(codes::MISMATCHED_TYPES, "mismatched types", expr.span)
+                .label(format!("expected `{expected}`, found `{found}`"));
+        if let Some((span, text)) = reason {
+            diagnostic = diagnostic.secondary(span, text);
+        }
+        if let Some((span, replacement)) = literal_as(expr, expected) {
+            diagnostic = diagnostic.suggest(
+                format!("write the literal as `{expected}`"),
+                span,
+                replacement,
+            );
+        } else if expected.is_numeric() && found.is_numeric() {
+            diagnostic = diagnostic.help(format!("convert the value with `{expected} ...`"));
+        }
+        self.out.push(diagnostic);
+    }
+}
+
+fn unknown(what: &str, name: &str, span: Span, known: &[&str]) -> Diagnostic {
+    let diagnostic = Diagnostic::error(
+        codes::UNKNOWN_NAME,
+        format!("unknown {what} `{name}`"),
+        span,
+    )
+    .label("not declared");
+    match closest(name, known) {
+        Some(similar) => diagnostic.suggest(
+            format!("a {what} with a similar name exists"),
+            span,
+            similar,
+        ),
+        None => diagnostic,
+    }
+}
+
+/// How to write the literal `expr` so that it has type `wanted`, if `expr` is
+/// a literal of the other numeric type and nothing is lost.
+fn literal_as(expr: &ast::Expr, wanted: &Type) -> Option<(Span, String)> {
+    match (&expr.kind, wanted) {
+        (ExprKind::Int(text), Type::Real) => Some((expr.span, format!("{text}.0"))),
+        (ExprKind::Real(text), Type::Int) => {
+            let (whole, fraction) = text.split_once('.')?;
+            let exact = !whole.is_empty() && fraction.chars().all(|c| c == '0');
+            exact.then(|| (expr.span, whole.to_owned()))
+        }
+        _ => None,
+    }
+}
+
+fn binary_symbol(op: BinaryOp) -> &'static str {
+    match op {
+        BinaryOp::Mul => "*",
+        BinaryOp::Div => "/",
+        BinaryOp::IntDiv => "div",
+        BinaryOp::Mod => "mod",
+        BinaryOp::Add => "+",
+        BinaryOp::Sub => "-",
+        BinaryOp::Eq => "=",
+        BinaryOp::Ne => "<>",
+        BinaryOp::Lt => "<",
+        BinaryOp::Le => "<=",
+        BinaryOp::Gt => ">",
+        BinaryOp::Ge => ">=",
+        BinaryOp::And => "and",
+        BinaryOp::Or => "or",
+        BinaryOp::Xor => "xor",
+        BinaryOp::Implies => "=>",
+        BinaryOp::Arrow => "->",
+        BinaryOp::Fby => "fby",
+    }
+}
+
+/// The known name that `name` is most likely a misspelling of.
+fn closest<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
+    let limit = if name.chars().count() > 4 { 2 } else { 1 };
+    known
+        .iter()
+        .map(|candidate| (edit_distance(name, candidate), *candidate))
+        .filter(|(distance, _)| *distance > 0 && *distance <= limit)
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, candidate)| candidate)
+}
+
+/// The number of single-character insertions, deletions, substitutions and
+/// swaps of neighbours that turn `a` into `b`.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut rows = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in rows.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in rows[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let substitution = rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut best = substitution.min(rows[i - 1][j] + 1).min(rows[i][j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(rows[i - 2][j - 2] + 1);
+            }
+            rows[i][j] = best;
+        }
+    }
+    rows[a.len()][b.len()]
+}

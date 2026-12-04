@@ -1,0 +1,33 @@
+error[E0203]: constant `limit` is already declared
+ --> E0203-already-declared.lus:2:7
+  |
+1 | const limit: int = 10;
+  |       ----- first declared here
+2 | const limit: int = 20;
+  |       ^^^^^ declared again here
+
+error[E0203]: name `x` is already declared
+ --> E0203-already-declared.lus:5:5
+  |
+4 | node n(x: int) returns (y: int);
+  |        - first declared here
+5 | var x: int; limit: int;
+  |     ^ declared again here
+
+error[E0203]: name `limit` is already declared
+ --> E0203-already-declared.lus:5:13
+  |
+1 | const limit: int = 10;
+  |       ----- first declared here
+...
+5 | var x: int; limit: int;
+  |             ^^^^^ declared again here
+
+error[E0203]: node `n` is already declared
+  --> E0203-already-declared.lus:10:6
+   |
+ 4 | node n(x: int) returns (y: int);
+   |      - first declared here
+...
+10 | node n(x: int) returns (y: int);
+   |      ^ declared again here

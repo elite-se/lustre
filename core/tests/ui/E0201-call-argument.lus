@@ -1,0 +1,10 @@
+node scale(x: real; factor: int) returns (y: real);
+let
+  y = x * real factor;
+tel
+
+node n(a: int) returns (y: real; p, q: int);
+let
+  y = scale(a, 2);
+  (p, q) = scale(1.0, a);
+tel

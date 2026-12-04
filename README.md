@@ -3,9 +3,8 @@
 Parse Lustre programs, run them, and prove safety properties about them. See
 [PLAN.md](PLAN.md) for the design, the milestones and the open questions.
 
-Status: milestone M1. The parser handles the core language, and `lustre check`
-reports syntax errors and uses of switched-off dialect features. Nothing is
-typechecked or proved yet.
+Status: milestone M2. `lustre check` parses and typechecks the core language,
+and `lustre sim` runs a node step by step. Nothing is proved yet.
 
 ## Packages
 
@@ -49,7 +48,14 @@ Try the CLI:
 ```sh
 cargo run -p lustre-cli -- check core/tests/corpus/edge.lus
 cargo run -p lustre-cli -- check core/tests/ui/several-errors-in-one-file.lus
-cargo run -p lustre-cli -- explain E0003
+cargo run -p lustre-cli -- explain E0208
+```
+
+Run a node on a table of inputs, one column per input and one row per step:
+
+```sh
+printf 'toggle,clear\nfalse,false\ntrue,false\nfalse,false\n' > inputs.csv
+cargo run -p lustre-cli -- sim core/tests/corpus/stopwatch.lus --node stopwatch --input inputs.csv
 ```
 
 ## Diagnostics
@@ -62,6 +68,10 @@ and review the diff:
 ```sh
 BLESS=1 cargo test -p lustre-core --test ui
 ```
+
+`core/tests/corpus/` holds valid programs and, next to them, recorded runs
+(`PROGRAM.NODE.trace.csv`) that a test replays. They were compared with Kind 2's
+interpreter when they were recorded.
 
 ## Changing a grammar
 

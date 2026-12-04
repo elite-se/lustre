@@ -1,0 +1,71 @@
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn lustre(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_lustre"))
+        .args(args)
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data"))
+        .output()
+        .expect("the lustre binary runs")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn sim_prints_one_row_per_step_and_reports_a_violated_property() {
+    let output = lustre(&["sim", "count.lus", "--input", "count.csv"]);
+    assert_eq!(
+        text(&output.stdout),
+        "step,tick,n\n0,true,0\n1,false,0\n2,true,1\n3,true,2\n"
+    );
+    assert_eq!(
+        text(&output.stderr),
+        "error: the property at count.lus:4:3 is false in step 3\n"
+    );
+    // A violated property is a definite bug, so the run fails.
+    assert_eq!(output.status.code(), Some(1));
+}
+
+#[test]
+fn sim_can_stop_before_the_end_of_the_input() {
+    let output = lustre(&["sim", "count.lus", "--input", "count.csv", "--steps", "2"]);
+    assert_eq!(text(&output.stdout), "step,tick,n\n0,true,0\n1,false,0\n");
+    assert_eq!(
+        text(&output.stderr),
+        "the property at count.lus:4:3 holds in all 2 steps\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+/// Kind 2's simulator runs zero steps for a node without inputs and shows
+/// empty outputs. Ours asks for the number of steps instead.
+#[test]
+fn sim_asks_for_the_number_of_steps_of_a_node_without_inputs() {
+    let output = lustre(&["sim", "no-inputs.lus"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        text(&output.stderr),
+        "error: node `tick` has no inputs, so the number of steps must be given\n"
+    );
+
+    let output = lustre(&["sim", "no-inputs.lus", "--steps", "3"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(text(&output.stdout), "step,n\n0,0\n1,1\n2,2\n");
+}
+
+#[test]
+fn sim_does_not_run_a_program_with_errors() {
+    let output = lustre(&["sim", "broken.lus", "--steps", "1"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(text(&output.stderr).starts_with("error[E0002]"));
+}
+
+#[test]
+fn sim_names_the_input_that_the_table_lacks() {
+    let output = lustre(&["sim", "count.lus", "--input", "ok.lus"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).contains("no column for input `tick`"));
+}

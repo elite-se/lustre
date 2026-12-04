@@ -30,7 +30,7 @@ impl Program {
 
     /// Calls `visit` on every expression of the program, parents before
     /// children.
-    pub fn for_each_expr(&self, visit: &mut impl FnMut(&Expr)) {
+    pub fn for_each_expr<'a>(&'a self, visit: &mut impl FnMut(&'a Expr)) {
         for constant in self.constants() {
             constant.value.iter().for_each(|value| value.walk(visit));
         }
@@ -167,7 +167,7 @@ pub struct Expr {
 
 impl Expr {
     /// Calls `visit` on this expression and then on everything inside it.
-    pub fn walk(&self, visit: &mut impl FnMut(&Expr)) {
+    pub fn walk<'a>(&'a self, visit: &mut impl FnMut(&'a Expr)) {
         visit(self);
         match &self.kind {
             ExprKind::Unary { operand, .. } => operand.walk(visit),

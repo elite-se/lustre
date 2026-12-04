@@ -1,0 +1,24 @@
+-- Everything here is well-typed, so the snapshot is empty.
+type speed = real;
+type meters = speed;
+type handle;
+
+const limit: int = 10;
+const half: real = 0.5;
+
+function mean(a, b: real) returns (m: real);
+let
+  m = (a + b) * half;
+tel
+
+node n(x: int; r: meters; h1, h2: handle) returns (ok: bool; avg: real; q: int);
+var prev: int; same: bool;
+let
+  prev = 0 -> pre x;
+  same = h1 = h2;
+  avg = mean(r, real x);
+  q = int avg + x div 2 + x mod 3 + x / 2 - (if same then limit else -limit);
+  ok = (x > prev => q <> 0) and (r >= 0.0 or not same) and ((x, q) = (x, q));
+  assert x >= 0;
+  check ok or not ok;
+tel
