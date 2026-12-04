@@ -6,3 +6,5 @@ pnpm = "12.11.2"
 "aqua:moonrepo/moon" = "2.6.8"
 # Only parser:generate needs Java; it runs the ANTLR tool.
 java = "temurin-jre-25"
+# The SMT solver that `lustre prove` and its tests run.
+"ubi:Z3Prover/z3" = "z3-5.4.1"

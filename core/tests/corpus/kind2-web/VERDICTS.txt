@@ -1,0 +1,168 @@
+5810
+  node `Sum`:
+  node `Sum` has no properties
+  node `onlyEven`:
+  node `onlyEven` has no properties
+  node `EvensFrom`:
+  node `EvensFrom` has no properties
+  node `s1`:
+  valid      property at 5810.lus:63:3 (2-inductive)
+  node `fact`:
+  node `fact` has no properties
+  node `Alternate`:
+  valid      property at 5810.lus:94:3 (0-inductive)
+  valid      property at 5810.lus:96:3 (0-inductive)
+  node `Mystery`:
+  node `Mystery` has no properties
+  node `CounterObs`:
+  unknown    property at 5810.lus:162:3: no counterexample of up to 21 steps exists, and the property is not 20-inductive
+  unknown    property at 5810.lus:163:3: no counterexample of up to 21 steps exists, and the property is not 20-inductive
+  node `ReqSwitch`:
+  valid      property at 5810.lus:217:3 (0-inductive)
+  falsified  property at 5810.lus:218:3: false in step 0 of this run
+  valid      property at 5810.lus:219:3 (1-inductive)
+  node `ReqSwitches`:
+  valid      property at 5810.lus:252:3 (1-inductive)
+  valid      property at 5810.lus:253:3 (1-inductive)
+  node `ReqSwitchSetIgnoresReset`:
+  valid      property at 5810.lus:291:3 (1-inductive)
+  valid      property at 5810.lus:292:3 (1-inductive)
+  node `SwitchIgnoresx`:
+  node `SwitchIgnoresx` has no properties
+  node `ReqSwitchInt_Simple`:
+  valid      property at 5810.lus:342:3 (1-inductive)
+  node `ReqSwitchInt`:
+  node `ReqSwitchInt` has no properties
+  node `NegBefore`:
+  node `NegBefore` has no properties
+Abs
+  valid      property at Abs.lus:6:4 (0-inductive)
+Car
+  node `check_CruiseController2` has no properties
+  stderr: warning[W0006]: this contract is ignored
+  stderr:    --> Car.lus:113:1
+  stderr:     |
+  stderr: 113 | (*@contract 
+  stderr:     | ^^^^^^^^^^^ contracts are not supported yet
+  stderr:     |
+  stderr:     = note: Kind 2 reads this comment as a contract of the node
+  stderr:     = note: its assumptions are not used, and its guarantees are not checked
+  stderr: 
+  stderr: warning[W0006]: this contract is ignored
+  stderr:    --> Car.lus:259:1
+  stderr:     |
+  stderr: 259 | (*@contract 
+  stderr:     | ^^^^^^^^^^^ contracts are not supported yet
+  stderr:     |
+  stderr:     = note: Kind 2 reads this comment as a contract of the node
+  stderr:     = note: its assumptions are not used, and its guarantees are not checked
+  stderr: 
+  stderr: Car.lus: 2 warnings
+Const123
+  valid      property at Const123.lus:24:1 (2-inductive)
+DownCounter
+  node `DownCounter` has no properties
+DownCounters
+  node `DownCounters` has no properties
+EdgeReq
+  valid      property at EdgeReq.lus:41:1 (1-inductive)
+EvensFrom
+  node `EvensFrom` has no properties
+Factorial
+  node `fact` has no properties
+FallingEdge
+  node `FallingEdge` has no properties
+FallingEdge2
+  node `FallingEdge2` has no properties
+Fibonacci
+  node `Fibonacci` has no properties
+First
+  node `First` has no properties
+ReqIgnoresSecond
+  valid      property at ReqIgnoresSecond.lus:20:1 (0-inductive)
+ReqSwitchInt
+  valid      property at ReqSwitchInt.lus:104:1 (1-inductive)
+ReqSwitches
+  falsified  property at ReqSwitches.lus:85:1: false in step 1 of this run
+  valid      property at ReqSwitches.lus:86:1 (1-inductive)
+  valid      property at ReqSwitches.lus:87:1 (1-inductive)
+ReqTrafficLight1
+  valid      property at ReqTrafficLight1.lus:61:3 (0-inductive)
+  valid      property at ReqTrafficLight1.lus:65:3 (0-inductive)
+  valid      property at ReqTrafficLight1.lus:77:3 (0-inductive)
+  valid      property at ReqTrafficLight1.lus:81:3 (0-inductive)
+  valid      property at ReqTrafficLight1.lus:85:3 (0-inductive)
+  valid      property at ReqTrafficLight1.lus:89:3 (1-inductive)
+  valid      property at ReqTrafficLight1.lus:93:3 (1-inductive)
+  falsified  property at ReqTrafficLight1.lus:97:3: false in step 3 of this run
+  falsified  property at ReqTrafficLight1.lus:101:3: false in step 1 of this run
+  falsified  property at ReqTrafficLight1.lus:106:3: false in step 2 of this run
+  valid      property at ReqTrafficLight1.lus:110:3 (1-inductive)
+  valid      property at ReqTrafficLight1.lus:114:3 (0-inductive)
+  falsified  property at ReqTrafficLight1.lus:118:3: false in step 1 of this run
+  valid      property at ReqTrafficLight1.lus:122:3 (9-inductive)
+  valid      property at ReqTrafficLight1.lus:126:3 (1-inductive)
+ReqTrafficLight2
+  valid      property at ReqTrafficLight2.lus:61:3 (0-inductive)
+  valid      property at ReqTrafficLight2.lus:65:3 (0-inductive)
+  valid      property at ReqTrafficLight2.lus:77:3 (0-inductive)
+  valid      property at ReqTrafficLight2.lus:81:3 (0-inductive)
+  valid      property at ReqTrafficLight2.lus:85:3 (0-inductive)
+  valid      property at ReqTrafficLight2.lus:89:3 (1-inductive)
+  valid      property at ReqTrafficLight2.lus:93:3 (1-inductive)
+  valid      property at ReqTrafficLight2.lus:97:3 (1-inductive)
+  falsified  property at ReqTrafficLight2.lus:101:3: false in step 2 of this run
+  falsified  property at ReqTrafficLight2.lus:106:3: false in step 3 of this run
+  valid      property at ReqTrafficLight2.lus:110:3 (1-inductive)
+  valid      property at ReqTrafficLight2.lus:114:3 (0-inductive)
+  falsified  property at ReqTrafficLight2.lus:118:3: false in step 2 of this run
+  valid      property at ReqTrafficLight2.lus:122:3 (9-inductive)
+  valid      property at ReqTrafficLight2.lus:126:3 (1-inductive)
+ReqTrafficLight3
+  valid      property at ReqTrafficLight3.lus:60:3 (0-inductive)
+  valid      property at ReqTrafficLight3.lus:64:3 (0-inductive)
+  valid      property at ReqTrafficLight3.lus:76:3 (0-inductive)
+  valid      property at ReqTrafficLight3.lus:80:3 (0-inductive)
+  valid      property at ReqTrafficLight3.lus:84:3 (0-inductive)
+  valid      property at ReqTrafficLight3.lus:88:3 (1-inductive)
+  valid      property at ReqTrafficLight3.lus:92:3 (1-inductive)
+  valid      property at ReqTrafficLight3.lus:96:3 (1-inductive)
+  valid      property at ReqTrafficLight3.lus:100:3 (1-inductive)
+  valid      property at ReqTrafficLight3.lus:105:3 (1-inductive)
+  valid      property at ReqTrafficLight3.lus:109:3 (1-inductive)
+  valid      property at ReqTrafficLight3.lus:113:3 (0-inductive)
+  valid      property at ReqTrafficLight3.lus:117:3 (1-inductive)
+  valid      property at ReqTrafficLight3.lus:121:3 (9-inductive)
+  valid      property at ReqTrafficLight3.lus:125:3 (1-inductive)
+RisingEdge
+  node `RisingEdge` has no properties
+SimpleSwitch
+  node `switch` has no properties
+Since
+  node `Since` has no properties
+SinceIncl
+  node `SinceIncl` has no properties
+Sofar
+  node `Sofar` has no properties
+Sum
+  node `sum` has no properties
+Switch
+  node `Switch` has no properties
+SwitchReq
+  valid      property at SwitchReq.lus:92:1 (0-inductive)
+  valid      property at SwitchReq.lus:93:1 (0-inductive)
+  valid      property at SwitchReq.lus:94:1 (1-inductive)
+  valid      property at SwitchReq.lus:95:1 (0-inductive)
+  valid      property at SwitchReq.lus:96:1 (1-inductive)
+  valid      property at SwitchReq.lus:97:1 (1-inductive)
+  valid      property at SwitchReq.lus:98:1 (1-inductive)
+Switches
+  node `Switch` has no properties
+TrafficLight1
+  node `TrafficLight` has no properties
+TrafficLight2
+  node `TrafficLight` has no properties
+TrafficLight3
+  node `TrafficLight` has no properties
+UpCounter
+  node `UpCounter` has no properties

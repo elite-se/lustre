@@ -1,0 +1,557 @@
+//! Turns a node into SMT constraints over step-indexed variables.
+//!
+//! Every call of a node becomes its own instance with its own variables, so
+//! the result is flat. Each variable `x` of each instance has one solver
+//! constant per position: `path.x@k`. An equation `x = e` becomes
+//! `path.x@k = [e at k]` for every position `k`.
+//!
+//! `pre e` at position `k` is `e` at position `k - 1`. At position 0 there is
+//! no earlier position, so it is a fresh, unconstrained constant. That fits
+//! both uses of an unrolling:
+//!
+//! - [`Mode::Initial`]: position 0 is the first step of a run. Lustre leaves
+//!   `pre` undefined there, and Kind 2 lets it take any value. `a -> b` is `a`.
+//! - [`Mode::Arbitrary`]: position 0 is some later step of a run, reached in
+//!   an unknown way. Whatever came before is unknown, so any value is right.
+//!   `a -> b` is `b` at every position.
+
+use std::collections::{HashMap, HashSet};
+
+use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
+
+use crate::smt::{Sort, Term};
+use crate::types::Type;
+use crate::value::parse_real;
+use crate::{Analysis, Span};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Initial,
+    Arbitrary,
+}
+
+/// One copy of a node: the root, or the target of one call.
+struct Instance<'a> {
+    path: String,
+    node: &'a ast::Node,
+    /// For each call in the body: the place of the call, its arguments, and
+    /// the instance behind it.
+    calls: Vec<(Span, &'a [ast::Expr], usize)>,
+}
+
+/// A property of the root node or of a node that it calls. A node that is
+/// called in several places has one property per instance.
+pub(crate) struct Property<'a> {
+    pub span: Span,
+    pub name: Option<&'a str>,
+    /// The instance that the property belongs to; 0 is the root.
+    pub instance: usize,
+    expr: &'a ast::Expr,
+}
+
+/// Names in the program paired with their names in the solver.
+pub(crate) type Named = Vec<(String, String)>;
+
+/// The flattened program: the root node and every instance below it.
+pub(crate) struct System<'a> {
+    analysis: &'a Analysis,
+    instances: Vec<Instance<'a>>,
+    pub properties: Vec<Property<'a>>,
+}
+
+/// What one position adds to the solver.
+#[derive(Default)]
+pub(crate) struct Position {
+    pub declarations: Vec<(String, Sort)>,
+    pub constraints: Vec<Term>,
+}
+
+impl<'a> System<'a> {
+    pub(crate) fn new(analysis: &'a Analysis, root: &str) -> Result<Self, String> {
+        let nodes: HashMap<&str, &ast::Node> = analysis
+            .program
+            .nodes()
+            .map(|node| (node.name.name.as_str(), node))
+            .collect();
+        let root = *nodes
+            .get(root)
+            .ok_or_else(|| format!("the program has no node `{root}`"))?;
+
+        let mut system = System {
+            analysis,
+            instances: Vec::new(),
+            properties: Vec::new(),
+        };
+        system.instantiate(&nodes, root, root.name.name.clone());
+        system.properties = system
+            .instances
+            .iter()
+            .enumerate()
+            .flat_map(|(instance, each)| {
+                each.node.body.iter().filter_map(move |item| match item {
+                    ast::Item::Property(property) => Some(Property {
+                        span: property.span,
+                        name: property.name.as_deref(),
+                        instance,
+                        expr: &property.expr,
+                    }),
+                    _ => None,
+                })
+            })
+            .collect();
+        Ok(system)
+    }
+
+    fn instantiate(
+        &mut self,
+        nodes: &HashMap<&str, &'a ast::Node>,
+        node: &'a ast::Node,
+        path: String,
+    ) -> usize {
+        let index = self.instances.len();
+        self.instances.push(Instance {
+            path: path.clone(),
+            node,
+            calls: Vec::new(),
+        });
+
+        let mut calls = Vec::new();
+        let mut collect = |expr: &'a ast::Expr| {
+            if let ExprKind::Call { callee, args } = &expr.kind {
+                calls.push((expr.span, callee.name.as_str(), args.as_slice()));
+            }
+        };
+        for item in &node.body {
+            match item {
+                ast::Item::Equation(equation) => equation.rhs.walk(&mut collect),
+                ast::Item::Assert(assert) => assert.expr.walk(&mut collect),
+                ast::Item::Property(property) => property.expr.walk(&mut collect),
+            }
+        }
+        for (span, callee, args) in calls {
+            if let Some(target) = nodes.get(callee) {
+                let child =
+                    self.instantiate(nodes, target, format!("{path}/{callee}@{}", span.start));
+                self.instances[index].calls.push((span, args, child));
+            }
+        }
+        index
+    }
+
+    /// Where the instance of a property sits, as a chain of calls from the
+    /// root: `top/counter@120`. `None` for the root itself.
+    pub(crate) fn path_of(&self, property: &Property<'_>) -> Option<&str> {
+        (property.instance != 0).then(|| self.instances[property.instance].path.as_str())
+    }
+
+    /// The abstract types of the program, each of which is a solver sort.
+    pub(crate) fn sorts(&self) -> Vec<String> {
+        self.analysis
+            .program
+            .declarations
+            .iter()
+            .filter_map(|declaration| match declaration {
+                ast::Declaration::Type(ty) if ty.definition.is_none() => Some(ty.name.name.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The global constants without a value: one solver constant each, the
+    /// same at every position.
+    pub(crate) fn free_constants(&self) -> Vec<(String, String, Sort)> {
+        self.analysis
+            .program
+            .constants()
+            .filter(|constant| constant.value.is_none())
+            .filter_map(|constant| {
+                let name = &constant.name.name;
+                let sort = sort_of(self.analysis.symbols.constants.get(name)?)?;
+                Some((name.clone(), format!("const.{name}"), sort))
+            })
+            .collect()
+    }
+
+    /// The inputs and outputs of the root node, with their solver names at
+    /// position `k`.
+    pub(crate) fn observed(&self, k: usize) -> (Named, Named) {
+        let root = &self.instances[0];
+        let names = |decls: &[ast::VarDecl]| {
+            decls
+                .iter()
+                .map(|decl| {
+                    let name = &decl.name.name;
+                    (name.clone(), format!("{}.{name}@{k}", root.path))
+                })
+                .collect()
+        };
+        (names(&root.node.inputs), names(&root.node.outputs))
+    }
+
+    fn variable_type(&self, instance: &Instance<'_>, name: &str) -> Option<&Type> {
+        let symbols = &self.analysis.symbols;
+        symbols
+            .variables
+            .get(&instance.node.name.name)
+            .and_then(|variables| variables.get(name))
+            .or_else(|| symbols.constants.get(name))
+    }
+}
+
+fn sort_of(ty: &Type) -> Option<Sort> {
+    Some(match ty {
+        Type::Bool => Sort::Bool,
+        Type::Int => Sort::Int,
+        Type::Real => Sort::Real,
+        Type::Abstract(name) => Sort::Uninterpreted(name.clone()),
+        Type::Tuple(_) | Type::Error => return None,
+    })
+}
+
+/// A sequence of positions of a system, in one of the two modes.
+pub(crate) struct Unrolling<'a> {
+    system: &'a System<'a>,
+    mode: Mode,
+    /// Fresh constants that stand for `pre` at position 0, to be declared
+    /// with the next position.
+    pending: Vec<(String, Sort)>,
+    declared: HashSet<String>,
+}
+
+impl<'a> Unrolling<'a> {
+    pub(crate) fn new(system: &'a System<'a>, mode: Mode) -> Self {
+        Self {
+            system,
+            mode,
+            pending: Vec::new(),
+            declared: HashSet::new(),
+        }
+    }
+
+    /// The declarations and constraints of position `k`. Positions must be
+    /// asked for in order, starting at 0.
+    pub(crate) fn position(&mut self, k: usize) -> Result<Position, String> {
+        let system = self.system;
+        let mut position = Position::default();
+
+        for (index, instance) in system.instances.iter().enumerate() {
+            let node = instance.node;
+            for decl in node.inputs.iter().chain(&node.outputs).chain(&node.locals) {
+                let name = &decl.name.name;
+                let sort = system
+                    .variable_type(instance, name)
+                    .and_then(sort_of)
+                    .ok_or_else(|| format!("`{name}` has a type that the prover cannot handle"))?;
+                position
+                    .declarations
+                    .push((format!("{}.{name}@{k}", instance.path), sort));
+            }
+
+            for item in &node.body {
+                match item {
+                    ast::Item::Equation(equation) => {
+                        let values = self.term(index, &equation.rhs, k)?;
+                        if values.len() != equation.lhs.len() {
+                            return Err(
+                                "an equation has a different number of values on its two sides"
+                                    .to_owned(),
+                            );
+                        }
+                        for (target, value) in equation.lhs.iter().zip(values) {
+                            let variable =
+                                Term::var(format!("{}.{}@{k}", instance.path, target.name));
+                            position.constraints.push(variable.eq(value));
+                        }
+                    }
+                    // An assertion is an assumption about the environment.
+                    ast::Item::Assert(assert) => {
+                        position
+                            .constraints
+                            .extend(self.term(index, &assert.expr, k)?);
+                    }
+                    ast::Item::Property(_) => {}
+                }
+            }
+
+            // The inputs of every called node are its arguments here.
+            for (_, args, child) in &instance.calls {
+                let child = &system.instances[*child];
+                for (input, arg) in child.node.inputs.iter().zip(*args) {
+                    let value = self.term(index, arg, k)?.into_iter().next();
+                    let variable = Term::var(format!("{}.{}@{k}", child.path, input.name.name));
+                    position
+                        .constraints
+                        .push(variable.eq(value.ok_or("an argument has no value")?));
+                }
+            }
+        }
+
+        // An input declared `const` keeps its value.
+        let root = &system.instances[0];
+        if k > 0 {
+            for input in root.node.inputs.iter().filter(|input| input.constant) {
+                let at = |k: usize| Term::var(format!("{}.{}@{k}", root.path, input.name.name));
+                position.constraints.push(at(k).eq(at(k - 1)));
+            }
+        }
+
+        position.declarations.append(&mut self.pending);
+        Ok(position)
+    }
+
+    /// Property `index` of the system at position `k`.
+    pub(crate) fn property(&mut self, index: usize, k: usize) -> Result<Term, String> {
+        let expr = self.system.properties[index].expr;
+        let instance = self.system.properties[index].instance;
+        let term = self.term(instance, expr, k)?.into_iter().next();
+        term.ok_or_else(|| "a property has no value".to_owned())
+    }
+
+    /// Fresh constants that `property` introduced and that are not declared
+    /// yet.
+    pub(crate) fn take_pending(&mut self) -> Vec<(String, Sort)> {
+        std::mem::take(&mut self.pending)
+    }
+
+    /// One fresh constant per component of `operand`, for a `pre` or `fby` at
+    /// position 0.
+    fn before_first(
+        &mut self,
+        instance: usize,
+        place: Span,
+        operand: &ast::Expr,
+    ) -> Result<Vec<Term>, String> {
+        let path = &self.system.instances[instance].path;
+        let sorts = self.sorts(instance, operand)?;
+        let mut terms = Vec::new();
+        for (component, sort) in sorts.into_iter().enumerate() {
+            let name = format!("{path}.pre@{}#{component}", place.start);
+            if self.declared.insert(name.clone()) {
+                self.pending.push((name.clone(), sort));
+            }
+            terms.push(Term::Var(name));
+        }
+        Ok(terms)
+    }
+
+    /// The value of `expr` at position `k`, one term per component.
+    fn term(&mut self, index: usize, expr: &'a ast::Expr, k: usize) -> Result<Vec<Term>, String> {
+        let system = self.system;
+        let instance = &system.instances[index];
+        let one = |term: Term| Ok(vec![term]);
+        match &expr.kind {
+            ExprKind::Bool(value) => one(Term::Bool(*value)),
+            ExprKind::Int(text) => one(Term::Int(text.parse().map_err(|_| "not an integer")?)),
+            ExprKind::Real(text) => one(Term::Real(parse_real(text).ok_or("not a real number")?)),
+            ExprKind::Error => Err("the program has errors".to_owned()),
+            ExprKind::Name(name) => {
+                let node = instance.node;
+                let is_variable = node
+                    .inputs
+                    .iter()
+                    .chain(&node.outputs)
+                    .chain(&node.locals)
+                    .any(|decl| &decl.name.name == name);
+                if is_variable {
+                    return one(Term::var(format!("{}.{name}@{k}", instance.path)));
+                }
+                let local = node
+                    .constants
+                    .iter()
+                    .find(|constant| &constant.name.name == name);
+                let global = || {
+                    system
+                        .analysis
+                        .program
+                        .constants()
+                        .find(|constant| &constant.name.name == name)
+                };
+                match local.or_else(global) {
+                    Some(ast::ConstDecl {
+                        value: Some(value), ..
+                    }) => self.term(index, value, k),
+                    Some(_) => one(Term::var(format!("const.{name}"))),
+                    None => Err(format!("`{name}` is not declared")),
+                }
+            }
+            ExprKind::Tuple(elements) => {
+                let mut terms = Vec::new();
+                for element in elements {
+                    terms.extend(self.term(index, element, k)?);
+                }
+                Ok(terms)
+            }
+            ExprKind::Unary {
+                op: UnaryOp::Pre,
+                operand,
+                ..
+            } => match k {
+                0 => self.before_first(index, expr.span, operand),
+                _ => self.term(index, operand, k - 1),
+            },
+            ExprKind::Unary { op, operand, .. } => {
+                let sort = self.sorts(index, operand)?.into_iter().next();
+                let value = self.term(index, operand, k)?.remove(0);
+                one(match (op, sort) {
+                    (UnaryOp::Not, _) => value.negated(),
+                    (UnaryOp::Neg, _) => Term::App("-", vec![value]),
+                    (UnaryOp::ToInt, Some(Sort::Real)) => Term::App("to_int", vec![value]),
+                    (UnaryOp::ToReal, Some(Sort::Int)) => Term::App("to_real", vec![value]),
+                    _ => value,
+                })
+            }
+            ExprKind::Binary {
+                op: BinaryOp::Arrow,
+                lhs,
+                rhs,
+                ..
+            } => {
+                if self.mode == Mode::Initial && k == 0 {
+                    self.term(index, lhs, k)
+                } else {
+                    self.term(index, rhs, k)
+                }
+            }
+            ExprKind::Binary {
+                op: BinaryOp::Fby,
+                lhs,
+                rhs,
+                ..
+            } => match (self.mode, k) {
+                (Mode::Initial, 0) => self.term(index, lhs, k),
+                (Mode::Arbitrary, 0) => self.before_first(index, expr.span, rhs),
+                _ => self.term(index, rhs, k - 1),
+            },
+            ExprKind::Binary { op, lhs, rhs, .. } => {
+                let integers = self.sorts(index, lhs)?.first() == Some(&Sort::Int);
+                let left = self.term(index, lhs, k)?;
+                let right = self.term(index, rhs, k)?;
+                if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
+                    let equal =
+                        Term::and(left.into_iter().zip(right).map(|(a, b)| a.eq(b)).collect());
+                    return one(if *op == BinaryOp::Eq {
+                        equal
+                    } else {
+                        equal.negated()
+                    });
+                }
+                let symbol = match op {
+                    BinaryOp::Mul => "*",
+                    // On integers `/` is `div`, as in Kind 2.
+                    BinaryOp::Div if integers => "div",
+                    BinaryOp::Div => "/",
+                    BinaryOp::IntDiv => "div",
+                    BinaryOp::Mod => "mod",
+                    BinaryOp::Add => "+",
+                    BinaryOp::Sub => "-",
+                    BinaryOp::Lt => "<",
+                    BinaryOp::Le => "<=",
+                    BinaryOp::Gt => ">",
+                    BinaryOp::Ge => ">=",
+                    BinaryOp::And => "and",
+                    BinaryOp::Or => "or",
+                    BinaryOp::Xor => "xor",
+                    BinaryOp::Implies => "=>",
+                    BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Arrow | BinaryOp::Fby => {
+                        unreachable!("handled above")
+                    }
+                };
+                let (left, right) = (left.into_iter().next(), right.into_iter().next());
+                match (left, right) {
+                    (Some(left), Some(right)) => one(Term::App(symbol, vec![left, right])),
+                    _ => Err("an operand has no value".to_owned()),
+                }
+            }
+            ExprKind::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                let condition = self.term(index, condition, k)?.remove(0);
+                let then_values = self.term(index, then_branch, k)?;
+                let else_values = self.term(index, else_branch, k)?;
+                Ok(then_values
+                    .into_iter()
+                    .zip(else_values)
+                    .map(|(a, b)| Term::App("ite", vec![condition.clone(), a, b]))
+                    .collect())
+            }
+            ExprKind::Call { callee, .. } => {
+                let child = instance
+                    .calls
+                    .iter()
+                    .find(|(place, _, _)| *place == expr.span)
+                    .map(|(_, _, child)| &system.instances[*child])
+                    .ok_or_else(|| format!("the call of `{}` cannot be resolved", callee.name))?;
+                Ok(child
+                    .node
+                    .outputs
+                    .iter()
+                    .map(|output| Term::var(format!("{}.{}@{k}", child.path, output.name.name)))
+                    .collect())
+            }
+        }
+    }
+
+    /// The sort of each component of `expr`.
+    fn sorts(&self, index: usize, expr: &ast::Expr) -> Result<Vec<Sort>, String> {
+        let system = self.system;
+        let instance = &system.instances[index];
+        Ok(match &expr.kind {
+            ExprKind::Bool(_) => vec![Sort::Bool],
+            ExprKind::Int(_) => vec![Sort::Int],
+            ExprKind::Real(_) => vec![Sort::Real],
+            ExprKind::Error => return Err("the program has errors".to_owned()),
+            ExprKind::Name(name) => {
+                let sort = system.variable_type(instance, name).and_then(sort_of);
+                vec![
+                    sort.ok_or_else(|| {
+                        format!("`{name}` has a type that the prover cannot handle")
+                    })?,
+                ]
+            }
+            ExprKind::Tuple(elements) => {
+                let mut sorts = Vec::new();
+                for element in elements {
+                    sorts.extend(self.sorts(index, element)?);
+                }
+                sorts
+            }
+            ExprKind::Unary { op, operand, .. } => match op {
+                UnaryOp::Not => vec![Sort::Bool],
+                UnaryOp::ToInt => vec![Sort::Int],
+                UnaryOp::ToReal => vec![Sort::Real],
+                UnaryOp::Neg | UnaryOp::Pre => self.sorts(index, operand)?,
+            },
+            ExprKind::Binary { op, lhs, .. } => match op {
+                BinaryOp::Mul
+                | BinaryOp::Div
+                | BinaryOp::IntDiv
+                | BinaryOp::Mod
+                | BinaryOp::Add
+                | BinaryOp::Sub
+                | BinaryOp::Arrow
+                | BinaryOp::Fby => self.sorts(index, lhs)?,
+                _ => vec![Sort::Bool],
+            },
+            ExprKind::If { then_branch, .. } => self.sorts(index, then_branch)?,
+            ExprKind::Call { callee, .. } => {
+                let signature = system
+                    .analysis
+                    .symbols
+                    .nodes
+                    .get(&callee.name)
+                    .ok_or_else(|| format!("unknown node `{}`", callee.name))?;
+                signature
+                    .outputs
+                    .iter()
+                    .map(|(name, ty)| {
+                        sort_of(ty).ok_or_else(|| {
+                            format!("`{name}` has a type that the prover cannot handle")
+                        })
+                    })
+                    .collect::<Result<_, _>>()?
+            }
+        })
+    }
+}

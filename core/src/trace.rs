@@ -217,6 +217,32 @@ pub fn simulate(
     })
 }
 
+/// The nodes that no other node calls, in source order.
+pub fn root_nodes(analysis: &Analysis) -> Vec<String> {
+    let mut called = Vec::new();
+    analysis.program.for_each_expr(&mut |expr| {
+        if let lustre_parser::ast::ExprKind::Call { callee, .. } = &expr.kind {
+            called.push(callee.name.as_str());
+        }
+    });
+    analysis
+        .program
+        .nodes()
+        .map(|node| node.name.name.clone())
+        .filter(|name| !called.contains(&name.as_str()))
+        .collect()
+}
+
+/// The nodes marked as main, in source order.
+pub fn main_nodes(analysis: &Analysis) -> Vec<String> {
+    analysis
+        .program
+        .nodes()
+        .filter(|node| node.is_main)
+        .map(|node| node.name.name.clone())
+        .collect()
+}
+
 /// The node to run when none is named: the one marked as main, or else the one
 /// that no other node calls.
 pub fn main_node(analysis: &Analysis) -> Result<String, String> {

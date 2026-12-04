@@ -130,6 +130,40 @@ impl<'a, T: Recognizer<'a>> ErrorListener<'a, T> for LexerErrors {
     }
 }
 
+/// Warns about every comment that Kind 2 would read as a contract. Staying
+/// silent would hide that the guarantees in it are not checked.
+pub(super) fn ignored_contracts(source: &str) -> Vec<Diagnostic> {
+    let mut lexer = Kind2Lexer::new(InputStream::new(source));
+    lexer.remove_error_listeners();
+    let mut diagnostics = Vec::new();
+    loop {
+        let token = lexer.next_token();
+        if token.get_token_type() == EOF {
+            return diagnostics;
+        }
+        let text = token.get_text();
+        let is_contract = token.get_channel() != TOKEN_DEFAULT_CHANNEL
+            && ["(*@", "/*@", "--@"]
+                .iter()
+                .any(|start| text.starts_with(start));
+        if is_contract {
+            // Underline the first line only; a contract can be long.
+            let start = span_from(token.get_start(), token.get_stop()).start;
+            let first_line = text.lines().next().unwrap_or(text).trim_end();
+            diagnostics.push(
+                Diagnostic::warning(
+                    codes::IGNORED_CONTRACT,
+                    "this contract is ignored",
+                    Span::new(start, start + first_line.len()),
+                )
+                .label("contracts are not supported yet")
+                .note("Kind 2 reads this comment as a contract of the node")
+                .note("its assumptions are not used, and its guarantees are not checked"),
+            );
+        }
+    }
+}
+
 /// End offsets of the tokens the parser sees, in source order.
 ///
 /// A missing token is reported where the previous token ends, so that a

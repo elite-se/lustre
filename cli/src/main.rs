@@ -1,3 +1,5 @@
+mod solver;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -5,6 +7,7 @@ use std::process::ExitCode;
 
 use anstream::{eprintln, println};
 use clap::{Parser, Subcommand};
+use lustre_core::prove::{ProveOptions, Replay, Verdict};
 use lustre_core::trace::{self, Table};
 use lustre_core::{Analysis, Dialect, Options, Severity, Style};
 
@@ -68,6 +71,32 @@ enum Command {
         #[arg(long = "feature", value_name = "NAME=on|off", value_parser = parse_feature)]
         features: Vec<(String, bool)>,
     },
+    /// Prove or refute the properties of a node with an SMT solver
+    Prove {
+        /// The Lustre source file
+        file: PathBuf,
+
+        /// The node whose properties to prove. Default: the node marked as
+        /// main, or else the node that no other node calls
+        #[arg(long)]
+        node: Option<String>,
+
+        /// The SMT solver to run: z3 or cvc5
+        #[arg(long, default_value = "z3")]
+        solver: String,
+
+        /// Give up on a property that is not proved or refuted at this depth
+        #[arg(long, default_value_t = ProveOptions::default().max_depth)]
+        max_depth: usize,
+
+        /// The Lustre dialect the file is written in
+        #[arg(long, default_value = Dialect::Kind2.name(), value_parser = parse_dialect)]
+        dialect: Dialect,
+
+        /// Switch a feature of the dialect on or off, as NAME=on or NAME=off
+        #[arg(long = "feature", value_name = "NAME=on|off", value_parser = parse_feature)]
+        features: Vec<(String, bool)>,
+    },
     /// Explain a diagnostic code such as E0002, or list all codes
     Explain {
         /// The code to explain
@@ -79,6 +108,8 @@ enum Command {
 const EXIT_PROBLEMS: u8 = 1;
 /// The command could not run at all. Matches clap's own usage-error code.
 const EXIT_FAILURE: u8 = 2;
+/// No property is refuted, and at least one is neither proved nor refuted.
+const EXIT_UNKNOWN: u8 = 3;
 
 fn main() -> ExitCode {
     match Cli::parse().command {
@@ -101,6 +132,17 @@ fn main() -> ExitCode {
             features,
         } => match options(dialect, features) {
             Ok(options) => sim(&file, &options, node, input.as_deref(), steps, constants),
+            Err(code) => code,
+        },
+        Command::Prove {
+            file,
+            node,
+            solver,
+            max_depth,
+            dialect,
+            features,
+        } => match options(dialect, features) {
+            Ok(options) => prove(&file, &options, node, &solver, max_depth),
             Err(code) => code,
         },
         Command::Explain { code } => explain(code.as_deref()),
@@ -275,6 +317,114 @@ fn sim(
     }
     if violated {
         ExitCode::from(EXIT_PROBLEMS)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn prove(
+    file: &Path,
+    options: &Options,
+    node: Option<String>,
+    solver: &str,
+    max_depth: usize,
+) -> ExitCode {
+    let (source, analysis, errors, _) = match analyze(file, options) {
+        Ok(analyzed) => analyzed,
+        Err(code) => return code,
+    };
+    if errors > 0 {
+        return ExitCode::from(EXIT_PROBLEMS);
+    }
+    let fail = |message: String| {
+        eprintln!("error: {message}");
+        ExitCode::from(EXIT_FAILURE)
+    };
+    // Without a named node: the nodes marked as main, or else every node that
+    // no other node calls. Kind 2 analyses the same ones.
+    let nodes = match node {
+        Some(node) => vec![node],
+        None => match trace::main_nodes(&analysis) {
+            marked if !marked.is_empty() => marked,
+            _ => trace::root_nodes(&analysis),
+        },
+    };
+    if nodes.is_empty() {
+        return fail("the program has no node to prove".to_owned());
+    }
+
+    let name = file.display().to_string();
+    let (mut falsified, mut unknown) = (false, false);
+    for node in &nodes {
+        // One session for the base case and one for the induction step.
+        let sessions = solver::ProcessSession::spawn(solver)
+            .and_then(|base| Ok((base, solver::ProcessSession::spawn(solver)?)));
+        let (base, step) = match sessions {
+            Ok(sessions) => sessions,
+            Err(error) => return fail(error.to_string()),
+        };
+        let prove_options = ProveOptions { max_depth };
+        let outcomes = match pollster::block_on(lustre_core::prove::prove(
+            &analysis,
+            node,
+            base,
+            step,
+            &prove_options,
+        )) {
+            Ok(outcomes) => outcomes,
+            Err(error) => return fail(format!("node `{node}`: {error}")),
+        };
+
+        if nodes.len() > 1 {
+            println!("node `{node}`:");
+        }
+        if outcomes.is_empty() {
+            println!("node `{node}` has no properties");
+        }
+        for outcome in &outcomes {
+            let (line, column) = outcome.span.line_col(&source);
+            let mut title = match &outcome.name {
+                Some(title) => format!("\"{title}\" at {name}:{line}:{column}"),
+                None => format!("property at {name}:{line}:{column}"),
+            };
+            if let Some(instance) = &outcome.instance {
+                title.push_str(&format!(" in {instance}"));
+            }
+            match &outcome.verdict {
+                Verdict::Valid { depth } => println!("valid      {title} ({depth}-inductive)"),
+                Verdict::Unknown(reason) => {
+                    unknown = true;
+                    println!("unknown    {title}: {reason}");
+                }
+                Verdict::Falsified {
+                    step,
+                    trace,
+                    replay,
+                } => {
+                    falsified = true;
+                    println!("falsified  {title}: false in step {step} of this run");
+                    for row in trace.to_csv().lines() {
+                        println!("             {row}");
+                    }
+                    match replay {
+                        Replay::Confirmed => {}
+                        Replay::Undetermined(reason) => {
+                            println!(
+                                "           note: the interpreter could not confirm this run: {reason}"
+                            );
+                        }
+                        Replay::Contradicted => println!(
+                            "           internal error: the interpreter finds the property true on this run; please report it"
+                        ),
+                    }
+                }
+            }
+        }
+    }
+    if falsified {
+        ExitCode::from(EXIT_PROBLEMS)
+    } else if unknown {
+        ExitCode::from(EXIT_UNKNOWN)
     } else {
         ExitCode::SUCCESS
     }

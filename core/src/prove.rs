@@ -1,0 +1,332 @@
+//! The proof engines: bounded model checking and k-induction.
+//!
+//! For k = 0, 1, 2, ... the engine asks the solver two questions about every
+//! property that is still open:
+//!
+//! - **Base.** Can the property be false in step k of a run that starts in the
+//!   first step? If so, the solver's model is a counterexample.
+//! - **Step.** Take k + 1 consecutive steps anywhere after the first step of a
+//!   run. If the property holds in the first k of them, can it be false in
+//!   the last? If not, and the base held for the steps 0 to k, the property
+//!   holds in every step of every run.
+//!
+//! The two questions go to two solver sessions, because both are asked
+//! incrementally and their assertions must not mix.
+//!
+//! A proved property is true in every step, so the step session may assume it
+//! from then on. That helps with properties that are not inductive on their
+//! own.
+
+use std::collections::BTreeMap;
+
+use crate::encode::{Mode, Position, System, Unrolling};
+use crate::smt::{Satisfiability, Solver, SolverError, SolverSession};
+use crate::trace::{Table, simulate};
+use crate::value::Value;
+use crate::{Analysis, Span};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProveOptions {
+    /// The largest k that is tried.
+    pub max_depth: usize,
+}
+
+impl Default for ProveOptions {
+    fn default() -> Self {
+        Self { max_depth: 50 }
+    }
+}
+
+/// Whether the interpreter agrees with a counterexample.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Replay {
+    /// Run on the counterexample's inputs, the interpreter finds the property
+    /// false in the same step.
+    Confirmed,
+    /// The interpreter cannot decide, for the reason given.
+    Undetermined(String),
+    /// The interpreter finds the property true. The encoding or the
+    /// interpreter is wrong.
+    Contradicted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// The property holds in every step of every run. It is `depth`-inductive.
+    Valid { depth: usize },
+    /// The property is false in step `step` of the run in `trace`.
+    Falsified {
+        step: usize,
+        /// One row per step: the step number, the inputs, the outputs.
+        trace: Table,
+        replay: Replay,
+    },
+    /// Neither proved nor refuted, for the reason given.
+    Unknown(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    /// Where the property is written.
+    pub span: Span,
+    pub name: Option<String>,
+    /// For a property of a called node: the chain of calls that leads to its
+    /// instance, such as `top/counter@120`.
+    pub instance: Option<String>,
+    pub verdict: Verdict,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProveError(pub String);
+
+impl std::fmt::Display for ProveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ProveError {}
+
+impl From<SolverError> for ProveError {
+    fn from(error: SolverError) -> Self {
+        ProveError(format!("solver: {error}"))
+    }
+}
+
+impl From<String> for ProveError {
+    fn from(error: String) -> Self {
+        ProveError(error)
+    }
+}
+
+/// Tries to prove or refute every property of `node`. `base` and `step` are
+/// two fresh sessions with the same solver.
+pub async fn prove<B: SolverSession, S: SolverSession>(
+    analysis: &Analysis,
+    node: &str,
+    base: B,
+    step: S,
+    options: &ProveOptions,
+) -> Result<Vec<Outcome>, ProveError> {
+    if analysis.has_errors() {
+        return Err(ProveError("the program has errors".to_owned()));
+    }
+    let system = System::new(analysis, node)?;
+    let mut verdicts: Vec<Option<Verdict>> = vec![None; system.properties.len()];
+    let outcomes = |verdicts: Vec<Option<Verdict>>, fallback: &dyn Fn() -> Verdict| {
+        system
+            .properties
+            .iter()
+            .zip(verdicts)
+            .map(|(property, verdict)| Outcome {
+                span: property.span,
+                name: property.name.map(str::to_owned),
+                instance: system.path_of(property).map(str::to_owned),
+                verdict: verdict.unwrap_or_else(fallback),
+            })
+            .collect()
+    };
+    if system.properties.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut base = Solver::start(base).await?;
+    let mut step = Solver::start(step).await?;
+    let mut base_run = Unrolling::new(&system, Mode::Initial);
+    let mut step_run = Unrolling::new(&system, Mode::Arbitrary);
+
+    for sort in system.sorts() {
+        base.declare_sort(&sort).await?;
+        step.declare_sort(&sort).await?;
+    }
+    for (_, solver_name, sort) in system.free_constants() {
+        base.declare(&solver_name, &sort).await?;
+        step.declare(&solver_name, &sort).await?;
+    }
+
+    // The properties that are proved, to be assumed in the step session.
+    let mut proved: Vec<usize> = Vec::new();
+
+    for k in 0..=options.max_depth {
+        add_position(&mut base, base_run.position(k)?).await?;
+        add_position(&mut step, step_run.position(k)?).await?;
+        for &index in &proved {
+            let holds = step_run.property(index, k)?;
+            declare_pending(&mut step, &mut step_run).await?;
+            step.assert(&holds).await?;
+        }
+
+        // Base: is the property false in step k?
+        let open: Vec<usize> = (0..verdicts.len())
+            .filter(|index| verdicts[*index].is_none())
+            .collect();
+        for index in open {
+            let holds = base_run.property(index, k)?;
+            declare_pending(&mut base, &mut base_run).await?;
+            base.push().await?;
+            base.assert(&holds.clone().negated()).await?;
+            match base.check().await? {
+                Satisfiability::Sat => {
+                    verdicts[index] =
+                        Some(counterexample(analysis, node, &system, &mut base, index, k).await?);
+                    base.pop().await?;
+                }
+                Satisfiability::Unsat => {
+                    base.pop().await?;
+                    // It holds in step k of every run; later checks may use that.
+                    base.assert(&holds).await?;
+                }
+                Satisfiability::Unknown => {
+                    base.pop().await?;
+                    verdicts[index] = Some(Verdict::Unknown(format!(
+                        "the solver could not decide whether the property can be false in step {k}"
+                    )));
+                }
+            }
+        }
+
+        // Step: does holding in k consecutive steps force the next one?
+        let open: Vec<usize> = (0..verdicts.len())
+            .filter(|index| verdicts[*index].is_none())
+            .collect();
+        for index in open {
+            // Build every term first: a term can introduce constants, and those
+            // must be declared outside the scope that `pop` removes.
+            let mut assumed = Vec::new();
+            for earlier in 0..k {
+                assumed.push(step_run.property(index, earlier)?);
+            }
+            let holds = step_run.property(index, k)?;
+            declare_pending(&mut step, &mut step_run).await?;
+            step.push().await?;
+            for earlier in &assumed {
+                step.assert(earlier).await?;
+            }
+            step.assert(&holds.negated()).await?;
+            let result = step.check().await?;
+            step.pop().await?;
+            if result == Satisfiability::Unsat {
+                verdicts[index] = Some(Verdict::Valid { depth: k });
+                proved.push(index);
+                for position in 0..=k {
+                    let holds = step_run.property(index, position)?;
+                    step.assert(&holds).await?;
+                }
+            }
+        }
+
+        if verdicts.iter().all(Option::is_some) {
+            break;
+        }
+    }
+
+    let max_depth = options.max_depth;
+    Ok(outcomes(verdicts, &|| {
+        Verdict::Unknown(format!(
+            "no counterexample of up to {} steps exists, and the property is not {max_depth}-inductive",
+            max_depth + 1
+        ))
+    }))
+}
+
+async fn add_position<S: SolverSession>(
+    solver: &mut Solver<S>,
+    position: Position,
+) -> Result<(), SolverError> {
+    for (name, sort) in &position.declarations {
+        solver.declare(name, sort).await?;
+    }
+    for constraint in &position.constraints {
+        solver.assert(constraint).await?;
+    }
+    Ok(())
+}
+
+/// Declares the fresh constants that building a property term introduced.
+async fn declare_pending<S: SolverSession>(
+    solver: &mut Solver<S>,
+    run: &mut Unrolling<'_>,
+) -> Result<(), SolverError> {
+    for (name, sort) in run.take_pending() {
+        solver.declare(&name, &sort).await?;
+    }
+    Ok(())
+}
+
+/// Reads the run that the solver found and checks it with the interpreter.
+async fn counterexample<S: SolverSession>(
+    analysis: &Analysis,
+    node: &str,
+    system: &System<'_>,
+    solver: &mut Solver<S>,
+    property: usize,
+    k: usize,
+) -> Result<Verdict, ProveError> {
+    let mut trace = Table::default();
+    for step in 0..=k {
+        let (inputs, outputs) = system.observed(step);
+        if step == 0 {
+            trace.header = std::iter::once("step".to_owned())
+                .chain(inputs.iter().chain(&outputs).map(|(name, _)| name.clone()))
+                .collect();
+        }
+        let names: Vec<String> = inputs
+            .iter()
+            .chain(&outputs)
+            .map(|(_, solver_name)| solver_name.clone())
+            .collect();
+        let values = solver.values(&names).await?;
+        trace.rows.push(
+            std::iter::once(step.to_string())
+                .chain(values.iter().map(Value::to_string))
+                .collect(),
+        );
+    }
+
+    let free = system.free_constants();
+    let names: Vec<String> = free
+        .iter()
+        .map(|(_, solver_name, _)| solver_name.clone())
+        .collect();
+    let constants: BTreeMap<String, String> = free
+        .iter()
+        .map(|(name, _, _)| name.clone())
+        .zip(solver.values(&names).await?.iter().map(Value::to_string))
+        .collect();
+
+    // The interpreter shares no code with the encoding. If it finds the
+    // property false in the same step, the counterexample is real.
+    if system.properties[property].instance != 0 {
+        let replay = Replay::Undetermined(
+            "the property belongs to a called node, and the interpreter reports only the properties of the node it runs"
+                .to_owned(),
+        );
+        return Ok(Verdict::Falsified {
+            step: k,
+            trace,
+            replay,
+        });
+    }
+    let replay = match simulate(analysis, node, &trace, None, &constants) {
+        Err(error) => Replay::Undetermined(format!("the interpreter could not run it: {error}")),
+        Ok(run) => {
+            let result = run.properties.get(property);
+            let first_false = result.and_then(|result| result.violated_at);
+            let undefined = result.and_then(|result| result.undefined_at);
+            if first_false == Some(k) {
+                Replay::Confirmed
+            } else if undefined.is_some_and(|step| step <= k) {
+                Replay::Undetermined(
+                    "the property reads a `pre` that has no value yet; the solver may give it any value".to_owned(),
+                )
+            } else {
+                Replay::Contradicted
+            }
+        }
+    };
+    Ok(Verdict::Falsified {
+        step: k,
+        trace,
+        replay,
+    })
+}

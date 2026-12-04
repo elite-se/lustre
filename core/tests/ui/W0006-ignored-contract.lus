@@ -1,0 +1,8 @@
+node clamp(x: int) returns (y: int);
+(*@contract
+  assume x >= 0;
+  guarantee y >= 0;
+*)
+let
+  y = if x > 10 then 10 else x;
+tel

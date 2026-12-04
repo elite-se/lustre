@@ -1,6 +1,6 @@
 # Lustre toolchain: plan
 
-Status: M0, M1 and M2 done, M3 next. Last updated 2026-12-04.
+Status: M0 to M3 done, M4 next. Last updated 2026-12-04.
 
 ## 1. Goal
 
@@ -136,7 +136,7 @@ Extensions over the core, in the order they are planned:
 
 | Extension | Milestone |
 |---|---|
-| Properties: `check e;`, `--%PROPERTY e;`, `--%MAIN;` | M3 | Normalization, transition system, SMT layer, `SolverSession`, BMC and k-induction, subprocess backend, property syntax. CLI `prove`. Carried over from M2: `include`, JSON output. | Verdicts match Kind 2 on the core corpus; all counterexamples replay. |
+| Properties: `check e;`, `--%PROPERTY e;`, `--%MAIN;` | M3 ✓ | Transition system, SMT layer, `SolverSession`, BMC and k-induction, subprocess backend, property syntax. CLI `prove`. | Verdicts match Kind 2 on the core corpus; all counterexamples replay. Done 2026-12-04; see section 7.6. |
 | Machine integers `int8` `int16` `int32` `int64` `uint8` `uint16` `uint32` `uint64`, with explicit conversions | M5 |
 | Enums, records, arrays (no slices or concatenation, as in Kind 2) | M5 |
 | Subrange types | M5 |
@@ -305,7 +305,7 @@ Worker.
 | M1 ✓ | Full V4 core grammar, AST, `kind2` dialect with its feature flags. Diagnostic types, text renderer, an error strategy for the parser, targeted syntax errors. | Core corpus parses and is valid Kind 2; a switched-off feature is reported by name; a file with several syntax errors reports all of them. Done 2026-12-04; see section 7.2. |
 | M2 ✓ | Typechecker and interpreter. CLI `check` and `sim`. | Corpus traces match expected outputs. Done 2026-12-04; see section 7.4. |
 | M3 | Normalization, transition system, SMT layer, `SolverSession`, BMC and k-induction, subprocess backend, property syntax. CLI `prove`. | Verdicts match Kind 2 on the core corpus; all counterexamples replay. |
-| M4 | WASM build and web app with in-browser solving. | A property is proved and a counterexample is shown, with no server. |
+| M4 | WASM build and web app with in-browser solving. Carried over: `include`, JSON output of diagnostics. | A property is proved and a counterexample is shown, with no server. |
 | M5 | Machine integers, enums, records, arrays, subranges. | Verdicts match Kind 2 on programs using them. |
 | M6 | Contracts and compositional verification. | Verdicts match Kind 2 on contract examples. |
 | M7 | IC3, invariant generation, more solvers, parallel engines, LSP. | To be scoped after M6. |
@@ -575,6 +575,71 @@ The comparison was run by hand with a script; Kind 2 is not part of CI yet.
 
 Development builds now optimize dependencies, and lightly our own code. Without
 that, replaying the traces took 13 seconds; it takes one.
+
+### 7.6 M3 results
+
+**SMT layer** (`core/src/smt.rs`). Terms print as SMT-LIB. `SolverSession` is the
+only thing a backend implements: one async method that passes a command to a solver
+and returns the reply. The solver runs with `:print-success`, so every command has
+exactly one reply. `core` contains no solver.
+
+**Encoding** (`core/src/encode.rs`). Every call of a node becomes its own instance, so
+the system is flat. Each variable has one solver constant per position, and an
+equation becomes an equality at every position. `pre e` at a position is `e` at the
+position before; at position 0 it is a fresh, unconstrained constant. The same
+unrolling serves both engines:
+
+- from the first step of a run, where `a -> b` is `a` at position 0;
+- from an arbitrary later step, where `a -> b` is `b` everywhere.
+
+There is no separate normalized IR, unlike section 5.1 planned. The encoder reads the
+checked syntax tree, as the interpreter does. The two share no code, which is what
+makes replaying counterexamples a real check.
+
+**Engines** (`core/src/prove.rs`). For k = 0, 1, 2, ... a base session looks for a
+run that falsifies a property in step k, and a step session asks whether k steps that
+satisfy it force the next one. A proved property is assumed in the step session from
+then on. Properties of called nodes are proved too, one per instance.
+
+**`lustre prove`** runs a solver as a subprocess (`z3`, or `cvc5`, which is untested).
+Without `--node` it proves the nodes marked as main, or else every node that no other
+node calls, as Kind 2 does. It prints a verdict per property and, for a falsified one,
+the run as a table. mise now pins Z3.
+
+**Every counterexample is replayed in the interpreter.** If the interpreter finds the
+property false in the same step, the counterexample is real. If it finds it true, the
+output says "internal error". If it cannot decide (the property reads an unguarded
+`pre`, or belongs to a called node), the output says so.
+
+**Compared with Kind 2 3.0.0.**
+
+- Core corpus: all 7 properties are valid in both tools.
+- Web examples: `lustre prove` reports 73 properties on the 32 accepted examples: 62
+  valid, 9 falsified, 2 unknown. For all 71 decided ones Kind 2 gives the same
+  verdict. All 9 counterexamples are confirmed by the interpreter.
+- The 2 unknown ones, in `5810`, are valid for Kind 2. They are not k-inductive for
+  k up to 20; Kind 2 proves them with its IC3 engine or with generated invariants.
+  That is M7.
+- Kind 2 reports a few more properties: range invariants that it generates itself,
+  and the guarantees of the contract in `Car`.
+
+`core/tests/corpus/kind2-web/VERDICTS.txt` records our verdict lines, and a test
+compares them. Proving all 32 examples takes about a second.
+
+**A silent gap, now a warning.** `Car` has its contract inside a `(*@contract ... *)`
+comment. We read that as a comment, so the node showed no properties, without a
+word. Such a comment now gets warning `W0006`: the contract is ignored.
+
+**Not done, and why.**
+
+- `include` and JSON output of diagnostics have slipped a second time. Neither blocks
+  proving. They are listed under M4 now.
+- A scripted solver session for tests without a solver. The tests run Z3 instead.
+- `cvc5` is wired up but was never run; it is not installed here.
+- Counterexamples for properties of called nodes are not replayed; the interpreter
+  reports only the properties of the node it runs.
+- Kind 2's other property forms (`check reachable`, `check ... provided`) are not
+  parsed.
 
 ## 8. Risks
 

@@ -1,0 +1,8 @@
+warning[W0006]: this contract is ignored
+ --> W0006-ignored-contract.lus:2:1
+  |
+2 | (*@contract
+  | ^^^^^^^^^^^ contracts are not supported yet
+  |
+  = note: Kind 2 reads this comment as a contract of the node
+  = note: its assumptions are not used, and its guarantees are not checked

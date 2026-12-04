@@ -13,3 +13,4 @@ path = "src/main.rs"
 anstream.workspace = true
 clap.workspace = true
 lustre-core.workspace = true
+pollster.workspace = true

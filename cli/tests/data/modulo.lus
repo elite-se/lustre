@@ -1,0 +1,9 @@
+-- A counter that runs 0, 1, 2, 0, 1, 2, ...
+node modulo(tick: bool) returns (c: int);
+let
+  c = 0 -> if pre c = 2 then 0 else pre c + 1;
+  -- Not inductive on its own: from the unreachable state c = 4 the next value
+  -- is 5. It takes three steps to see that no run gets to 3.
+  check "bounded" c < 5;
+  check "never negative" c >= 0;
+tel

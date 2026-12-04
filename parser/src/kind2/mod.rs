@@ -27,6 +27,7 @@ pub(crate) fn parse(source: &str) -> Parsed {
 
     let tree = parser.program();
     let mut diagnostics = collector.into_diagnostics(source);
+    diagnostics.extend(errors::ignored_contracts(source));
 
     let program = match tree {
         Ok(tree) => lower::program(&tree, &mut diagnostics),

@@ -6,8 +6,11 @@
 
 mod causality;
 pub mod codes;
+mod encode;
 mod interp;
 pub mod kind2;
+pub mod prove;
+pub mod smt;
 pub mod trace;
 mod typecheck;
 mod types;

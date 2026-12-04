@@ -3,8 +3,9 @@
 Parse Lustre programs, run them, and prove safety properties about them. See
 [PLAN.md](PLAN.md) for the design, the milestones and the open questions.
 
-Status: milestone M2. `lustre check` parses and typechecks the core language,
-and `lustre sim` runs a node step by step. Nothing is proved yet.
+Status: milestone M3. `lustre check` parses and typechecks the core language,
+`lustre sim` runs a node step by step, and `lustre prove` proves or refutes its
+properties with an SMT solver.
 
 ## Packages
 
@@ -49,6 +50,13 @@ Try the CLI:
 cargo run -p lustre-cli -- check core/tests/corpus/edge.lus
 cargo run -p lustre-cli -- check core/tests/ui/several-errors-in-one-file.lus
 cargo run -p lustre-cli -- explain E0208
+```
+
+Prove the properties of a node. This runs `z3`, which mise installs:
+
+```sh
+cargo run -p lustre-cli -- prove core/tests/corpus/counter.lus
+cargo run -p lustre-cli -- prove cli/tests/data/count.lus      # a counterexample
 ```
 
 Run a node on a table of inputs, one column per input and one row per step:
