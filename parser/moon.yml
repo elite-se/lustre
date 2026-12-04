@@ -6,13 +6,27 @@ project:
   description: 'ANTLR grammars, generated parser, AST and syntax diagnostics.'
 
 tasks:
-  # Regenerates src/generated from grammar/. Run it after changing a grammar
-  # and commit the result. Needs Java; nothing else in the repository does.
+  # Generates src/generated from grammar/. Not checked in: every Rust task of
+  # this project runs it first, and moon's cache restores the output unless a
+  # grammar has changed. Needs Java, which mise installs.
   generate:
     command: 'bash scripts/generate.sh'
     inputs:
       - 'grammar/**/*'
       - 'scripts/generate.sh'
-    options:
-      cache: false
-      runInCI: false
+    outputs:
+      - 'src/generated'
+
+  # The inherited Rust tasks, each after the generated code exists.
+  build:
+    deps:
+      - 'generate'
+  test:
+    deps:
+      - 'generate'
+  lint:
+    deps:
+      - 'generate'
+  format:
+    deps:
+      - 'generate'

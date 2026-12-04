@@ -1,9 +1,12 @@
 language: 'typescript'
 layer: 'application'
 
+dependsOn:
+  - 'wasm'
+
 project:
   title: 'Web'
-  description: 'React app. A placeholder until M4.'
+  description: 'React app: editor, simulation and proofs, all in the browser.'
 
 fileGroups:
   sources:
@@ -12,10 +15,15 @@ fileGroups:
     - 'package.json'
     - 'tsconfig.json'
     - 'vite.config.ts'
+    # The TypeScript of the wasm package is bundled from source.
+    - '/wasm/ts/**/*'
 
 tasks:
   build:
     command: 'vite build'
+    deps:
+      - 'wasm:build-wasm'
+      - 'wasm:types'
     inputs:
       - '@group(sources)'
     outputs:
@@ -23,11 +31,17 @@ tasks:
 
   test:
     command: 'vitest run'
+    deps:
+      - 'wasm:build-wasm'
+      - 'wasm:types'
     inputs:
       - '@group(sources)'
 
   typecheck:
     command: 'tsc --noEmit'
+    deps:
+      - 'wasm:build-wasm'
+      - 'wasm:types'
     inputs:
       - '@group(sources)'
 
@@ -46,4 +60,7 @@ tasks:
 
   dev:
     command: 'vite'
+    deps:
+      - 'wasm:build-wasm'
+      - 'wasm:types'
     preset: 'server'

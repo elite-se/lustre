@@ -27,8 +27,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lustre_core::trace::{Table, simulate};
-use lustre_core::{Analysis, Options, Signature, Type, analyze};
+use lustre_core::trace::simulate;
+use lustre_core::{Analysis, Options, Signature, Type, Value, analyze, text};
 
 /// The number of steps recorded for an example of the web interface.
 const GENERATED_STEPS: usize = 300;
@@ -92,33 +92,26 @@ impl Generator {
     }
 }
 
-/// A table of generated inputs for a node, or `None` if an input has a type
-/// that cannot be written in a trace.
-fn generate_inputs(signature: &Signature, seed: &str) -> Option<Table> {
+/// Generated inputs for a node, one entry per step, or `None` if an input has
+/// a type that cannot be written in a trace.
+fn generate_inputs(signature: &Signature, seed: &str) -> Option<Vec<Vec<Value>>> {
     let mut generator = Generator::seeded(seed);
-    let mut fixed: Vec<Option<String>> = vec![None; signature.inputs.len()];
-    let mut rows = Vec::new();
+    let mut fixed: Vec<Option<Value>> = vec![None; signature.inputs.len()];
+    let mut steps = Vec::new();
     for _ in 0..GENERATED_STEPS {
-        let mut row = Vec::new();
+        let mut values = Vec::new();
         for (index, (_, ty)) in signature.inputs.iter().enumerate() {
-            let value = generator.value(ty)?;
+            let value = Value::parse(&generator.value(ty)?, ty).expect("a generated value");
             // An input declared `const` keeps its first value.
-            row.push(if signature.constant_inputs[index] {
+            values.push(if signature.constant_inputs[index] {
                 fixed[index].get_or_insert(value).clone()
             } else {
                 value
             });
         }
-        rows.push(row);
+        steps.push(values);
     }
-    Some(Table {
-        header: signature
-            .inputs
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect(),
-        rows,
-    })
+    Some(steps)
 }
 
 /// The nodes of a program that no other node calls.
@@ -168,9 +161,8 @@ fn record_missing_web_traces() -> Vec<String> {
                 (None, String::new())
             };
             match simulate(&analysis, &node, &inputs, steps, &BTreeMap::new()) {
-                Ok(run) => {
-                    fs::write(&path, header + &run.table.to_csv()).expect("a writable trace")
-                }
+                Ok(run) => fs::write(&path, header + &text::write_trace(&run.trace))
+                    .expect("a writable trace"),
                 Err(error) => skipped.push(format!("{stem}.{node}: {error}")),
             }
         }
@@ -212,10 +204,12 @@ fn run(path: &Path, text: &str) -> String {
         }
     }
 
-    let recorded = Table::parse(&table).expect("a well-formed trace");
-    let run = simulate(&analysis, node, &recorded, steps, &constants)
+    let signature = &analysis.symbols.nodes[node];
+    let inputs = text::read_inputs(signature, &table).expect("a well-formed trace");
+    let constants = text::read_constants(&analysis, &constants).expect("valid constants");
+    let run = simulate(&analysis, node, &inputs, steps, &constants)
         .unwrap_or_else(|error| panic!("{name}: {error}"));
-    run.table.to_csv()
+    text::write_trace(&run.trace)
 }
 
 #[test]

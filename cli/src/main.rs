@@ -8,8 +8,9 @@ use std::process::ExitCode;
 use anstream::{eprintln, println};
 use clap::{Parser, Subcommand};
 use lustre_core::prove::{ProveOptions, Replay, Verdict};
-use lustre_core::trace::{self, Table};
+use lustre_core::report::DiagnosticReport;
 use lustre_core::{Analysis, Dialect, Options, Severity, Style};
+use lustre_core::{text, trace};
 
 #[derive(Parser)]
 #[command(
@@ -40,6 +41,11 @@ enum Command {
         /// Fail if there are warnings
         #[arg(long)]
         deny_warnings: bool,
+
+        /// `text` for people, `json` for other programs. JSON goes to standard
+        /// output
+        #[arg(long, value_enum, default_value_t = Format::Text)]
+        format: Format,
     },
     /// Run a node step by step and print its inputs and outputs as CSV
     Sim {
@@ -104,6 +110,12 @@ enum Command {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Format {
+    Text,
+    Json,
+}
+
 /// The file had problems.
 const EXIT_PROBLEMS: u8 = 1;
 /// The command could not run at all. Matches clap's own usage-error code.
@@ -118,8 +130,9 @@ fn main() -> ExitCode {
             dialect,
             features,
             deny_warnings,
+            format,
         } => match options(dialect, features) {
-            Ok(options) => check(&file, &options, deny_warnings),
+            Ok(options) => check(&file, &options, deny_warnings, format),
             Err(code) => code,
         },
         Command::Sim {
@@ -191,6 +204,15 @@ fn parse_feature(setting: &str) -> Result<(String, bool), String> {
 /// analysis with the number of errors and warnings, or the exit code if the
 /// file cannot be read.
 fn analyze(file: &Path, options: &Options) -> Result<(String, Analysis, usize, usize), ExitCode> {
+    analyze_as(file, options, Format::Text)
+}
+
+/// Like [`analyze`]; with [`Format::Json`] nothing is printed.
+fn analyze_as(
+    file: &Path,
+    options: &Options,
+    format: Format,
+) -> Result<(String, Analysis, usize, usize), ExitCode> {
     let name = file.display().to_string();
     let source = match fs::read_to_string(file) {
         Ok(source) => source,
@@ -201,7 +223,12 @@ fn analyze(file: &Path, options: &Options) -> Result<(String, Analysis, usize, u
     };
 
     let analysis = lustre_core::analyze(&source, options);
-    for diagnostic in &analysis.diagnostics {
+    let printed = if format == Format::Text {
+        analysis.diagnostics.as_slice()
+    } else {
+        &[]
+    };
+    for diagnostic in printed {
         // anstream removes the colours again when stderr is not a terminal.
         eprintln!("{}\n", diagnostic.render(&name, &source, Style::Colored));
     }
@@ -219,19 +246,29 @@ fn analyze(file: &Path, options: &Options) -> Result<(String, Analysis, usize, u
         .filter(|(count, _)| *count > 0)
         .map(|(count, noun)| plural(count, noun))
         .collect();
-    if !summary.is_empty() {
+    if !summary.is_empty() && format == Format::Text {
         eprintln!("{name}: {}", summary.join(" and "));
     }
     Ok((source, analysis, errors, warnings))
 }
 
-fn check(file: &Path, options: &Options, deny_warnings: bool) -> ExitCode {
-    match analyze(file, options) {
-        Err(code) => code,
-        Ok((_, _, errors, warnings)) if errors > 0 || (deny_warnings && warnings > 0) => {
-            ExitCode::from(EXIT_PROBLEMS)
-        }
-        Ok(_) => ExitCode::SUCCESS,
+fn check(file: &Path, options: &Options, deny_warnings: bool, format: Format) -> ExitCode {
+    let (source, analysis, errors, warnings) = match analyze_as(file, options, format) {
+        Ok(analyzed) => analyzed,
+        Err(code) => return code,
+    };
+    if format == Format::Json {
+        let name = file.display().to_string();
+        let report = serde_json::json!({
+            "file": name,
+            "diagnostics": DiagnosticReport::all(&analysis.diagnostics, &name, &source),
+        });
+        println!("{report:#}");
+    }
+    if errors > 0 || (deny_warnings && warnings > 0) {
+        ExitCode::from(EXIT_PROBLEMS)
+    } else {
+        ExitCode::SUCCESS
     }
 }
 
@@ -259,17 +296,24 @@ fn sim(
         Ok(node) => node,
         Err(message) => return fail(message),
     };
+    let Some(signature) = analysis.symbols.nodes.get(&node) else {
+        return fail(format!("the program has no node `{node}`"));
+    };
     let inputs = match input {
-        None => Table::default(),
+        None => Vec::new(),
         Some(path) => match fs::read_to_string(path) {
             Err(error) => return fail(format!("cannot read {}: {error}", path.display())),
-            Ok(text) => match Table::parse(&text) {
-                Ok(table) => table,
+            Ok(csv) => match text::read_inputs(signature, &csv) {
+                Ok(inputs) => inputs,
                 Err(message) => return fail(format!("{}: {message}", path.display())),
             },
         },
     };
     let constants: BTreeMap<String, String> = constants.into_iter().collect();
+    let constants = match text::read_constants(&analysis, &constants) {
+        Ok(constants) => constants,
+        Err(message) => return fail(message),
+    };
 
     let name = file.display().to_string();
     let place = |span: lustre_core::Span| {
@@ -285,9 +329,9 @@ fn sim(
             };
         }
     };
-    print!("{}", run.table.to_csv());
+    print!("{}", text::write_trace(&run.trace));
 
-    let steps = run.table.rows.len();
+    let steps = run.trace.len();
     for (span, step) in &run.failed_assertions {
         eprintln!(
             "note: the assertion at {} is false in step {step}; the inputs are outside what the node assumes",
@@ -340,14 +384,9 @@ fn prove(
         eprintln!("error: {message}");
         ExitCode::from(EXIT_FAILURE)
     };
-    // Without a named node: the nodes marked as main, or else every node that
-    // no other node calls. Kind 2 analyses the same ones.
     let nodes = match node {
         Some(node) => vec![node],
-        None => match trace::main_nodes(&analysis) {
-            marked if !marked.is_empty() => marked,
-            _ => trace::root_nodes(&analysis),
-        },
+        None => trace::nodes_to_prove(&analysis),
     };
     if nodes.is_empty() {
         return fail("the program has no node to prove".to_owned());
@@ -403,7 +442,7 @@ fn prove(
                 } => {
                     falsified = true;
                     println!("falsified  {title}: false in step {step} of this run");
-                    for row in trace.to_csv().lines() {
+                    for row in text::write_trace(trace).lines() {
                         println!("             {row}");
                     }
                     match replay {

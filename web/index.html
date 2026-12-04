@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Lustre</title>
+    <!-- z3-solver's browser build reads `global`, which browsers do not have. -->
+    <script>
+      globalThis.global = globalThis;
+    </script>
+    <!-- Must load as a plain script; it defines `initZ3`. See vite.config.ts. -->
+    <script src="/z3/z3-built.js"></script>
   </head>
   <body>
     <div id="root"></div>

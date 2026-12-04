@@ -9,5 +9,19 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-lustre-core.workspace = true
+js-sys.workspace = true
+lustre-core = { workspace = true, features = ["report"] }
+serde.workspace = true
+serde_json.workspace = true
+ts-rs = { workspace = true, optional = true }
 wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+
+[features]
+# Writes the TypeScript declarations of everything that crosses into
+# JavaScript; see src/bin/typescript.rs.
+typescript = ["lustre-core/typescript", "dep:ts-rs"]
+
+[[bin]]
+name = "typescript"
+required-features = ["typescript"]

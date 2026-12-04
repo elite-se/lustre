@@ -10,5 +10,7 @@ node_modules/
 
 # The ANTLR tool jar that parser/scripts/generate.sh downloads
 /parser/.antlr/
+# Generated from the grammars by `moon run parser:generate`
+/parser/src/generated/
 
 .DS_Store

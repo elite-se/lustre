@@ -1,0 +1,20 @@
+{
+  "name": "@lustre/wasm",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./ts/index.ts",
+    "./z3": "./ts/z3.ts"
+  },
+  "scripts": {
+    "bindgen": "cargo build -p lustre-wasm --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir pkg ../target/wasm32-unknown-unknown/release/lustre_wasm.wasm",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "z3-solver": "5.4.2"
+  }
+}

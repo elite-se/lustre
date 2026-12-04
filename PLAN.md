@@ -1,6 +1,6 @@
 # Lustre toolchain: plan
 
-Status: M0 to M3 done, M4 next. Last updated 2026-12-04.
+Status: M0 to M4 done, M5 next. Last updated 2026-12-04.
 
 ## 1. Goal
 
@@ -137,7 +137,7 @@ Extensions over the core, in the order they are planned:
 | Extension | Milestone |
 |---|---|
 | Properties: `check e;`, `--%PROPERTY e;`, `--%MAIN;` | M3 ✓ | Transition system, SMT layer, `SolverSession`, BMC and k-induction, subprocess backend, property syntax. CLI `prove`. | Verdicts match Kind 2 on the core corpus; all counterexamples replay. Done 2026-12-04; see section 7.6. |
-| Machine integers `int8` `int16` `int32` `int64` `uint8` `uint16` `uint32` `uint64`, with explicit conversions | M5 |
+| Machine integers `int8` `int16` `int32` `int64` `uint8` `uint16` `uint32` `uint64`, with explicit conversions | M5 | Machine integers, enums, records, arrays, subranges. Carried over: `include`. | Verdicts match Kind 2 on programs using them. |
 | Enums, records, arrays (no slices or concatenation, as in Kind 2) | M5 |
 | Subrange types | M5 |
 | Contracts: `assume`, `guarantee`, `mode`, contract nodes | M6 |
@@ -253,9 +253,10 @@ Rules that follow from this:
 Its public API is: source text and a dialect in, our AST and syntax diagnostics out.
 No ANTLR type appears in that API. As the lowest package, it also defines the span
 and diagnostic types and a pure text renderer for them; `core` re-exports these.
-`moon run parser:generate` regenerates the code after a grammar change, and CI fails
-if the checked-in code is stale. The generated code is checked in, so only people
-who edit a grammar need Java. If `antlr4rust` fails us, the grammar can be generated
+The generated code is not checked in. `moon run parser:generate` writes it, every Rust
+task of the parser runs that first, and moon's cache restores the output unless a
+grammar has changed. It needs Java, which mise installs. A plain `cargo build` on a
+fresh checkout fails until moon has run once. If `antlr4rust` fails us, the grammar can be generated
 for another ANTLR target and linked into this package; nothing else changes. We do
 not prepare for that now.
 
@@ -305,7 +306,7 @@ Worker.
 | M1 ✓ | Full V4 core grammar, AST, `kind2` dialect with its feature flags. Diagnostic types, text renderer, an error strategy for the parser, targeted syntax errors. | Core corpus parses and is valid Kind 2; a switched-off feature is reported by name; a file with several syntax errors reports all of them. Done 2026-12-04; see section 7.2. |
 | M2 ✓ | Typechecker and interpreter. CLI `check` and `sim`. | Corpus traces match expected outputs. Done 2026-12-04; see section 7.4. |
 | M3 | Normalization, transition system, SMT layer, `SolverSession`, BMC and k-induction, subprocess backend, property syntax. CLI `prove`. | Verdicts match Kind 2 on the core corpus; all counterexamples replay. |
-| M4 | WASM build and web app with in-browser solving. Carried over: `include`, JSON output of diagnostics. | A property is proved and a counterexample is shown, with no server. |
+| M4 ✓ | WASM build and web app with in-browser solving. | A property is proved and a counterexample is shown, with no server. Done 2026-12-04; see section 7.7. |
 | M5 | Machine integers, enums, records, arrays, subranges. | Verdicts match Kind 2 on programs using them. |
 | M6 | Contracts and compositional verification. | Verdicts match Kind 2 on contract examples. |
 | M7 | IC3, invariant generation, more solvers, parallel engines, LSP. | To be scoped after M6. |
@@ -641,13 +642,95 @@ word. Such a comment now gets warning `W0006`: the contract is ignored.
 - Kind 2's other property forms (`check reachable`, `check ... provided`) are not
   parsed.
 
+### 7.7 M4 results
+
+**Three layers.**
+
+1. `core` is a Rust library and returns Rust types. A simulation or a counterexample
+   is a `Trace`: typed columns (name, type, role) and a `Value` per step. Reading and
+   writing values as text (CSV, constants given on a command line) is in
+   `core::text`, at the edge.
+2. `core::report`, behind the cargo feature `report`, presents those types as plain
+   data with serde: places in the source as UTF-8 offsets, UTF-16 offsets (what the
+   editor counts) and line and column; values as JSON (`true`, `"-3"`, `"1/3"`,
+   `null`). Only `cli` and `wasm` enable it, so a plain user of `core` gets no serde.
+   `lustre check --format json` prints these reports.
+3. `wasm` is the wrapper for the website. It exposes `check`, `simulate`, `prove`,
+   `explain` and `features`; each takes and returns JSON text in the shapes of the
+   reports. `wasm/ts/index.ts` turns that into typed functions. `prove` takes a
+   function that opens a solver session; the Rust side calls its `exchange` and
+   awaits the promise. The module is 1.9 MB.
+
+**Generated TypeScript.** ts-rs derives a TypeScript declaration from every report
+type and every type that `wasm` adds, behind the cargo feature `typescript`.
+`moon run wasm:types` writes them to `wasm/ts/generated.ts`, and every TypeScript task
+depends on it. The file is not checked in, like `wasm/pkg/`: whatever reads one needs
+the other. JSON stays the format across the boundary because the CLI and the browser
+share it, and the generated types make the one `JSON.parse` per function safe.
+
+The same rule now holds for every generated file, the ANTLR parser included: none is
+checked in, and moon generates each before the tasks that need it.
+
+**Z3 in the browser** (`wasm/ts/z3.ts`). One Z3 context per session, fed SMT-LIB text.
+Z3 replies to each command exactly once, as the native binary does.
+
+z3-solver 5.4.2 has a race that breaks this. Its `eval_smtlib2_string` passes the
+command through Emscripten's `ccall`, which puts the string on the stack and releases
+it when the call returns; but the call only starts Z3's work on a worker thread, which
+then reads released memory. Under Node.js the timing happened to work. In Chrome,
+proofs failed with syntax errors at columns beyond the end of the command, on some
+runs and not others. Our session now copies each command to Z3's heap and frees it
+after the reply. With that, 16 proofs in a row succeeded in Chrome. The bug should be
+reported to the Z3 project.
+
+**Web app** (`web/`). React with shadcn/ui (Radix base, Nova style) and Tailwind 4;
+CodeMirror 6 for the editor. The editor has Lustre highlighting, live diagnostics as
+you type, and the fixes of a diagnostic as quick fixes. Beside it, in a resizable
+split, tabs for the problems (with the long explanation of each code), the proof
+results, and simulation with random or edited inputs. Runs are shown as waveforms with
+inputs, outputs and local variables; for a counterexample, the failing step is marked.
+The theme follows the system's light or dark setting. Examples come from the core
+corpus.
+
+There is no router: the app is one screen. The first need for one would be shareable
+URLs, such as a link to an example or to the explanation of a code; it would be
+TanStack Router.
+
+Deviation from section 5.4: nothing runs in a Web Worker. Z3 already solves on its own
+threads, so the page stays responsive; our module's work is small; and z3-solver's
+loader must run as a classic script, which a module worker cannot load. A proof cannot
+be cancelled yet.
+
+**Hosting.** The page must be served with `Cross-Origin-Opener-Policy: same-origin`
+and `Cross-Origin-Embedder-Policy: require-corp`, or Z3 cannot use threads; the app
+says so if they are missing. Vite's dev and preview servers set them. The build is
+41 MB, of which Z3 is 39.5 MB.
+
+**Verified in Chrome** by driving a headless browser over the DevTools protocol: the
+page loads and is isolated; the counter example proves in 0.3 s; after an edit, a
+property is falsified in step 9 and the interpreter confirms it; a type error appears
+in the editor and the problems panel while typing; simulation of the stopwatch runs
+20 steps. The JavaScript tests run the same code under Node.js with Z3 in WebAssembly.
+
+**Counterexamples now include the local variables** of the node, not only its inputs
+and outputs. The run that refutes `n < limit` now shows `n` climbing to the limit.
+
+**Not done, and why.**
+
+- `include` has slipped a third time. The browser would need a way to supply the
+  other files. Listed under M5.
+- Cancelling a proof, and a progress display while it runs.
+- Only Chrome was tried. Firefox and Safari support the isolation headers, but were
+  not run.
+
 ## 8. Risks
 
 - **R1: `antlr4rust` is not an official ANTLR target.** Its generator lives in a fork
   of ANTLR. It passed the M0 spike (section 7.1), which also found a working
   fallback. The `parser` API limits the damage if it has to be replaced.
-- **R2: Z3 in the browser.** It needs `SharedArrayBuffer`, so the site must send
-  COOP and COEP headers, and the solver is a large download. This constrains hosting.
+- **R2: Z3 in the browser.** It works (section 7.7), but needs COOP and COEP headers,
+  so a host must let us set them, and it is a 40 MB download. We also work around a
+  race in z3-solver; a fix upstream, or a newer version, may change what we rely on.
 - **R3: Parallel engines.** Kind 2 runs engines as parallel processes. In the browser
   each would need its own worker and solver instance. Engines run one at a time
   until M7.
@@ -669,13 +752,12 @@ word. Such a comment now gets warning `W0006`: the contract is ignored.
 2. How to run Kind 2 in CI as the oracle (M3).
 3. Should `prove` offer a Luke-style option that treats every boolean output of the
    main node as a property?
-4. Editor component for the web app: CodeMirror or Monaco. Decide in M4.
-5. Project and binary name. `lustre` is a placeholder.
-6. Should the `kind2` dialect accept the forms where it is stricter than Kind 2
+4. Project and binary name. `lustre` is a placeholder.
+5. Should the `kind2` dialect accept the forms where it is stricter than Kind 2
    today (section 7.3): nodes without outputs, hexadecimal integers?
-7. Under which terms may the web interface's examples be redistributed? They carry
+6. Under which terms may the web interface's examples be redistributed? They carry
    no licence notice. This matters before the repository is published.
-8. `const` is accepted on outputs and local variables too, and ignored there. Find
+7. `const` is accepted on outputs and local variables too, and ignored there. Find
    out what Kind 2 does and match it.
 
 ## 10. References

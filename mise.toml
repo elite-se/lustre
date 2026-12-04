@@ -8,3 +8,6 @@ pnpm = "12.11.2"
 java = "temurin-jre-25"
 # The SMT solver that `lustre prove` and its tests run.
 "ubi:Z3Prover/z3" = "z3-5.4.1"
+# Generates the JavaScript glue for the wasm package. Must match the
+# wasm-bindgen crate version in Cargo.lock.
+"ubi:wasm-bindgen/wasm-bindgen" = { version = "0.2.130", exe = "wasm-bindgen" }

@@ -1,0 +1,355 @@
+//! Diagnostics, runs and proofs as plain data, for other programs: the CLI's
+//! JSON output and the web app. Enabled by the `report` feature.
+//!
+//! The library returns Rust types; this is a presentation of them. Every place
+//! in the source is given three ways, because each reader counts differently:
+//! UTF-8 byte offsets (Rust), UTF-16 offsets (JavaScript strings, and so the
+//! editor), and a line and column for people.
+//!
+//! With the `typescript` feature, every type here also has a TypeScript
+//! declaration; the wasm package's tests write them to its TypeScript.
+
+use serde::Serialize;
+#[cfg(feature = "typescript")]
+use ts_rs::TS;
+
+use crate::prove::{Outcome, Replay, Verdict};
+use crate::trace::{Role, Run, Trace};
+use crate::value::Value;
+use crate::{Diagnostic, Severity, Span};
+
+/// A place in the source, counted three ways.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(rename_all = "camelCase")]
+pub struct Place {
+    /// UTF-8 byte offset of the start.
+    pub start: usize,
+    /// UTF-8 byte offset of the end.
+    pub end: usize,
+    /// UTF-16 offset of the start: what JavaScript strings count.
+    pub start_utf16: usize,
+    /// UTF-16 offset of the end.
+    pub end_utf16: usize,
+    /// One-based.
+    pub line: usize,
+    /// One-based, in characters.
+    pub column: usize,
+}
+
+impl Place {
+    pub fn of(span: Span, source: &str) -> Place {
+        let utf16 = |offset: usize| source[..offset].encode_utf16().count();
+        let (line, column) = span.line_col(source);
+        Place {
+            start: span.start,
+            end: span.end,
+            start_utf16: utf16(span.start),
+            end_utf16: utf16(span.end),
+            line,
+            column,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(rename_all = "camelCase")]
+pub enum SeverityReport {
+    Error,
+    Warning,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+pub struct LabelReport {
+    pub place: Place,
+    /// May be empty.
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+pub struct EditReport {
+    /// The text to replace. An empty place inserts.
+    pub place: Place,
+    pub replacement: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+pub struct FixReport {
+    pub message: String,
+    pub edits: Vec<EditReport>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+pub struct DiagnosticReport {
+    pub severity: SeverityReport,
+    /// A stable code such as `E0201`.
+    pub code: String,
+    pub message: String,
+    /// Where the problem is.
+    pub primary: LabelReport,
+    /// Other places that help to understand it.
+    pub secondary: Vec<LabelReport>,
+    pub notes: Vec<String>,
+    pub help: Vec<String>,
+    pub fixes: Vec<FixReport>,
+    /// The diagnostic as `lustre check` prints it, without colours.
+    pub rendered: String,
+}
+
+impl DiagnosticReport {
+    pub fn of(diagnostic: &Diagnostic, file: &str, source: &str) -> Self {
+        let label = |label: &crate::Label| LabelReport {
+            place: Place::of(label.span, source),
+            message: label.message.clone(),
+        };
+        DiagnosticReport {
+            severity: match diagnostic.severity {
+                Severity::Error => SeverityReport::Error,
+                Severity::Warning => SeverityReport::Warning,
+            },
+            code: diagnostic.code.0.to_owned(),
+            message: diagnostic.message.clone(),
+            primary: label(&diagnostic.primary),
+            secondary: diagnostic.secondary.iter().map(label).collect(),
+            notes: diagnostic.notes.clone(),
+            help: diagnostic.help.clone(),
+            fixes: diagnostic
+                .suggestions
+                .iter()
+                .map(|suggestion| FixReport {
+                    message: suggestion.message.clone(),
+                    edits: suggestion
+                        .edits
+                        .iter()
+                        .map(|edit| EditReport {
+                            place: Place::of(edit.span, source),
+                            replacement: edit.replacement.clone(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            rendered: diagnostic.render(file, source, crate::Style::Plain),
+        }
+    }
+
+    pub fn all(diagnostics: &[Diagnostic], file: &str, source: &str) -> Vec<Self> {
+        diagnostics
+            .iter()
+            .map(|diagnostic| Self::of(diagnostic, file, source))
+            .collect()
+    }
+}
+
+/// A value in a trace. Numbers are text, because `int` is unbounded and `real`
+/// exact: `"-3"`, `"0.25"`, `"1/3"`. `null` is no value, such as `pre` in the
+/// first step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(untagged)]
+pub enum ValueReport {
+    Bool(bool),
+    Number(String),
+    Nil,
+}
+
+impl From<&Value> for ValueReport {
+    fn from(value: &Value) -> Self {
+        match value {
+            Value::Bool(value) => ValueReport::Bool(*value),
+            Value::Nil => ValueReport::Nil,
+            other => ValueReport::Number(other.to_string()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(rename_all = "camelCase")]
+pub enum RoleReport {
+    Input,
+    Output,
+    Local,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+pub struct ColumnReport {
+    pub name: String,
+    /// The Lustre type, such as `int`.
+    #[serde(rename = "type")]
+    #[cfg_attr(feature = "typescript", ts(rename = "type"))]
+    pub ty: String,
+    pub role: RoleReport,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+pub struct TraceReport {
+    pub columns: Vec<ColumnReport>,
+    /// One entry per step, counted from 0; within it, one value per column.
+    pub steps: Vec<Vec<ValueReport>>,
+}
+
+impl From<&Trace> for TraceReport {
+    fn from(trace: &Trace) -> Self {
+        TraceReport {
+            columns: trace
+                .columns
+                .iter()
+                .map(|column| ColumnReport {
+                    name: column.name.clone(),
+                    ty: column.ty.to_string(),
+                    role: match column.role {
+                        Role::Input => RoleReport::Input,
+                        Role::Output => RoleReport::Output,
+                        Role::Local => RoleReport::Local,
+                    },
+                })
+                .collect(),
+            steps: trace
+                .steps
+                .iter()
+                .map(|values| values.iter().map(ValueReport::from).collect())
+                .collect(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(rename_all = "camelCase")]
+pub struct PropertyRunReport {
+    pub place: Place,
+    /// The first step in which the property was false.
+    pub violated_at: Option<usize>,
+    /// The first step in which the property had no value.
+    pub undefined_at: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+pub struct AssertionReport {
+    pub place: Place,
+    /// The first step in which the assertion was false.
+    pub step: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(rename_all = "camelCase")]
+pub struct RunReport {
+    /// The inputs and the outputs of the node.
+    pub trace: TraceReport,
+    pub properties: Vec<PropertyRunReport>,
+    pub failed_assertions: Vec<AssertionReport>,
+}
+
+impl RunReport {
+    pub fn of(run: &Run, source: &str) -> Self {
+        RunReport {
+            trace: (&run.trace).into(),
+            properties: run
+                .properties
+                .iter()
+                .map(|property| PropertyRunReport {
+                    place: Place::of(property.span, source),
+                    violated_at: property.violated_at,
+                    undefined_at: property.undefined_at,
+                })
+                .collect(),
+            failed_assertions: run
+                .failed_assertions
+                .iter()
+                .map(|(span, step)| AssertionReport {
+                    place: Place::of(*span, source),
+                    step: *step,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Whether the interpreter agrees with a counterexample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(rename_all = "camelCase")]
+pub enum ReplayReport {
+    /// It finds the property false in the same step.
+    Confirmed,
+    /// It cannot decide; the verdict's note says why.
+    Undetermined,
+    /// It finds the property true: the encoding or the interpreter is wrong.
+    Contradicted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum VerdictReport {
+    /// The property holds in every step of every run.
+    Valid { depth: usize },
+    /// The property is false in step `step` of the run in `trace`.
+    Falsified {
+        step: usize,
+        /// The inputs, the outputs and the local variables of the node.
+        trace: TraceReport,
+        replay: ReplayReport,
+        /// Why the interpreter could not confirm the run, if it could not.
+        note: Option<String>,
+    },
+    /// Neither proved nor refuted.
+    Unknown { reason: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+pub struct OutcomeReport {
+    pub node: String,
+    pub place: Place,
+    pub name: Option<String>,
+    /// For a property of a called node: the chain of calls to its instance.
+    pub instance: Option<String>,
+    pub verdict: VerdictReport,
+}
+
+impl OutcomeReport {
+    pub fn of(node: &str, outcome: &Outcome, source: &str) -> Self {
+        let verdict = match &outcome.verdict {
+            Verdict::Valid { depth } => VerdictReport::Valid { depth: *depth },
+            Verdict::Unknown(reason) => VerdictReport::Unknown {
+                reason: reason.clone(),
+            },
+            Verdict::Falsified {
+                step,
+                trace,
+                replay,
+            } => {
+                let (replay, note) = match replay {
+                    Replay::Confirmed => (ReplayReport::Confirmed, None),
+                    Replay::Undetermined(reason) => {
+                        (ReplayReport::Undetermined, Some(reason.clone()))
+                    }
+                    Replay::Contradicted => (ReplayReport::Contradicted, None),
+                };
+                VerdictReport::Falsified {
+                    step: *step,
+                    trace: trace.into(),
+                    replay,
+                    note,
+                }
+            }
+        };
+        OutcomeReport {
+            node: node.to_owned(),
+            place: Place::of(outcome.span, source),
+            name: outcome.name.clone(),
+            instance: outcome.instance.clone(),
+            verdict,
+        }
+    }
+}

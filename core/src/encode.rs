@@ -172,20 +172,23 @@ impl<'a> System<'a> {
             .collect()
     }
 
-    /// The inputs and outputs of the root node, with their solver names at
-    /// position `k`.
+    /// The variables of the root node with their solver names at position
+    /// `k`: the inputs, and then the outputs and the local variables.
     pub(crate) fn observed(&self, k: usize) -> (Named, Named) {
         let root = &self.instances[0];
-        let names = |decls: &[ast::VarDecl]| {
+        let names = |decls: &mut dyn Iterator<Item = &ast::VarDecl>| {
             decls
-                .iter()
                 .map(|decl| {
                     let name = &decl.name.name;
                     (name.clone(), format!("{}.{name}@{k}", root.path))
                 })
                 .collect()
         };
-        (names(&root.node.inputs), names(&root.node.outputs))
+        let node = root.node;
+        (
+            names(&mut node.inputs.iter()),
+            names(&mut node.outputs.iter().chain(&node.locals)),
+        )
     }
 
     fn variable_type(&self, instance: &Instance<'_>, name: &str) -> Option<&Type> {

@@ -1,72 +1,64 @@
-//! Runs a node over a table of input values and returns a table of results.
+//! Runs a node step by step and records what it computes.
 //!
-//! The tables are CSV text: a header with one name per column, then one row
-//! per step. The result has the step number, the inputs and the outputs.
+//! Everything here is typed: inputs go in as [`Value`]s, and a run comes back
+//! as a [`Trace`] of values. Reading and writing them as text, such as CSV, is
+//! the job of [`crate::text`].
 
 use std::collections::BTreeMap;
 
 use crate::interp::{SimError, Simulator};
+use crate::types::Type;
 use crate::value::Value;
 use crate::{Analysis, Span};
 
-/// A table of text cells with a header.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Table {
-    pub header: Vec<String>,
-    pub rows: Vec<Vec<String>>,
+/// What a variable is to the node it belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Input,
+    Output,
+    Local,
 }
 
-impl Table {
-    /// Reads CSV text. Empty lines and lines that start with `#` are skipped.
-    pub fn parse(text: &str) -> Result<Table, String> {
-        let mut lines = text
-            .lines()
-            .enumerate()
-            .filter(|(_, line)| !line.trim().is_empty() && !line.trim_start().starts_with('#'));
-        let cells = |line: &str| -> Vec<String> {
-            line.split(',').map(|cell| cell.trim().to_owned()).collect()
-        };
+/// One variable of a trace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Column {
+    pub name: String,
+    pub ty: Type,
+    pub role: Role,
+}
 
-        let Some((_, header)) = lines.next() else {
-            return Ok(Table::default());
-        };
-        let header = cells(header);
-        let mut rows = Vec::new();
-        for (index, line) in lines {
-            let row = cells(line);
-            if row.len() != header.len() {
-                return Err(format!(
-                    "line {}: {} values, and the header names {} columns",
-                    index + 1,
-                    row.len(),
-                    header.len()
-                ));
-            }
-            rows.push(row);
-        }
-        Ok(Table { header, rows })
+/// The values of some variables of a node, step by step.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Trace {
+    pub columns: Vec<Column>,
+    /// One entry per step, counted from 0; within it, one value per column.
+    pub steps: Vec<Vec<Value>>,
+}
+
+impl Trace {
+    pub fn len(&self) -> usize {
+        self.steps.len()
     }
 
-    pub fn to_csv(&self) -> String {
-        let mut text = self.header.join(",");
-        text.push('\n');
-        for row in &self.rows {
-            text.push_str(&row.join(","));
-            text.push('\n');
-        }
-        text
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty()
     }
 
-    /// The table without the columns that `keep` rejects.
-    pub fn select(&self, keep: impl Fn(&str) -> bool) -> Table {
-        let kept: Vec<usize> = (0..self.header.len())
-            .filter(|index| keep(&self.header[*index]))
+    /// The value of the variable `name` in step `step`.
+    pub fn value(&self, step: usize, name: &str) -> Option<&Value> {
+        let column = self.columns.iter().position(|column| column.name == name)?;
+        self.steps.get(step)?.get(column)
+    }
+
+    /// The values of the inputs, step by step, in the order of the columns.
+    pub fn inputs(&self) -> Vec<Vec<Value>> {
+        let inputs: Vec<usize> = (0..self.columns.len())
+            .filter(|index| self.columns[*index].role == Role::Input)
             .collect();
-        let pick = |row: &Vec<String>| kept.iter().map(|index| row[*index].clone()).collect();
-        Table {
-            header: pick(&self.header),
-            rows: self.rows.iter().map(pick).collect(),
-        }
+        self.steps
+            .iter()
+            .map(|values| inputs.iter().map(|index| values[*index].clone()).collect())
+            .collect()
     }
 }
 
@@ -82,25 +74,27 @@ pub struct PropertyResult {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
-    /// One row per step: the step number, the inputs, the outputs.
-    pub table: Table,
+    /// The inputs and the outputs of the node.
+    pub trace: Trace,
     pub properties: Vec<PropertyResult>,
     /// The assertions that were false, with the first step in which they were.
     pub failed_assertions: Vec<(Span, usize)>,
 }
 
-/// Runs `node` on `inputs`.
+/// Runs `node` on `inputs`: one entry per step, with one value per input in
+/// the order in which the node declares them. `constants` gives a value to
+/// each constant that the program declares without one.
 ///
-/// The run has as many steps as `inputs` has rows, or `steps` if that is
-/// given. A node without inputs has no rows to count, so `steps` is required
-/// for it; a simulator that silently runs zero steps shows empty outputs for a
-/// working node.
+/// The run has as many steps as `inputs` has entries, or `steps` if that is
+/// given. A node without inputs has no entries to count, so `steps` is
+/// required for it; a simulator that silently runs zero steps shows empty
+/// outputs for a working node.
 pub fn simulate(
     analysis: &Analysis,
     node: &str,
-    inputs: &Table,
+    inputs: &[Vec<Value>],
     steps: Option<usize>,
-    constants: &BTreeMap<String, String>,
+    constants: &BTreeMap<String, Value>,
 ) -> Result<Run, SimError> {
     let message = |text: String| SimError {
         message: text,
@@ -111,28 +105,17 @@ pub fn simulate(
         .nodes
         .get(node)
         .ok_or_else(|| message(format!("the program has no node `{node}`")))?;
-    let (input_types, output_types) = (&signature.inputs, &signature.outputs);
 
-    // Where each input stands in the table.
-    let mut columns = Vec::new();
-    for (name, _) in input_types {
-        let column = inputs
-            .header
-            .iter()
-            .position(|header| header == name)
-            .ok_or_else(|| message(format!("the input table has no column for input `{name}`")))?;
-        columns.push(column);
-    }
-    let steps = match (steps, input_types.is_empty()) {
+    let steps = match (steps, signature.inputs.is_empty()) {
         (Some(steps), true) => steps,
-        (Some(steps), false) if steps <= inputs.rows.len() => steps,
+        (Some(steps), false) if steps <= inputs.len() => steps,
         (Some(steps), false) => {
             return Err(message(format!(
-                "{steps} steps were asked for, and the input table has {} rows",
-                inputs.rows.len()
+                "{steps} steps were asked for, and there are inputs for {}",
+                inputs.len()
             )));
         }
-        (None, false) => inputs.rows.len(),
+        (None, false) => inputs.len(),
         (None, true) => {
             return Err(message(format!(
                 "node `{node}` has no inputs, so the number of steps must be given"
@@ -140,54 +123,73 @@ pub fn simulate(
         }
     };
 
-    let mut constant_values = BTreeMap::new();
-    for (name, text) in constants {
+    for (name, value) in constants {
         let ty = analysis
             .symbols
             .constants
             .get(name)
             .ok_or_else(|| message(format!("the program has no global constant `{name}`")))?;
-        let value = Value::parse(text, ty)
-            .map_err(|error| message(format!("constant `{name}`: {error}")))?;
-        constant_values.insert(name.clone(), value);
+        if !value.fits(ty) {
+            return Err(message(format!(
+                "constant `{name}` is `{ty}`, and `{value}` is not"
+            )));
+        }
     }
 
-    let mut simulator = Simulator::new(analysis, node, &constant_values)?;
-    let mut table = Table {
-        header: std::iter::once("step".to_owned())
-            .chain(input_types.iter().map(|(name, _)| name.clone()))
-            .chain(output_types.iter().map(|(name, _)| name.clone()))
+    let mut simulator = Simulator::new(analysis, node, constants)?;
+    let column = |(name, ty): &(String, Type), role| Column {
+        name: name.clone(),
+        ty: ty.clone(),
+        role,
+    };
+    let mut trace = Trace {
+        columns: signature
+            .inputs
+            .iter()
+            .map(|input| column(input, Role::Input))
+            .chain(
+                signature
+                    .outputs
+                    .iter()
+                    .map(|output| column(output, Role::Output)),
+            )
             .collect(),
-        rows: Vec::new(),
+        steps: Vec::new(),
     };
     let mut properties: Vec<PropertyResult> = Vec::new();
     let mut failed_assertions: Vec<(Span, usize)> = Vec::new();
 
+    // A node without inputs gets an empty set of values in every step.
+    let none = Vec::new();
     for step in 0..steps {
-        let mut values = Vec::new();
-        for ((name, ty), column) in input_types.iter().zip(&columns) {
-            let text = &inputs.rows[step][*column];
-            let value = Value::parse(text, ty)
-                .map_err(|error| message(format!("step {step}, input `{name}`: {error}")))?;
-            let index = values.len();
-            if signature.constant_inputs[index] && step > 0 && *text != inputs.rows[0][*column] {
+        let values = inputs.get(step).unwrap_or(&none);
+        if values.len() != signature.inputs.len() {
+            return Err(message(format!(
+                "step {step}: {} values for {} inputs",
+                values.len(),
+                signature.inputs.len()
+            )));
+        }
+        for (index, ((name, ty), value)) in signature.inputs.iter().zip(values).enumerate() {
+            if !value.fits(ty) {
+                return Err(message(format!(
+                    "step {step}: input `{name}` is `{ty}`, and `{value}` is not"
+                )));
+            }
+            if signature.constant_inputs[index] && step > 0 && *value != inputs[0][index] {
                 return Err(message(format!(
                     "step {step}: input `{name}` is declared `const`, and its value changes"
                 )));
             }
-            values.push(value);
         }
-        let result = simulator.step(&values).map_err(|mut error| {
+        let result = simulator.step(values).map_err(|mut error| {
             error.message = format!("step {step}: {}", error.message);
             error
         })?;
 
-        table.rows.push(
-            std::iter::once(step.to_string())
-                .chain(values.iter().map(Value::to_string))
-                .chain(result.outputs.iter().map(Value::to_string))
-                .collect(),
-        );
+        trace
+            .steps
+            .push(values.iter().cloned().chain(result.outputs).collect());
         for (index, (span, value)) in result.properties.into_iter().enumerate() {
             if properties.len() <= index {
                 properties.push(PropertyResult {
@@ -211,7 +213,7 @@ pub fn simulate(
     }
 
     Ok(Run {
-        table,
+        trace,
         properties,
         failed_assertions,
     })
@@ -241,6 +243,15 @@ pub fn main_nodes(analysis: &Analysis) -> Vec<String> {
         .filter(|node| node.is_main)
         .map(|node| node.name.name.clone())
         .collect()
+}
+
+/// The nodes to prove when none is named: the nodes marked as main, or else
+/// every node that no other node calls. Kind 2 analyses the same ones.
+pub fn nodes_to_prove(analysis: &Analysis) -> Vec<String> {
+    match main_nodes(analysis) {
+        marked if !marked.is_empty() => marked,
+        _ => root_nodes(analysis),
+    }
 }
 
 /// The node to run when none is named: the one marked as main, or else the one

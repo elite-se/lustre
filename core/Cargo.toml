@@ -10,3 +10,12 @@ lustre-parser.workspace = true
 num-bigint.workspace = true
 num-rational.workspace = true
 num-traits.workspace = true
+serde = { workspace = true, optional = true }
+ts-rs = { workspace = true, optional = true }
+
+[features]
+# Plain-data reports of diagnostics, runs and proofs, for JSON output. The
+# library itself returns Rust types and needs no serialization.
+report = ["dep:serde"]
+# TypeScript declarations of the reports.
+typescript = ["report", "dep:ts-rs"]

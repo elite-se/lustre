@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Regenerates src/generated from the grammars in grammar/.
-#
-# Only this step needs Java. The generated code is checked in, so building and
-# testing the crate does not.
+# Generates src/generated from the grammars in grammar/. moon runs it before
+# every Rust task of the parser; the output is not checked in. Needs Java,
+# which mise installs.
 set -euo pipefail
 
 # The antlr4rust build of the ANTLR tool. Its version must match the

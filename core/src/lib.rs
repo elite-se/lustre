@@ -10,7 +10,10 @@ mod encode;
 mod interp;
 pub mod kind2;
 pub mod prove;
+#[cfg(feature = "report")]
+pub mod report;
 pub mod smt;
+pub mod text;
 pub mod trace;
 mod typecheck;
 mod types;

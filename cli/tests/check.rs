@@ -123,3 +123,27 @@ fn explain_rejects_an_unknown_code() {
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("is not a diagnostic code"));
 }
+
+#[test]
+fn check_can_report_in_json() {
+    let output = lustre(&["check", "broken.lus", "--format", "json"]);
+    assert_eq!(output.status.code(), Some(1));
+    // Nothing for people on stderr; everything on stdout.
+    assert!(output.stderr.is_empty());
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("the output is JSON");
+    assert_eq!(report["file"], "broken.lus");
+    let diagnostic = &report["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "E0002");
+    assert_eq!(diagnostic["severity"], "error");
+    assert_eq!(diagnostic["message"], "expected `;`, found `tel`");
+    assert_eq!(diagnostic["primary"]["place"]["line"], 3);
+    assert_eq!(diagnostic["primary"]["place"]["column"], 8);
+    assert_eq!(diagnostic["fixes"][0]["edits"][0]["replacement"], ";");
+    assert!(
+        diagnostic["rendered"]
+            .as_str()
+            .unwrap()
+            .starts_with("error[E0002]")
+    );
+}

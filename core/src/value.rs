@@ -26,6 +26,20 @@ impl Value {
         Value::Int(BigInt::from(value))
     }
 
+    /// Whether this is a value of type `ty`. `Nil`, no value, is none.
+    pub fn fits(&self, ty: &Type) -> bool {
+        match (self, ty) {
+            (Value::Bool(_), Type::Bool)
+            | (Value::Int(_), Type::Int)
+            | (Value::Real(_), Type::Real) => true,
+            (Value::Tuple(values), Type::Tuple(types)) => {
+                values.len() == types.len()
+                    && values.iter().zip(types).all(|(value, ty)| value.fits(ty))
+            }
+            _ => false,
+        }
+    }
+
     /// Reads a value of type `ty` as it is written in a trace: `true`, `-3`,
     /// `1.5`, or `1/3` for a real that has no finite decimal form.
     pub fn parse(text: &str, ty: &Type) -> Result<Value, String> {

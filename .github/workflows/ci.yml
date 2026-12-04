@@ -14,13 +14,9 @@ jobs:
         with:
           # moon compares against the base branch to find what a change affects.
           fetch-depth: 0
-      # Installs every tool pinned in mise.toml.
+      # Installs every tool pinned in mise.toml: Rust with the wasm target,
+      # Node, pnpm, moon, Java, Z3 and wasm-bindgen.
       - uses: jdx/mise-action@v5
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
       - run: moon ci
-      - name: Generated parser is up to date
-        # Called directly: moon skips this task in CI, since it is a manual one.
-        run: |
-          bash parser/scripts/generate.sh
-          git diff --exit-code -- parser/src/generated

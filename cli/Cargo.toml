@@ -12,5 +12,9 @@ path = "src/main.rs"
 [dependencies]
 anstream.workspace = true
 clap.workspace = true
-lustre-core.workspace = true
+lustre-core = { workspace = true, features = ["report"] }
 pollster.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

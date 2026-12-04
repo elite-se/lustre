@@ -1,2 +1,5 @@
 packages:
+  - wasm
   - web
+minimumReleaseAgeExclude:
+  - z3-solver@5.4.2

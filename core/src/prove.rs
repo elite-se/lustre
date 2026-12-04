@@ -21,7 +21,8 @@ use std::collections::BTreeMap;
 
 use crate::encode::{Mode, Position, System, Unrolling};
 use crate::smt::{Satisfiability, Solver, SolverError, SolverSession};
-use crate::trace::{Table, simulate};
+use crate::trace::{Column, Role, Trace, simulate};
+use crate::types::Type;
 use crate::value::Value;
 use crate::{Analysis, Span};
 
@@ -57,8 +58,8 @@ pub enum Verdict {
     /// The property is false in step `step` of the run in `trace`.
     Falsified {
         step: usize,
-        /// One row per step: the step number, the inputs, the outputs.
-        trace: Table,
+        /// The inputs, the outputs and the local variables of the node.
+        trace: Trace,
         replay: Replay,
     },
     /// Neither proved nor refuted, for the reason given.
@@ -262,25 +263,46 @@ async fn counterexample<S: SolverSession>(
     property: usize,
     k: usize,
 ) -> Result<Verdict, ProveError> {
-    let mut trace = Table::default();
+    let types = analysis.symbols.variables.get(node);
+    let mut trace = Trace::default();
     for step in 0..=k {
-        let (inputs, outputs) = system.observed(step);
+        let (inputs, others) = system.observed(step);
         if step == 0 {
-            trace.header = std::iter::once("step".to_owned())
-                .chain(inputs.iter().chain(&outputs).map(|(name, _)| name.clone()))
+            let column = |name: &String, role| Column {
+                name: name.clone(),
+                ty: types
+                    .and_then(|types| types.get(name))
+                    .cloned()
+                    .unwrap_or(Type::Error),
+                role,
+            };
+            let signature = analysis.symbols.nodes.get(node);
+            let is_output = |name: &String| {
+                signature.is_some_and(|signature| {
+                    signature.outputs.iter().any(|(output, _)| output == name)
+                })
+            };
+            trace.columns = inputs
+                .iter()
+                .map(|(name, _)| column(name, Role::Input))
+                .chain(others.iter().map(|(name, _)| {
+                    column(
+                        name,
+                        if is_output(name) {
+                            Role::Output
+                        } else {
+                            Role::Local
+                        },
+                    )
+                }))
                 .collect();
         }
         let names: Vec<String> = inputs
             .iter()
-            .chain(&outputs)
+            .chain(&others)
             .map(|(_, solver_name)| solver_name.clone())
             .collect();
-        let values = solver.values(&names).await?;
-        trace.rows.push(
-            std::iter::once(step.to_string())
-                .chain(values.iter().map(Value::to_string))
-                .collect(),
-        );
+        trace.steps.push(solver.values(&names).await?);
     }
 
     let free = system.free_constants();
@@ -288,10 +310,10 @@ async fn counterexample<S: SolverSession>(
         .iter()
         .map(|(_, solver_name, _)| solver_name.clone())
         .collect();
-    let constants: BTreeMap<String, String> = free
+    let constants: BTreeMap<String, Value> = free
         .iter()
         .map(|(name, _, _)| name.clone())
-        .zip(solver.values(&names).await?.iter().map(Value::to_string))
+        .zip(solver.values(&names).await?)
         .collect();
 
     // The interpreter shares no code with the encoding. If it finds the
@@ -307,7 +329,7 @@ async fn counterexample<S: SolverSession>(
             replay,
         });
     }
-    let replay = match simulate(analysis, node, &trace, None, &constants) {
+    let replay = match simulate(analysis, node, &trace.inputs(), Some(k + 1), &constants) {
         Err(error) => Replay::Undetermined(format!("the interpreter could not run it: {error}")),
         Ok(run) => {
             let result = run.properties.get(property);

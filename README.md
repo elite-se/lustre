@@ -3,9 +3,10 @@
 Parse Lustre programs, run them, and prove safety properties about them. See
 [PLAN.md](PLAN.md) for the design, the milestones and the open questions.
 
-Status: milestone M3. `lustre check` parses and typechecks the core language,
+Status: milestone M4. `lustre check` parses and typechecks the core language,
 `lustre sim` runs a node step by step, and `lustre prove` proves or refutes its
-properties with an SMT solver.
+properties with an SMT solver. The web app does all three in the browser, with
+Z3 compiled to WebAssembly.
 
 ## Packages
 
@@ -66,6 +67,21 @@ printf 'toggle,clear\nfalse,false\ntrue,false\nfalse,false\n' > inputs.csv
 cargo run -p lustre-cli -- sim core/tests/corpus/stopwatch.lus --node stopwatch --input inputs.csv
 ```
 
+## Web app
+
+```sh
+moon run web:dev        # http://localhost:5173
+```
+
+The TypeScript types of everything the browser module returns are generated
+from the Rust types (`moon run wasm:types`), and so is the module itself
+(`moon run wasm:build-wasm`); neither is checked in. The web tasks run both.
+
+The page must be served with `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`; Z3 needs them for its threads.
+The dev server and `vite preview` set them. `moon run web:build` writes the site
+to `web/dist/`, about 41 MB, most of it Z3.
+
 ## Diagnostics
 
 Every error and warning has a code, and `lustre explain <code>` describes it.
@@ -87,14 +103,11 @@ for each node of those. See the README in that directory.
 
 ## Changing a grammar
 
-The grammars are in `parser/grammar/`. The Rust code generated from them is
-checked in under `parser/src/generated/`. After a grammar change, regenerate it
-and commit the result:
+The grammars are in `parser/grammar/`. The Rust code generated from them is not
+checked in: `moon run parser:generate` writes it to `parser/src/generated/`, and
+every Rust task of the parser runs that first. moon's cache restores it unless a
+grammar has changed. A plain `cargo build` on a fresh checkout fails until moon
+has run once.
 
-```sh
-moon run parser:generate
-```
-
-This is the only step that needs Java. The script downloads the ANTLR tool on
-first use and verifies its checksum. CI fails if the checked-in code does not
-match the grammars.
+Generating needs Java, which mise installs. The script downloads the ANTLR tool
+on first use and verifies its checksum.
