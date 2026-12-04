@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use js_sys::{Function, Promise, Reflect};
 use lustre_core::prove::{ProveOptions, prove as prove_node};
-use lustre_core::report::{DiagnosticReport, OutcomeReport, RunReport};
+use lustre_core::report::{self, DiagnosticReport, OutcomeReport, RunReport};
 use lustre_core::smt::{SolverError, SolverSession};
 use lustre_core::trace::{nodes_to_prove, root_nodes, simulate as simulate_node};
 use lustre_core::{Analysis, Dialect, Options, analyze, text};
@@ -48,6 +48,10 @@ pub struct Param {
     #[serde(rename = "type")]
     #[cfg_attr(feature = "typescript", ts(rename = "type"))]
     pub ty: String,
+    /// For an enumeration, its values in declaration order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub variants: Option<Vec<String>>,
     /// An input declared `const`: its value is the same in every step.
     pub constant: bool,
 }
@@ -108,6 +112,7 @@ pub fn check(source: &str, settings: &str) -> Result<String, JsError> {
             .map(|(index, (name, ty))| Param {
                 name: name.clone(),
                 ty: ty.to_string(),
+                variants: report::variants(ty),
                 constant: constant.get(index).copied().unwrap_or(false),
             })
             .collect()
@@ -170,7 +175,8 @@ pub fn simulate(
 }
 
 /// Proves the properties of `node`, or of the nodes that Kind 2 would analyse
-/// if `node` is not given. `open_session` is called twice per node. Resolves
+/// if `node` is not given. `open_session(node, role)` is called twice per
+/// node, for the base case and for the inductive step. Resolves
 /// to a list of outcome reports.
 #[wasm_bindgen]
 pub async fn prove(
@@ -188,8 +194,8 @@ pub async fn prove(
     let options = ProveOptions { max_depth };
     let mut reports = Vec::new();
     for node in nodes {
-        let base = JsSession::open(&open_session)?;
-        let step = JsSession::open(&open_session)?;
+        let base = JsSession::open(&open_session, &node, "base")?;
+        let step = JsSession::open(&open_session, &node, "step")?;
         let outcomes = prove_node(&analysis, &node, base, step, &options)
             .await
             .map_err(|error| JsError::new(&format!("node `{node}`: {error}")))?;
@@ -200,6 +206,43 @@ pub async fn prove(
         );
     }
     Ok(serde_json::to_string(&reports).expect("a report serializes"))
+}
+
+/// The state machine of `node` with every call inlined, as the prover sees
+/// it. Returns a `StateMachine`.
+#[wasm_bindgen]
+pub fn state_machine(source: &str, settings: &str, node: &str) -> Result<String, JsError> {
+    let analysis = usable(source, settings)?;
+    let machine = lustre_core::machine::state_machine(&analysis, node, source)
+        .map_err(|error| JsError::new(&format!("node `{node}`: {error}")))?;
+    Ok(serde_json::to_string(&machine).expect("a state machine serializes"))
+}
+
+/// The states of `node` that runs reach, with the inputs that lead from one
+/// to the next, found with a solver. `open_session(node, role)` is called
+/// twice, with the roles `"graph"` and `"guards"`. Resolves to a
+/// `StateGraph`.
+#[wasm_bindgen]
+pub async fn state_graph(
+    source: String,
+    settings: String,
+    node: String,
+    open_session: Function,
+) -> Result<String, JsError> {
+    let analysis = usable(&source, &settings)?;
+    let explore = JsSession::open(&open_session, &node, "graph")?;
+    let simplify = JsSession::open(&open_session, &node, "guards")?;
+    let graph = lustre_core::graph::state_graph(
+        &analysis,
+        &node,
+        &source,
+        explore,
+        simplify,
+        &Default::default(),
+    )
+    .await
+    .map_err(|error| JsError::new(&format!("node `{node}`: {error}")))?;
+    Ok(serde_json::to_string(&graph).expect("a state graph serializes"))
 }
 
 /// The long-form explanation of a diagnostic code, or `undefined`.
@@ -259,21 +302,38 @@ fn usable(source: &str, settings: &str) -> Result<Analysis, JsError> {
 struct JsSession {
     session: JsValue,
     exchange: Function,
+    /// The session's optional `note(text)`, which hears what each check asks.
+    note: Option<Function>,
 }
 
 impl JsSession {
-    fn open(open_session: &Function) -> Result<Self, JsError> {
-        let session = open_session.call0(&JsValue::NULL).map_err(|error| {
-            JsError::new(&format!(
-                "cannot open a solver session: {}",
-                describe(&error)
-            ))
-        })?;
+    /// Calls `open_session(node, role)`, where `role` is `"base"` or
+    /// `"step"`: the session for the base case or for the inductive step.
+    fn open(open_session: &Function, node: &str, role: &str) -> Result<Self, JsError> {
+        let session = open_session
+            .call2(
+                &JsValue::NULL,
+                &JsValue::from_str(node),
+                &JsValue::from_str(role),
+            )
+            .map_err(|error| {
+                JsError::new(&format!(
+                    "cannot open a solver session: {}",
+                    describe(&error)
+                ))
+            })?;
         let exchange = Reflect::get(&session, &JsValue::from_str("exchange"))
             .ok()
             .and_then(|exchange| exchange.dyn_into::<Function>().ok())
             .ok_or_else(|| JsError::new("a solver session has no `exchange` function"))?;
-        Ok(Self { session, exchange })
+        let note = Reflect::get(&session, &JsValue::from_str("note"))
+            .ok()
+            .and_then(|note| note.dyn_into::<Function>().ok());
+        Ok(Self {
+            session,
+            exchange,
+            note,
+        })
     }
 }
 
@@ -289,6 +349,12 @@ impl SolverSession for JsSession {
         reply
             .as_string()
             .ok_or_else(|| SolverError("the solver's reply is not a string".to_owned()))
+    }
+
+    fn note(&mut self, text: &str) {
+        if let Some(note) = &self.note {
+            let _ = note.call1(&self.session, &JsValue::from_str(text));
+        }
     }
 }
 

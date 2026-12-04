@@ -8,11 +8,22 @@ pub enum Type {
     Real,
     /// A type declared without a definition: `type handle;`.
     Abstract(String),
+    /// `type color = enum { red, green };`.
+    Enum(Enum),
     /// What a call to a node with several outputs yields.
     Tuple(Vec<Type>),
     /// The type of an expression that already has an error. It is compatible
     /// with every type, so that one mistake is reported once.
     Error,
+}
+
+/// An enumeration type. Two enumerations are the same type only if they have
+/// the same name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Enum {
+    pub name: String,
+    /// The values, in declaration order.
+    pub variants: Vec<String>,
 }
 
 impl Type {
@@ -38,7 +49,7 @@ impl fmt::Display for Type {
             Type::Bool => f.write_str("bool"),
             Type::Int => f.write_str("int"),
             Type::Real => f.write_str("real"),
-            Type::Abstract(name) => f.write_str(name),
+            Type::Abstract(name) | Type::Enum(Enum { name, .. }) => f.write_str(name),
             Type::Tuple(elements) => {
                 f.write_str("(")?;
                 for (index, element) in elements.iter().enumerate() {

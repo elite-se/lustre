@@ -32,6 +32,7 @@ import { DialectMenu } from "./DialectMenu";
 import { dialects as listDialects, loadSolver, loadToolchain, type DialectInfo } from "./engine";
 import { examples } from "./examples";
 import { loadSessions, newSession, saveSessions, type Session, type Sessions } from "./sessions";
+import { useStored } from "./stored";
 import { Workspace, type SolverState } from "./Workspace";
 
 const starter = examples.find((example) => example.name === "counter") ?? examples[0];
@@ -48,6 +49,7 @@ export function App() {
   const [solver, setSolver] = useState<SolverState>({ status: "loading" });
   const [dialects, setDialects] = useState<DialectInfo[]>([]);
   const [state, setState] = useState<Sessions>(initialSessions);
+  const [sidebar, setSidebar] = useStored("sidebar", "open", ["open", "closed"]);
 
   useEffect(() => {
     loadToolchain().then(() => {
@@ -97,7 +99,10 @@ export function App() {
 
   return (
     <TooltipProvider>
-      <SidebarProvider>
+      <SidebarProvider
+        open={sidebar === "open"}
+        onOpenChange={(open) => setSidebar(open ? "open" : "closed")}
+      >
         {/* Collapses to a strip of icons, with the button above or ⌘B. */}
         <Sidebar collapsible="icon">
           <SidebarHeader>

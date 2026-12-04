@@ -1,0 +1,25 @@
+error[E0203]: value `red` is already declared
+ --> E0203-enum-values.lus:2:28
+  |
+1 | type color = enum { red, green };
+  |                     --- first declared here
+2 | type fruit = enum { apple, red };
+  |                            ^^^ declared again here
+
+error[E0203]: name `green` is already declared
+ --> E0203-enum-values.lus:3:7
+  |
+1 | type color = enum { red, green };
+  |                          ----- first declared here
+2 | type fruit = enum { apple, red };
+3 | const green: int = 1;
+  |       ^^^^^ declared again here
+
+error[E0203]: name `red` is already declared
+ --> E0203-enum-values.lus:5:8
+  |
+1 | type color = enum { red, green };
+  |                     --- first declared here
+...
+5 | node n(red: int) returns (y: int);
+  |        ^^^ declared again here

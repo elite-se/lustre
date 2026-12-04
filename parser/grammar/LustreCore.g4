@@ -38,9 +38,11 @@ typeDef
     : IDENT (',' IDENT)* ('=' typeName)?
     ;
 
+// Kind 2 accepts a node without outputs, `returns ()`, whose only purpose is
+// its properties.
 nodeDecl
     : kind=('node' | 'function') name=IDENT
-      '(' inputs=paramList? ')' 'returns' '(' outputs=paramList ')' ';'?
+      '(' inputs=paramList? ')' 'returns' '(' outputs=paramList? ')' ';'?
       localDecl*
       'let' bodyItem* 'tel' ';'?
     ;

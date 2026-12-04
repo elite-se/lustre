@@ -16,7 +16,7 @@ FallingEdge	ok
 FallingEdge2	ok
 Fibonacci	ok
 First	ok
-RailroadController	line 14: [E0001] unknown character `{`
+RailroadController	ok
 ReqIgnoresSecond	ok
 ReqSwitchInt	ok
 ReqSwitches	ok
@@ -33,7 +33,7 @@ Sum	ok
 Switch	ok
 SwitchReq	ok
 Switches	ok
-Thermostat	line 8: [E0001] unknown character `{`
+Thermostat	line 27: [E0002] expected a declaration or end of file, found `contract`
 TrafficLight1	ok
 TrafficLight2	ok
 TrafficLight3	ok

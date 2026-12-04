@@ -32,8 +32,9 @@ const roles: Record<Role, { icon: typeof ArrowRightToLine; label: string }> = {
 /**
  * A run as a table that reads from top to bottom: one row per step, one
  * column per variable. An icon before each name says whether it is an input,
- * an internal variable or an output. Booleans are checkboxes; only inputs can
- * be changed, and only if `onEdit` is given.
+ * an internal variable or an output. Booleans are checkboxes, values of an
+ * enumeration a choice of its values; only inputs can be changed, and only if
+ * `onEdit` is given.
  */
 export function TraceView({ trace, highlight, onEdit }: Props) {
   // The columns in display order, as indices into the trace, so that edits
@@ -104,7 +105,7 @@ export function TraceView({ trace, highlight, onEdit }: Props) {
               </th>
               {order.map((column, position) => {
                 const value = values[column];
-                const { name, role } = trace.columns[column];
+                const { name, role, variants } = trace.columns[column];
                 const editable = onEdit !== undefined && role === "input";
                 return (
                   <td
@@ -117,6 +118,7 @@ export function TraceView({ trace, highlight, onEdit }: Props) {
                   >
                     <Value
                       value={value}
+                      variants={variants}
                       label={`${name} in step ${step}`}
                       onChange={editable ? (changed) => onEdit(step, column, changed) : undefined}
                     />
@@ -132,12 +134,19 @@ export function TraceView({ trace, highlight, onEdit }: Props) {
   );
 }
 
+/** Shared by the cells that show a value as text. */
+const field =
+  "h-6 rounded border border-input bg-transparent px-1 text-center text-xs tabular-nums outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default disabled:border-transparent disabled:bg-muted disabled:opacity-100";
+
 function Value({
   value,
+  variants,
   label,
   onChange,
 }: {
   value: boolean | string | null;
+  /** The values of an enumeration, to choose from. */
+  variants?: string[];
   label: string;
   /** Without it, the value is shown but cannot be changed. */
   onChange?(value: Cell): void;
@@ -160,6 +169,24 @@ function Value({
       />
     );
   }
+  if (variants) {
+    return (
+      <select
+        aria-label={label}
+        value={value}
+        disabled={!onChange}
+        translate="no"
+        onChange={onChange ? (event) => onChange(event.target.value) : undefined}
+        className={cn(field, "disabled:appearance-none")}
+      >
+        {variants.map((variant) => (
+          <option key={variant} value={variant}>
+            {variant}
+          </option>
+        ))}
+      </select>
+    );
+  }
   return (
     <input
       aria-label={label}
@@ -174,7 +201,7 @@ function Value({
       data-enable-grammarly="false"
       data-lt-active="false"
       onChange={onChange ? (event) => onChange(event.target.value) : undefined}
-      className="h-6 w-16 rounded border border-input bg-transparent px-1 text-center text-xs tabular-nums outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default disabled:border-transparent disabled:bg-muted disabled:opacity-100"
+      className={cn(field, "w-16")}
     />
   );
 }

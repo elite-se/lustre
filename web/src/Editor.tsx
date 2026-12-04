@@ -1,10 +1,10 @@
 import { setDiagnostics, type Diagnostic as EditorDiagnostic } from "@codemirror/lint";
-import { Compartment, EditorState, Prec } from "@codemirror/state";
-import { oneDark } from "@codemirror/theme-one-dark";
+import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { useEffect, useEffectEvent, useImperativeHandle, useRef, type Ref } from "react";
 
+import { colorScheme } from "./editorTheme";
 import type { Diagnostic, Fix } from "./engine";
 import { lustre } from "./lustreLanguage";
 
@@ -24,8 +24,6 @@ interface Props {
   onChange(source: string): void;
   ref?: Ref<EditorHandle>;
 }
-
-const theme = new Compartment();
 
 /**
  * Marks the editor as code, so that spell checkers, grammar tools and page
@@ -47,13 +45,6 @@ const code = [
   EditorView.editorAttributes.of({ translate: "no" }),
 ];
 
-// Take the page's background, in both themes, rather than the editor theme's.
-const blend = EditorView.theme({
-  "&": { backgroundColor: "transparent" },
-  ".cm-gutters": { backgroundColor: "transparent", borderRight: "1px solid var(--border)" },
-});
-const darkScheme = () => window.matchMedia("(prefers-color-scheme: dark)");
-
 export function Editor({ initial, checked, onChange, ref }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
@@ -62,6 +53,7 @@ export function Editor({ initial, checked, onChange, ref }: Props) {
   const changed = useEffectEvent(onChange);
 
   useEffect(() => {
+    const colors = colorScheme();
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({
@@ -70,9 +62,7 @@ export function Editor({ initial, checked, onChange, ref }: Props) {
           basicSetup,
           lustre,
           code,
-          theme.of(darkScheme().matches ? oneDark : []),
-          // The first of two themes wins; this one must override the dark theme.
-          Prec.highest(blend),
+          colors.extension,
           EditorView.updateListener.of((update) => {
             if (update.docChanged) changed(update.state.doc.toString());
           }),
@@ -80,12 +70,9 @@ export function Editor({ initial, checked, onChange, ref }: Props) {
       }),
     });
     view.current = editor;
-    const scheme = darkScheme();
-    const follow = () =>
-      editor.dispatch({ effects: theme.reconfigure(scheme.matches ? oneDark : []) });
-    scheme.addEventListener("change", follow);
+    const stop = colors.follow(editor);
     return () => {
-      scheme.removeEventListener("change", follow);
+      stop();
       editor.destroy();
     };
   }, []);

@@ -6,6 +6,8 @@
 
 use std::collections::BTreeMap;
 
+use lustre_parser::ast;
+
 use crate::interp::{SimError, Simulator};
 use crate::types::Type;
 use crate::value::Value;
@@ -66,6 +68,8 @@ impl Trace {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PropertyResult {
     pub span: Span,
+    /// The name the property is given in the source, if any.
+    pub name: Option<String>,
     /// The first step in which the property was false, counted from 0.
     pub violated_at: Option<usize>,
     /// The first step in which the property had no value.
@@ -79,6 +83,18 @@ pub struct Run {
     pub properties: Vec<PropertyResult>,
     /// The assertions that were false, with the first step in which they were.
     pub failed_assertions: Vec<(Span, usize)>,
+}
+
+/// The name of the property at `span`, if it has one.
+fn property_name(analysis: &Analysis, span: Span) -> Option<String> {
+    analysis
+        .program
+        .nodes()
+        .flat_map(|node| &node.body)
+        .find_map(|item| match item {
+            ast::Item::Property(property) if property.span == span => property.name.clone(),
+            _ => None,
+        })
 }
 
 /// Runs `node` on `inputs`: one entry per step, with one value per input in
@@ -222,6 +238,7 @@ pub fn simulate(
             if properties.len() <= index {
                 properties.push(PropertyResult {
                     span,
+                    name: property_name(analysis, span),
                     violated_at: None,
                     undefined_at: None,
                 });

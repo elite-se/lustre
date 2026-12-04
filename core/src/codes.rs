@@ -4,6 +4,7 @@
 use crate::{Code, Explanation};
 
 pub const FBY: Code = Code("E0102");
+pub const ENUM_ALIAS: Code = Code("E0103");
 
 pub const MISMATCHED_TYPES: Code = Code("E0201");
 pub const UNKNOWN_NAME: Code = Code("E0202");
@@ -33,6 +34,7 @@ macro_rules! explanations {
 
 explanations! {
     FBY: "the `fby` operator, while the feature is off",
+    ENUM_ALIAS: "a second name for an enumeration type",
     MISMATCHED_TYPES: "a value of one type where another type is required",
     UNKNOWN_NAME: "a name that is not declared",
     ALREADY_DECLARED: "a name that is declared twice",

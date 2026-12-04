@@ -1,0 +1,7 @@
+type color = enum { red, green };
+
+node n(x: color) returns (y: color);
+let
+  y = x;
+  red = green;
+tel

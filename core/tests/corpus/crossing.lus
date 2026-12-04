@@ -1,0 +1,21 @@
+-- A pedestrian crossing. The car light cycles through its colors; a request
+-- from the button turns it red after one step of amber, and the walk sign is
+-- on only while the cars have red.
+type light = enum { red, amber, green };
+
+node crossing(button: bool) returns (cars: light; walk: bool);
+var requested: bool;
+let
+  -- A request waits until the cars have stopped.
+  requested = false -> (button or pre requested) and pre cars <> red;
+  cars = green -> if pre cars = green and (button or requested) then amber
+                  else if pre cars = amber then red
+                  else if pre cars = red and not button then green
+                  else pre cars;
+  walk = cars = red;
+
+  check "a waiting request turns green to amber"
+    (false -> pre requested and pre cars = green) => cars = amber;
+  check "never straight from green to red" not (false -> pre cars = green and cars = red);
+  check "amber lasts one step" true -> (pre cars = amber => cars <> amber);
+tel

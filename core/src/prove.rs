@@ -140,6 +140,12 @@ pub async fn prove<B: SolverSession, S: SolverSession>(
         base.declare_sort(&sort).await?;
         step.declare_sort(&sort).await?;
     }
+    for enumeration in system.enums() {
+        base.declare_enum(&enumeration.name, &enumeration.variants)
+            .await?;
+        step.declare_enum(&enumeration.name, &enumeration.variants)
+            .await?;
+    }
     for (_, solver_name, sort) in system.free_constants() {
         base.declare(&solver_name, &sort).await?;
         step.declare(&solver_name, &sort).await?;
@@ -164,6 +170,10 @@ pub async fn prove<B: SolverSession, S: SolverSession>(
         for index in open {
             let holds = base_run.property(index, k)?;
             declare_pending(&mut base, &mut base_run).await?;
+            base.note(&format!(
+                "base case, step {k}, {}: sat means the property is false in step {k} of a run",
+                describe(&system, index)
+            ));
             base.push().await?;
             base.assert(&holds.clone().negated()).await?;
             match base.check().await? {
@@ -199,6 +209,10 @@ pub async fn prove<B: SolverSession, S: SolverSession>(
             }
             let holds = step_run.property(index, k)?;
             declare_pending(&mut step, &mut step_run).await?;
+            step.note(&format!(
+                "inductive step, k = {k}, {}: unsat means the property is {k}-inductive",
+                describe(&system, index)
+            ));
             step.push().await?;
             for earlier in &assumed {
                 step.assert(earlier).await?;
@@ -228,6 +242,20 @@ pub async fn prove<B: SolverSession, S: SolverSession>(
             max_depth + 1
         ))
     }))
+}
+
+/// A property as a note names it: by its number, counted from 1, and its
+/// name if it has one.
+fn describe(system: &System<'_>, index: usize) -> String {
+    let property = &system.properties[index];
+    let what = match property.name {
+        Some(name) => format!("property {} \"{name}\"", index + 1),
+        None => format!("property {}", index + 1),
+    };
+    match system.path_of(property) {
+        Some(path) => format!("{what} in {path}"),
+        None => what,
+    }
 }
 
 async fn add_position<S: SolverSession>(

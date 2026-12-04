@@ -16,6 +16,8 @@ pub enum Value {
     Bool(bool),
     Int(BigInt),
     Real(BigRational),
+    /// A value of an enumeration, by name.
+    Enum(String),
     Tuple(Vec<Value>),
     /// No value: `pre` in the first step, or anything computed from it.
     Nil,
@@ -32,6 +34,7 @@ impl Value {
             (Value::Bool(_), Type::Bool)
             | (Value::Int(_), Type::Int)
             | (Value::Real(_), Type::Real) => true,
+            (Value::Enum(name), Type::Enum(ty)) => ty.variants.contains(name),
             (Value::Tuple(values), Type::Tuple(types)) => {
                 values.len() == types.len()
                     && values.iter().zip(types).all(|(value, ty)| value.fits(ty))
@@ -41,7 +44,8 @@ impl Value {
     }
 
     /// Reads a value of type `ty` as it is written in a trace: `true`, `-3`,
-    /// `1.5`, or `1/3` for a real that has no finite decimal form.
+    /// `1.5`, `1/3` for a real that has no finite decimal form, or the name of
+    /// an enumeration value.
     pub fn parse(text: &str, ty: &Type) -> Result<Value, String> {
         let text = text.trim();
         let invalid = || format!("`{text}` is not a value of type `{ty}`");
@@ -53,6 +57,18 @@ impl Value {
             },
             Type::Int => text.parse().map(Value::Int).map_err(|_| invalid()),
             Type::Real => parse_real(text).map(Value::Real).ok_or_else(invalid),
+            Type::Enum(enumeration) => enumeration
+                .variants
+                .iter()
+                .find(|variant| *variant == text)
+                .map(|variant| Value::Enum(variant.clone()))
+                .ok_or_else(|| {
+                    format!(
+                        "{}; its values are {}",
+                        invalid(),
+                        enumeration.variants.join(", ")
+                    )
+                }),
             Type::Abstract(_) | Type::Tuple(_) | Type::Error => Err(format!(
                 "a value of type `{ty}` cannot be written in a trace"
             )),
@@ -109,6 +125,7 @@ impl fmt::Display for Value {
             Value::Bool(value) => write!(f, "{value}"),
             Value::Int(value) => write!(f, "{value}"),
             Value::Real(value) => f.write_str(&format_real(value)),
+            Value::Enum(name) => f.write_str(name),
             Value::Tuple(elements) => {
                 f.write_str("(")?;
                 for (index, element) in elements.iter().enumerate() {

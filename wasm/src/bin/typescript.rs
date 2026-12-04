@@ -7,6 +7,10 @@
 //!
 //! moon runs this as `wasm:types`; the file is not checked in.
 
+use lustre_core::graph::{GraphState, PartGraph, Remembered, StateGraph, Transition};
+use lustre_core::machine::{
+    MachineInstance, MachineProperty, MachineVariable, StateMachine, VariableKind,
+};
 use lustre_core::report::*;
 use lustre_wasm::{CheckResult, DialectInfo, FeatureInfo, NodeInfo, Param, Settings};
 use ts_rs::{Config, TS};
@@ -35,6 +39,16 @@ fn main() {
         ReplayReport::decl(&config),
         VerdictReport::decl(&config),
         OutcomeReport::decl(&config),
+        MachineInstance::decl(&config),
+        VariableKind::decl(&config),
+        MachineVariable::decl(&config),
+        MachineProperty::decl(&config),
+        StateMachine::decl(&config),
+        Remembered::decl(&config),
+        GraphState::decl(&config),
+        Transition::decl(&config),
+        PartGraph::decl(&config),
+        StateGraph::decl(&config),
         Settings::decl(&config),
         Param::decl(&config),
         NodeInfo::decl(&config),

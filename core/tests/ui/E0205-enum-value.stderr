@@ -1,0 +1,8 @@
+error[E0205]: cannot define `red`: it is a value of `color`
+ --> E0205-enum-value.lus:6:3
+  |
+1 | type color = enum { red, green };
+  |                     --- declared here
+...
+6 |   red = green;
+  |   ^^^ a value of `color` cannot have an equation

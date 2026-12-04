@@ -78,6 +78,17 @@ Fibonacci
   node `Fibonacci` has no properties
 First
   node `First` has no properties
+RailroadController
+  unknown    "No crashes" at RailroadController.lus:84:3: no counterexample of up to 21 steps exists, and the property is not 20-inductive
+  stderr: warning[W0201]: local variable `signal_E` is never read
+  stderr:    --> RailroadController.lus:113:7
+  stderr:     |
+  stderr: 113 |       signal_E, signal_W: color;
+  stderr:     |       ^^^^^^^^ no equation or property uses it
+  stderr:     |
+  stderr:     = help: remove it, or rename it to `_signal_E` if it is unused on purpose
+  stderr: 
+  stderr: RailroadController.lus: 1 warning
 ReqIgnoresSecond
   valid      property at ReqIgnoresSecond.lus:20:1 (0-inductive)
 ReqSwitchInt

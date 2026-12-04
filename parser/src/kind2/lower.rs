@@ -175,8 +175,30 @@ impl Lowerer<'_> {
 
     fn types(&mut self, ctx: &TypeDefContextAll<'_>) -> Vec<ast::TypeDecl> {
         let span = ctx_span(ctx);
-        let definition = ctx.typeName().and_then(|ty| type_name(&ty));
-        idents(&ctx.IDENT_all())
+        let definition = match (ctx.typeName(), ctx.enumType()) {
+            (Some(ty), _) => type_name(&ty),
+            (None, Some(enumeration)) => Some(ast::Type {
+                kind: ast::TypeKind::Enum(idents(&enumeration.IDENT_all())),
+                span: ctx_span(&*enumeration),
+            }),
+            (None, None) => None,
+        };
+        let names = idents(&ctx.IDENT_all());
+        // Each type would declare the same values again.
+        if let (Some(ast::TypeKind::Enum(_)), [first, .., last]) =
+            (definition.as_ref().map(|ty| &ty.kind), names.as_slice())
+        {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    codes::SYNTAX_ERROR,
+                    "several types cannot share one enumeration",
+                    first.span.to(last.span),
+                )
+                .label("these types")
+                .help("declare one type with the enumeration, and use its name"),
+            );
+        }
+        names
             .into_iter()
             .map(|name| ast::TypeDecl {
                 name,

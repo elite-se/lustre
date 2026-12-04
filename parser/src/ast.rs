@@ -134,6 +134,8 @@ pub enum TypeKind {
     Real,
     /// A type declared with `type`.
     Named(String),
+    /// `enum { red, green }`: only the definition of a named type.
+    Enum(Vec<Ident>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

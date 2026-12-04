@@ -32,7 +32,7 @@ export function inputRows(
       if (edited !== undefined) return edited;
       // A constant input takes the value of the first step everywhere.
       const at = input.constant ? 0 : step;
-      return generated(input.type, `${node.name}/${input.name}/${generation}/${at}`);
+      return generated(input, `${node.name}/${input.name}/${generation}/${at}`);
     }),
   );
 }
@@ -55,12 +55,14 @@ export function signals(trace: Trace): Signal[] {
 export interface Signal {
   name: string;
   type: string;
+  variants?: string[];
   role: "input" | "output" | "local";
   values: (boolean | string | null)[];
 }
 
-function generated(type: string, seed: string): Cell {
+function generated({ type, variants }: Param, seed: string): Cell {
   const random = uniform(seed);
+  if (variants) return variants[Math.floor(random * variants.length)];
   if (type === "bool") return random < 0.5;
   if (type === "int") return String(Math.floor(random * 21) - 10);
   if (type === "real") return (Math.round(random * 400 - 200) / 20).toFixed(2);

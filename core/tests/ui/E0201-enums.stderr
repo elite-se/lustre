@@ -1,0 +1,27 @@
+error[E0201]: `<` cannot be applied to `color` and `color`
+ --> E0201-enums.lus:6:9
+  |
+6 |   a = c < green;
+  |       - ^ ----- `color`
+  |       | |
+  |       | takes two `int` or two `real` operands
+  |       `color`
+  |
+  = note: the values of an enumeration have no order
+
+error[E0201]: `=` cannot be applied to `color` and `direction`
+ --> E0201-enums.lus:7:9
+  |
+7 |   b = c = up;
+  |       - ^ -- `direction`
+  |       | |
+  |       | takes two operands of the same type
+  |       `color`
+
+error[E0201]: `int` cannot be applied to `color`
+ --> E0201-enums.lus:8:11
+  |
+8 |   i = int c;
+  |       --- ^ expected a number, found `color`
+  |       |
+  |       `int` takes a number

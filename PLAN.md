@@ -1,6 +1,6 @@
 # Lustre toolchain: plan
 
-Status: M0 to M4 done, M5 next. Last updated 2026-12-04.
+Status: M0 to M4 done, M5 in progress (enums done). Last updated 2026-12-04.
 
 ## 1. Goal
 
@@ -309,7 +309,7 @@ Worker.
 | M4 ✓ | WASM build and web app with in-browser solving. | A property is proved and a counterexample is shown, with no server. Done 2026-12-04; see section 7.7. |
 | M5 | Machine integers, enums, records, arrays, subranges. | Verdicts match Kind 2 on programs using them. |
 | M6 | Contracts and compositional verification. | Verdicts match Kind 2 on contract examples. |
-| M7 | IC3, invariant generation, more solvers, parallel engines, LSP. | To be scoped after M6. |
+| M7 | IC3, invariant generation, path compression for k-induction, more solvers, parallel engines, LSP. | To be scoped after M6. |
 
 ### 7.1 M0 results
 
@@ -537,13 +537,14 @@ The 40 example programs of the web interface at `kind.cs.uiowa.edu/app` are in
 Kind 2 user meets first.
 
 **Accepted: 32 of 40.** `STATUS.tsv` records the result for each example, and a test
-fails when it changes. The eight that are not accepted need features from later
+fails when it changes. The eight that were not accepted needed features from later
 milestones:
 
 | Example | Needs |
 |---|---|
 | `BacteriaPopulation`, `ElevatorSpec`, `StopwatchSpec` | contracts (M6) |
-| `RailroadController`, `Thermostat` | enums (M5) |
+| ~~`RailroadController`~~ | accepted since M5 (enums, `returns ()`) |
+| `Thermostat` | contracts (M6); its enums are supported since M5 |
 | `Array` | arrays (M5) |
 | `CruiseController` | imported nodes |
 | `Alur` | imported nodes; Kind 2 3.0.0 itself rejects this example |
@@ -737,6 +738,92 @@ and outputs. The run that refutes `n < limit` now shows `n` climbing to the limi
 - Cancelling a proof, and a progress display while it runs.
 - Only Chrome was tried. Firefox and Safari support the isolation headers, but were
   not run.
+
+### 7.8 M5 results so far: enumerations
+
+**Enumerations work end to end:** syntax, typechecker, interpreter, prover, reports
+and the web app. Each rule was probed in Kind 2 3.0.0 first
+(`type color = enum { red, green };`):
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| An enumeration is only the definition of a named type; written in place, it is a syntax error. | Same. The error says why and how to declare it. |
+| `=`, `<>`, `if`, `pre`, `->` work on enumeration values; `<` and `int x` are errors. | Same; the error for `<` notes that the values have no order. |
+| Two enumerations are different types, even with the same values. | Same. |
+| The values are global names: a second enumeration, a constant or a variable with the name of a value is an error. | Same (E0203). |
+| `type e = color;` for an enumeration `color` is an error: Kind 2 reads it as a second declaration of the values. | A fixed rule of the dialect, E0103, with Kind 2's reason. |
+| A node may have no outputs: `returns ()`. | Accepted; `RailroadController` needs it. |
+
+- **Prover.** An enumeration is an SMT datatype with one constructor per value
+  (`|enum.red|`), so no range constraints are needed, and a model names the value.
+  Verdicts and the counterexample agree with Kind 2 on all probes.
+- **Interpreter.** It now computes values on demand. `RailroadController` feeds an
+  output of one call into another call whose output goes back into the first: causal,
+  since no output depends on itself in the same step, but the old interpreter
+  evaluated every argument first and never ended. Each instance still advances in
+  every step. On 60 steps that reach every train mode, the outputs of
+  `train_system` agree with Kind 2's interpreter.
+- **Reports and web app.** A column or parameter of an enumeration carries its values
+  (`variants`). The trace table shows a choice of values for an input, and the
+  generated inputs draw from them. A simulation run now names its properties, in the
+  web app and in `lustre sim`.
+- **Corpus.** `crossing.lus`, a pedestrian crossing with three valid properties and a
+  40-step trace that agrees with Kind 2.
+- **Web examples: 33 of 40 accepted.** `RailroadController` is accepted. Its property
+  "No crashes" is valid for Kind 2 (k = 12), and unknown for us up to depth 20: plain
+  k-induction keeps unreachable loops of states. Kind 2 adds a simple-path
+  constraint ("path compression") to the step check, which makes k-induction
+  complete for finite state spaces like this one. Listed under M7, with IC3.
+
+### 7.9 Looking inside a proof
+
+- **Formulas** (the State machine tab next to the problems; `core/src/machine.rs`).
+  The node with every call inlined, as the prover encodes it: the calls
+  (`counter#1`), the variables, the initial states, the transition and the
+  properties, written with Lustre operators. `x` is a value in one state, `x'` its
+  value in the next; the open first value of a `pre` is an unknown (`_pre1`). These
+  are the first two positions of the prover's unrolling, so they cannot drift from it.
+- **Graph** (Show graph, in a dialog; `core/src/graph.rs`, `web/src/StateDiagram.tsx`,
+  `lustre graph`). The states that runs reach, drawn as UML state machines and found by
+  the solver from the prover's own step relation. A state is what a run remembers:
+  the operand of each `pre` and `fby` (in calls too), the inputs declared `const`, and
+  the constants without a value. At position 0 in the encoder's arbitrary mode, `pre e`
+  is a free constant (the value remembered) and `e` the value to remember next; the
+  initial mode gives the first step. The solver lists the first states, then every
+  successor of each state found, each time excluding what it found; it stops at 40
+  states. Guards: with few `bool` and enumeration inputs the solver lists the input
+  combinations, written as a minimal condition (prime conjunctions, chosen greedily);
+  numeric inputs are not sampled: the solver eliminates every other constant (`qe`)
+  and simplifies (`ctx-solver-simplify`), one combination of the few-valued inputs at a
+  time, and integer bounds are written back as `=` and `<>`. An unguarded `pre` is any
+  value in the first step, as in the prover. The graph needs a solver, so Show graph is
+  off without one. Two shapes:
+  - *Flat*: the node and its calls together.
+  - *Nested*: the node and each call as a machine of its own, inside the part that
+    makes the call: UML orthogonal regions, since a call runs in every step, in
+    lockstep with its caller. A machine inside a single state would be a call that
+    runs only in that state (Kind 2's `condact`, clocks), which the dialect does not
+    have. Each part's machine is the projection of the reachable states onto what the
+    part remembers, its guards over the part's own inputs.
+- **Caveats, shown for the nested shape.** It is an abstraction: the parts exchange
+  values within a step, so together the regions allow more runs than the node has, and
+  a part whose next state also depends on what its calls remember is named (two
+  transitions from one state whose guards overlap). An incomplete graph says so.
+- The graph was first built by running the interpreter on sampled inputs; that version
+  was replaced, since it could miss states and differed from the prover on unguarded
+  `pre`.
+- **SMT-LIB transcript** (the SMT-LIB button next to Prove; `wasm/ts/transcript.ts`).
+  Every command a proof sent to Z3, each answer as a comment with its time, one
+  section per solver session after a `(reset)`; Z3 runs the file again (tested). The
+  prover passes each session a note of what each check asks, which the transcript
+  keeps. A file generated without a solver was tried and removed: the prover drives
+  the solver and reacts to each answer, so no fixed file is the input of a proof.
+
+The Proof tab has a Solver field: Z3, the only solver in the browser for now, or
+empty (cleared with ×), which turns Prove and Show graph off. Selects open beneath
+their field. The browser remembers the open tabs, the panel sizes, the sidebar and the
+graph's shape. The graph sits in a pane that fills the dialog, starts fitted, and zooms
+(wheel, pinch, buttons) and pans (drag); double-click or the fit button fits it again.
 
 ## 8. Risks
 

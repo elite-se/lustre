@@ -1,17 +1,29 @@
 //! The interpreter: runs a node step by step, without a solver.
 //!
-//! Lustre is a dataflow language, so every expression is computed in every
-//! step, whether its value is used or not. That is what keeps the memory of
-//! `pre` and of called nodes right: a node inside an `if` branch that was not
-//! taken still advances.
+//! Like the encoder, the interpreter flattens the program: the root node and
+//! every call below it become instances, each with its own memory. Every
+//! instance advances in every step, whether its outputs are used or not. That
+//! keeps the memory of a node inside an `if` branch that was not taken right.
 //!
-//! A step has two phases. The first computes every variable; `pre e` reads
-//! what was stored in the previous step. The second evaluates the operand of
-//! every `pre` and stores it for the next step. The split is necessary:
+//! Values are computed on demand. A variable is computed when something needs
+//! it, an input of a called node when the node needs it, and an equation with
+//! several variables on the left one variable at a time. A program may
+//! therefore feed an output of a call back into the same call, as long as no
+//! output depends on itself within one step:
+//!
+//! ```lustre
+//! (mode, out) = train(choice, signal);
+//! signal = controller(out);
+//! ```
+//!
+//! A step has two phases. The first computes the variables of the root node,
+//! its assertions and its properties; `pre e` reads what was stored in the
+//! previous step. The second evaluates the operand of every `pre` in every
+//! instance and stores it for the next step. The split is necessary:
 //! `x = pre y; y = x + 1;` is a valid program, and computing the operand `y`
 //! while computing `x` would chase its own tail.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
@@ -70,8 +82,7 @@ pub struct Step {
 
 /// A running simulation of one node.
 pub struct Simulator<'a> {
-    program: Program<'a>,
-    root: Instance<'a>,
+    machine: Machine<'a>,
 }
 
 impl<'a> Simulator<'a> {
@@ -98,10 +109,25 @@ impl<'a> Simulator<'a> {
             nodes,
             global_constants: HashMap::new(),
         };
+        // A constant's value may name a value of an enumeration.
+        for variant in analysis.symbols.variants.keys() {
+            program
+                .global_constants
+                .insert(variant, Value::Enum(variant.clone()));
+        }
+
+        // The global constants, in declaration order, by an instance of no
+        // node that calls what their values call.
+        let values: Vec<&ast::Expr> = analysis
+            .program
+            .constants()
+            .filter_map(|constant| constant.value.as_ref())
+            .collect();
+        let mut machine = Machine::new(program, None, values);
         for constant in analysis.program.constants() {
             let name = constant.name.name.as_str();
             let value = match (&constant.value, constants.get(name)) {
-                (Some(expr), _) => Instance::detached().eval(&program, &Frame::default(), expr)?,
+                (Some(expr), _) => machine.eval(0, expr)?,
                 (None, Some(value)) => value.clone(),
                 (None, None) => {
                     return Err(SimError::at(
@@ -110,18 +136,18 @@ impl<'a> Simulator<'a> {
                     ));
                 }
             };
-            program.global_constants.insert(name, value);
+            machine.program.global_constants.insert(name, value);
         }
+
         Ok(Self {
-            program,
-            root: Instance::of(root),
+            machine: Machine::new(machine.program, Some(root), body_exprs(root)),
         })
     }
 
     /// Runs one step. `inputs` holds one value per input, in declaration
     /// order.
     pub fn step(&mut self, inputs: &[Value]) -> Result<Step, SimError> {
-        self.root.step(&self.program, inputs)
+        self.machine.step(inputs)
     }
 }
 
@@ -131,51 +157,87 @@ struct Program<'a> {
     global_constants: HashMap<&'a str, Value>,
 }
 
-/// One copy of a node, with its memory. Every call site has its own.
+/// One copy of a node, with its memory: the root, or the target of one call.
 struct Instance<'a> {
+    /// `None` for the instance that computes the global constants.
     node: Option<&'a ast::Node>,
-    steps_done: u64,
-    /// For each `pre` and `fby`, by its place in the source: the value its
-    /// operand had in the previous step.
-    memory: HashMap<Span, Value>,
+    /// The instance that calls this one, and the arguments of the call.
+    caller: Option<(usize, &'a [ast::Expr])>,
     /// The instance behind each call, by the place of the call.
-    calls: HashMap<Span, Instance<'a>>,
-    /// The values of the node's own constants. They never change.
-    constants: Option<HashMap<&'a str, Value>>,
-    /// The equation that defines each variable.
-    equations: HashMap<&'a str, &'a ast::Equation>,
+    calls: HashMap<Span, usize>,
+    /// For each `pre` and `fby`, by its place in the source: the value of
+    /// each component of its operand in the previous step.
+    memory: HashMap<Span, Vec<Value>>,
+    /// The values of the node's own constants, once computed. They never
+    /// change.
+    constants: HashMap<&'a str, Value>,
+    /// The equation that defines each variable, and the variable's position
+    /// on the left-hand side.
+    equations: HashMap<&'a str, (&'a ast::Equation, usize)>,
     /// The operand of every `pre` and the right-hand side of every `fby`, with
     /// the place of the operator: what phase 2 has to store.
     delayed: Vec<(Span, &'a ast::Expr)>,
+    /// The inputs and variables computed so far in this step.
+    values: HashMap<&'a str, Value>,
 }
 
-/// What is known within one step of one instance.
-#[derive(Default)]
-struct Frame<'a> {
-    inputs: HashMap<&'a str, Value>,
-    constants: HashMap<&'a str, Value>,
-    /// The variables computed so far.
-    variables: std::cell::RefCell<HashMap<&'a str, Value>>,
-    /// The result of each call made so far, so that a node runs once per step.
-    call_results: std::cell::RefCell<HashMap<Span, Value>>,
+/// Every instance of a run, and what they share.
+struct Machine<'a> {
+    program: Program<'a>,
+    /// The root comes first.
+    instances: Vec<Instance<'a>>,
+    steps_done: u64,
+    /// The variables being computed, by instance, to report a cycle instead
+    /// of overflowing the stack.
+    computing: HashSet<(usize, &'a str)>,
 }
 
-impl<'a> Instance<'a> {
-    fn of(node: &'a ast::Node) -> Self {
+/// The expressions in the body of `node`, and the values of its constants.
+fn body_exprs(node: &ast::Node) -> Vec<&ast::Expr> {
+    let items = node.body.iter().map(|item| match item {
+        ast::Item::Equation(equation) => &equation.rhs,
+        ast::Item::Assert(assert) => &assert.expr,
+        ast::Item::Property(property) => &property.expr,
+    });
+    let constants = node
+        .constants
+        .iter()
+        .filter_map(|constant| constant.value.as_ref());
+    items.chain(constants).collect()
+}
+
+impl<'a> Machine<'a> {
+    fn new(program: Program<'a>, root: Option<&'a ast::Node>, exprs: Vec<&'a ast::Expr>) -> Self {
+        let mut machine = Self {
+            program,
+            instances: Vec::new(),
+            steps_done: 0,
+            computing: HashSet::new(),
+        };
+        machine.instantiate(root, exprs, None);
+        machine
+    }
+
+    /// Adds an instance of `node` and, below it, one instance per call in
+    /// `exprs`. The program has no recursion, so this ends.
+    fn instantiate(
+        &mut self,
+        node: Option<&'a ast::Node>,
+        exprs: Vec<&'a ast::Expr>,
+        caller: Option<(usize, &'a [ast::Expr])>,
+    ) -> usize {
         let mut equations = HashMap::new();
-        let mut delayed = Vec::new();
-        for item in &node.body {
-            let expr = match item {
-                ast::Item::Equation(equation) => {
-                    for target in &equation.lhs {
-                        equations.insert(target.name.as_str(), equation);
-                    }
-                    &equation.rhs
+        for item in node.map_or(&[][..], |node| &node.body) {
+            if let ast::Item::Equation(equation) = item {
+                for (position, target) in equation.lhs.iter().enumerate() {
+                    equations.insert(target.name.as_str(), (equation, position));
                 }
-                ast::Item::Assert(assert) => &assert.expr,
-                ast::Item::Property(property) => &property.expr,
-            };
-            expr.walk(&mut |expr| match &expr.kind {
+            }
+        }
+        let mut delayed = Vec::new();
+        let mut calls = Vec::new();
+        for expr in &exprs {
+            expr.walk(&mut |expr: &'a ast::Expr| match &expr.kind {
                 ExprKind::Unary {
                     op: UnaryOp::Pre,
                     operand,
@@ -186,35 +248,37 @@ impl<'a> Instance<'a> {
                     rhs,
                     ..
                 } => delayed.push((expr.span, rhs.as_ref())),
+                ExprKind::Call { callee, args } => {
+                    calls.push((expr.span, callee.name.as_str(), args.as_slice()));
+                }
                 _ => {}
             });
         }
-        Self {
-            node: Some(node),
-            steps_done: 0,
-            memory: HashMap::new(),
+
+        let index = self.instances.len();
+        self.instances.push(Instance {
+            node,
+            caller,
             calls: HashMap::new(),
-            constants: None,
+            memory: HashMap::new(),
+            constants: HashMap::new(),
             equations,
             delayed,
+            values: HashMap::new(),
+        });
+        for (span, callee, args) in calls {
+            if let Some(&target) = self.program.nodes.get(callee) {
+                let child = self.instantiate(Some(target), body_exprs(target), Some((index, args)));
+                self.instances[index].calls.insert(span, child);
+            }
         }
+        index
     }
 
-    /// An instance without a node, to evaluate global constants.
-    fn detached() -> Self {
-        Self {
-            node: None,
-            steps_done: 0,
-            memory: HashMap::new(),
-            calls: HashMap::new(),
-            constants: None,
-            equations: HashMap::new(),
-            delayed: Vec::new(),
-        }
-    }
-
-    fn step(&mut self, program: &Program<'a>, inputs: &[Value]) -> Result<Step, SimError> {
-        let node = self.node.expect("only a node instance is stepped");
+    fn step(&mut self, inputs: &[Value]) -> Result<Step, SimError> {
+        let node = self.instances[0]
+            .node
+            .expect("only a node instance is stepped");
         if inputs.len() != node.inputs.len() {
             return Err(SimError::new(format!(
                 "node `{}` has {} inputs, and {} values were given",
@@ -223,69 +287,63 @@ impl<'a> Instance<'a> {
                 inputs.len()
             )));
         }
-
-        let mut frame = Frame {
-            inputs: node
-                .inputs
-                .iter()
-                .map(|decl| decl.name.name.as_str())
-                .zip(inputs.iter().cloned())
-                .collect(),
-            ..Frame::default()
-        };
-        if self.constants.is_none() {
-            let mut constants = HashMap::new();
-            for constant in &node.constants {
-                frame.constants = constants.clone();
-                let value = match &constant.value {
-                    Some(expr) => self.eval(program, &frame, expr)?,
-                    None => {
-                        return Err(SimError::at(
-                            format!("constant `{}` has no value", constant.name.name),
-                            constant.name.span,
-                        ));
-                    }
-                };
-                constants.insert(constant.name.name.as_str(), value);
-            }
-            self.constants = Some(constants);
+        for instance in &mut self.instances {
+            instance.values.clear();
         }
-        frame.constants = self.constants.clone().unwrap_or_default();
+        self.instances[0].values = node
+            .inputs
+            .iter()
+            .map(|decl| decl.name.name.as_str())
+            .zip(inputs.iter().cloned())
+            .collect();
 
-        // Phase 1: every equation, assertion and property.
+        // Phase 1: the variables, assertions and properties of the root.
         let mut properties = Vec::new();
         let mut failed_assertions = Vec::new();
         for item in &node.body {
             match item {
-                ast::Item::Equation(equation) => self.define(program, &frame, equation)?,
+                ast::Item::Equation(equation) => {
+                    for target in &equation.lhs {
+                        self.variable(0, &target.name, target.span)?;
+                    }
+                }
                 ast::Item::Assert(assert) => {
-                    if self.eval(program, &frame, &assert.expr)? == Value::Bool(false) {
+                    if self.eval(0, &assert.expr)? == Value::Bool(false) {
                         failed_assertions.push(assert.span);
                     }
                 }
                 ast::Item::Property(property) => {
-                    properties.push((property.span, self.eval(program, &frame, &property.expr)?));
+                    properties.push((property.span, self.eval(0, &property.expr)?));
                 }
             }
         }
-        let outputs = node
-            .outputs
-            .iter()
-            .map(|decl| self.variable(program, &frame, &decl.name.name, decl.name.span))
-            .collect::<Result<_, _>>()?;
-        let locals = node
-            .locals
-            .iter()
-            .map(|decl| self.variable(program, &frame, &decl.name.name, decl.name.span))
-            .collect::<Result<_, _>>()?;
+        let mut read = |decls: &'a [ast::VarDecl]| {
+            decls
+                .iter()
+                .map(|decl| self.variable(0, &decl.name.name, decl.name.span))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let outputs = read(&node.outputs)?;
+        let locals = read(&node.locals)?;
 
-        // Phase 2: what `pre` and `fby` will read in the next step.
-        let mut next_memory = HashMap::with_capacity(self.delayed.len());
-        for index in 0..self.delayed.len() {
-            let (place, operand) = self.delayed[index];
-            next_memory.insert(place, self.eval(program, &frame, operand)?);
+        // Phase 2: what `pre` and `fby` will read in the next step, in every
+        // instance. Nothing is stored before everything is computed, since
+        // computing one operand may read the memory of another instance.
+        let mut next_memory = Vec::with_capacity(self.instances.len());
+        for index in 0..self.instances.len() {
+            let mut memory = HashMap::with_capacity(self.instances[index].delayed.len());
+            for delayed in 0..self.instances[index].delayed.len() {
+                let (place, operand) = self.instances[index].delayed[delayed];
+                let components = (0..self.width(operand))
+                    .map(|component| self.component(index, operand, component))
+                    .collect::<Result<_, _>>()?;
+                memory.insert(place, components);
+            }
+            next_memory.push(memory);
         }
-        self.memory = next_memory;
+        for (instance, memory) in self.instances.iter_mut().zip(next_memory) {
+            instance.memory = memory;
+        }
         self.steps_done += 1;
 
         Ok(Step {
@@ -296,97 +354,158 @@ impl<'a> Instance<'a> {
         })
     }
 
-    /// Computes the variables that `equation` defines, unless they are known.
-    fn define(
-        &mut self,
-        program: &Program<'a>,
-        frame: &Frame<'a>,
-        equation: &'a ast::Equation,
-    ) -> Result<(), SimError> {
-        let known = |name: &ast::Ident| frame.variables.borrow().contains_key(name.name.as_str());
-        if equation.lhs.iter().all(known) {
-            return Ok(());
+    /// The value of `name` in instance `index`, computed if it is not known
+    /// yet.
+    fn variable(&mut self, index: usize, name: &str, span: Span) -> Result<Value, SimError> {
+        let instance = &self.instances[index];
+        if let Some(value) = instance
+            .values
+            .get(name)
+            .or_else(|| instance.constants.get(name))
+        {
+            return Ok(value.clone());
         }
-        let value = self.eval(program, frame, &equation.rhs)?;
-        let mut variables = frame.variables.borrow_mut();
-        match (equation.lhs.as_slice(), value) {
-            ([only], value) => {
-                variables.insert(only.name.as_str(), value);
-            }
-            (targets, Value::Tuple(values)) if targets.len() == values.len() => {
-                for (target, value) in targets.iter().zip(values) {
-                    variables.insert(target.name.as_str(), value);
-                }
-            }
-            (targets, _) => {
-                for target in targets {
-                    variables.insert(target.name.as_str(), Value::Nil);
-                }
-            }
+        let Some(node) = instance.node else {
+            return self.global(name, span);
+        };
+
+        // An input of a called node: the argument, computed in the caller.
+        if let Some(position) = node.inputs.iter().position(|decl| decl.name.name == name) {
+            let key = node.inputs[position].name.name.as_str();
+            let Some((caller, args)) = instance.caller else {
+                return Err(SimError::at(format!("input `{name}` has no value"), span));
+            };
+            let value = self.eval(caller, &args[position])?;
+            self.instances[index].values.insert(key, value.clone());
+            return Ok(value);
         }
-        Ok(())
+
+        if let Some(constant) = node
+            .constants
+            .iter()
+            .find(|constant| constant.name.name == name)
+        {
+            let Some(expr) = &constant.value else {
+                return Err(SimError::at(
+                    format!("constant `{name}` has no value"),
+                    constant.name.span,
+                ));
+            };
+            let value = self.eval(index, expr)?;
+            let key = constant.name.name.as_str();
+            self.instances[index].constants.insert(key, value.clone());
+            return Ok(value);
+        }
+
+        let Some(&(equation, position)) = instance.equations.get(name) else {
+            return self.global(name, span);
+        };
+        let key = equation.lhs[position].name.as_str();
+        if !self.computing.insert((index, key)) {
+            return Err(SimError::at(
+                format!("`{name}` depends on itself within one step"),
+                span,
+            ));
+        }
+        let value = self.component(index, &equation.rhs, position);
+        self.computing.remove(&(index, key));
+        let value = value?;
+        self.instances[index].values.insert(key, value.clone());
+        Ok(value)
     }
 
-    fn variable(
-        &mut self,
-        program: &Program<'a>,
-        frame: &Frame<'a>,
-        name: &str,
-        span: Span,
-    ) -> Result<Value, SimError> {
-        if let Some(value) = frame.inputs.get(name).or_else(|| frame.constants.get(name)) {
-            return Ok(value.clone());
-        }
-        if let Some(value) = frame.variables.borrow().get(name) {
-            return Ok(value.clone());
-        }
-        let equation = self.equations.get(name).copied();
-        if let Some(equation) = equation {
-            self.define(program, frame, equation)?;
-            if let Some(value) = frame.variables.borrow().get(name) {
-                return Ok(value.clone());
-            }
-        }
-        program
+    fn global(&self, name: &str, span: Span) -> Result<Value, SimError> {
+        self.program
             .global_constants
             .get(name)
             .cloned()
             .ok_or_else(|| SimError::at(format!("`{name}` has no value"), span))
     }
 
-    fn eval(
+    /// The value of `expr`: a tuple if it has several components.
+    fn eval(&mut self, index: usize, expr: &'a ast::Expr) -> Result<Value, SimError> {
+        match self.width(expr) {
+            1 => self.component(index, expr, 0),
+            width => Ok(Value::Tuple(
+                (0..width)
+                    .map(|component| self.component(index, expr, component))
+                    .collect::<Result<_, _>>()?,
+            )),
+        }
+    }
+
+    /// How many values `expr` has: more than one for a tuple or a call of a
+    /// node with several outputs.
+    fn width(&self, expr: &ast::Expr) -> usize {
+        match &expr.kind {
+            ExprKind::Tuple(elements) => elements.iter().map(|element| self.width(element)).sum(),
+            ExprKind::Call { callee, .. } => self
+                .program
+                .nodes
+                .get(callee.name.as_str())
+                .map_or(1, |node| node.outputs.len()),
+            ExprKind::If { then_branch, .. } => self.width(then_branch),
+            ExprKind::Unary {
+                op: UnaryOp::Pre,
+                operand,
+                ..
+            } => self.width(operand),
+            ExprKind::Binary {
+                op: BinaryOp::Arrow | BinaryOp::Fby,
+                lhs,
+                ..
+            } => self.width(lhs),
+            _ => 1,
+        }
+    }
+
+    /// The value of component `component` of `expr`, counted from 0. Only the
+    /// parts that this component needs are computed.
+    fn component(
         &mut self,
-        program: &Program<'a>,
-        frame: &Frame<'a>,
+        index: usize,
         expr: &'a ast::Expr,
+        component: usize,
     ) -> Result<Value, SimError> {
         let first_step = self.steps_done == 0;
+        let remembered = |machine: &Self| {
+            machine.instances[index]
+                .memory
+                .get(&expr.span)
+                .and_then(|values| values.get(component))
+                .cloned()
+                .unwrap_or(Value::Nil)
+        };
         Ok(match &expr.kind {
             ExprKind::Bool(value) => Value::Bool(*value),
             ExprKind::Int(text) => Value::Int(text.parse().map_err(|_| bad_literal(expr))?),
             ExprKind::Real(text) => Value::Real(parse_real(text).ok_or_else(|| bad_literal(expr))?),
             ExprKind::Error => Value::Nil,
-            ExprKind::Name(name) => self.variable(program, frame, name, expr.span)?,
-            ExprKind::Tuple(elements) => Value::Tuple(
-                elements
-                    .iter()
-                    .map(|element| self.eval(program, frame, element))
-                    .collect::<Result<_, _>>()?,
-            ),
+            ExprKind::Name(name) => self.variable(index, name, expr.span)?,
+            ExprKind::Tuple(elements) => {
+                let mut offset = 0;
+                for element in elements {
+                    let width = self.width(element);
+                    if component < offset + width {
+                        return self.component(index, element, component - offset);
+                    }
+                    offset += width;
+                }
+                Value::Nil
+            }
             ExprKind::Unary {
                 op: UnaryOp::Pre, ..
-            } => self.memory.get(&expr.span).cloned().unwrap_or(Value::Nil),
-            ExprKind::Unary { op, operand, .. } => unary(*op, self.eval(program, frame, operand)?),
+            } => remembered(self),
+            ExprKind::Unary { op, operand, .. } => unary(*op, self.eval(index, operand)?),
             ExprKind::Binary {
                 op: BinaryOp::Fby,
                 lhs,
                 ..
             } => {
-                let first = self.eval(program, frame, lhs)?;
                 if first_step {
-                    first
+                    self.component(index, lhs, component)?
                 } else {
-                    self.memory.get(&expr.span).cloned().unwrap_or(Value::Nil)
+                    remembered(self)
                 }
             }
             ExprKind::Binary {
@@ -394,62 +513,35 @@ impl<'a> Instance<'a> {
                 lhs,
                 rhs,
                 ..
-            } => {
-                // Both sides run in every step; only the choice differs.
-                let first = self.eval(program, frame, lhs)?;
-                let later = self.eval(program, frame, rhs)?;
-                if first_step { first } else { later }
-            }
+            } => self.component(index, if first_step { lhs } else { rhs }, component)?,
             ExprKind::Binary {
                 op,
                 op_span,
                 lhs,
                 rhs,
             } => {
-                let left = self.eval(program, frame, lhs)?;
-                let right = self.eval(program, frame, rhs)?;
+                let left = self.eval(index, lhs)?;
+                let right = self.eval(index, rhs)?;
                 binary(*op, left, right).map_err(|message| SimError::at(message, *op_span))?
             }
             ExprKind::If {
                 condition,
                 then_branch,
                 else_branch,
-            } => {
-                let condition = self.eval(program, frame, condition)?;
-                let then_value = self.eval(program, frame, then_branch)?;
-                let else_value = self.eval(program, frame, else_branch)?;
-                match condition {
-                    Value::Bool(true) => then_value,
-                    Value::Bool(false) => else_value,
-                    _ => Value::Nil,
-                }
-            }
-            ExprKind::Call { callee, args } => {
-                if let Some(value) = frame.call_results.borrow().get(&expr.span) {
-                    return Ok(value.clone());
-                }
-                let arguments: Vec<Value> = args
-                    .iter()
-                    .map(|arg| self.eval(program, frame, arg))
-                    .collect::<Result<_, _>>()?;
-                let node = *program.nodes.get(callee.name.as_str()).ok_or_else(|| {
+            } => match self.eval(index, condition)? {
+                Value::Bool(true) => self.component(index, then_branch, component)?,
+                Value::Bool(false) => self.component(index, else_branch, component)?,
+                _ => Value::Nil,
+            },
+            ExprKind::Call { callee, .. } => {
+                let child = *self.instances[index].calls.get(&expr.span).ok_or_else(|| {
                     SimError::at(format!("unknown node `{}`", callee.name), callee.span)
                 })?;
-                let instance = self
-                    .calls
-                    .entry(expr.span)
-                    .or_insert_with(|| Instance::of(node));
-                let mut outputs = instance.step(program, &arguments)?.outputs;
-                let value = if outputs.len() == 1 {
-                    outputs.remove(0)
-                } else {
-                    Value::Tuple(outputs)
-                };
-                frame
-                    .call_results
-                    .borrow_mut()
-                    .insert(expr.span, value.clone());
-                value
+                let node = self.instances[child]
+                    .node
+                    .expect("a call has a node instance");
+                let output = &node.outputs[component].name;
+                self.variable(child, &output.name, output.span)?
             }
         })
     }

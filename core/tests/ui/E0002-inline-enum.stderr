@@ -1,0 +1,8 @@
+error[E0002]: expected a type, found `enum`
+ --> E0002-inline-enum.lus:1:11
+  |
+1 | node n(x: enum { red, green }) returns (y: bool);
+  |           ^^^^ expected a type
+  |
+  = note: an enumeration can only be the definition of a named type
+  = help: declare it with `type name = enum { ... };`, and write `name` here

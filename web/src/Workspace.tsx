@@ -1,29 +1,41 @@
-import { Info, Loader2, Play } from "lucide-react";
+import { Info, Loader2, Play, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { useDefaultLayout } from "react-resizable-panels";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 
 import { Editor, type EditorHandle } from "./Editor";
 import {
   check,
   loadSolver,
   prove,
+  recordSessions,
   simulate,
   type CheckResult,
   type Outcome,
+  type Recording,
   type Place,
   type Settings,
 } from "./engine";
 import { editKey, inputRows, toCsv, type Cell, type Edits } from "./inputs";
 import { Empty, ErrorMessage, ProblemsPanel, ProofPanel, SimulationPanel } from "./Panels";
 import type { Session } from "./sessions";
+import { TranscriptDialog, type Transcript } from "./TranscriptDialog";
+import { StateMachinePanel } from "./StateMachine";
+import { useStored } from "./stored";
 
 export type SolverState =
   | { status: "loading" }
@@ -31,6 +43,20 @@ export type SolverState =
   | { status: "failed"; message: string };
 
 type Tab = "simulation" | "proof";
+type BottomTab = "problems" | "machine";
+
+/** The solvers that can run in the page. */
+type SolverName = "z3";
+const solverKey = "lustre.solver";
+
+/** Z3 unless the user cleared the field; an empty string stores that. */
+function savedSolver(): SolverName | null {
+  try {
+    return localStorage.getItem(solverKey) === "" ? null : "z3";
+  } catch {
+    return "z3";
+  }
+}
 
 interface Props {
   session: Session;
@@ -48,11 +74,20 @@ export function Workspace({ session, ready, solver, onSourceChange }: Props) {
   const editor = useRef<EditorHandle>(null);
   const [source, setSource] = useState(session.source);
   const [checked, setChecked] = useState<{ source: string; result: CheckResult } | null>(null);
-  const [tab, setTab] = useState<Tab>("simulation");
+  // Which tabs are open and how large the panels are, as the user left them.
+  const [tab, setTab] = useStored<Tab>("tab", "simulation", ["simulation", "proof"]);
+  const [bottomTab, setBottomTab] = useStored<BottomTab>("bottomTab", "problems", [
+    "problems",
+    "machine",
+  ]);
+  const sides = useDefaultLayout({ id: "lustre.sides", panelIds: ["source", "run"] });
+  const stack = useDefaultLayout({ id: "lustre.stack", panelIds: ["editor", "problems"] });
+  const [chosenSolver, setChosenSolver] = useState<SolverName | null>(savedSolver);
 
   const [proving, setProving] = useState(false);
   const [outcomes, setOutcomes] = useState<Outcome[] | null>(null);
   const [proofError, setProofError] = useState<string | null>(null);
+  const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [maxDepth, setMaxDepth] = useState(20);
 
   const [simNode, setSimNode] = useState("");
@@ -111,24 +146,49 @@ export function Workspace({ session, ready, solver, onSourceChange }: Props) {
     setProving(true);
     setProofError(null);
     setOutcomes(null);
+    setTranscript(null);
+    let recording: Recording | null = null;
     try {
-      const openSession = await loadSolver();
-      setOutcomes(await prove(source, openSession, { settings, maxDepth }));
+      recording = recordSessions(await loadSolver(), "Z3");
+      setOutcomes(await prove(source, recording.open, { settings, maxDepth }));
     } catch (error) {
       setProofError(String(error));
     } finally {
       setProving(false);
+      // Also after a failure: the transcript shows how far the solver got.
+      if (recording) {
+        setTranscript({ solver: "Z3", nodes: result?.provable ?? [], text: recording.text() });
+      }
     }
   }
 
-  const status = !ready ? "loading" : errors > 0 ? "errors" : "clean";
-  const canProve = usable && solver.status === "ready" && !proving;
+  const canProve = usable && chosenSolver === "z3" && solver.status === "ready" && !proving;
+  const nodeNames = result?.nodes.map((candidate) => candidate.name) ?? [];
+  const firstToProve = result?.provable[0] ?? result?.rootNodes[0] ?? nodeNames[0] ?? "";
+
+  function chooseSolver(value: SolverName | null) {
+    setChosenSolver(value);
+    try {
+      localStorage.setItem(solverKey, value ?? "");
+    } catch {
+      // Without storage the choice lasts for this page only.
+    }
+  }
 
   return (
-    <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
-      <ResizablePanel defaultSize="55%" minSize="25%">
-        <ResizablePanelGroup orientation="vertical">
-          <ResizablePanel defaultSize="72%" minSize="20%">
+    <ResizablePanelGroup
+      orientation="horizontal"
+      className="min-h-0 flex-1"
+      defaultLayout={sides.defaultLayout}
+      onLayoutChanged={sides.onLayoutChanged}
+    >
+      <ResizablePanel id="source" defaultSize="55%" minSize="25%">
+        <ResizablePanelGroup
+          orientation="vertical"
+          defaultLayout={stack.defaultLayout}
+          onLayoutChanged={stack.onLayoutChanged}
+        >
+          <ResizablePanel id="editor" defaultSize="72%" minSize="20%">
             <Editor
               ref={editor}
               initial={session.source}
@@ -142,43 +202,56 @@ export function Workspace({ session, ready, solver, onSourceChange }: Props) {
             />
           </ResizablePanel>
           <ResizableHandle withHandle />
-          <ResizablePanel defaultSize="28%" minSize="10%">
-            <section aria-label="problems" className="flex h-full flex-col">
-              <h2 className="flex items-center gap-2 border-b px-4 py-1.5 text-sm font-medium">
-                Problems
-                <Badge variant={errors > 0 ? "destructive" : "secondary"}>
-                  {result?.diagnostics.length ?? 0}
-                </Badge>
-                <span className="flex-1" />
-                <span
-                  data-status={status}
-                  className={cn(
-                    "font-normal",
-                    status === "errors" ? "text-destructive" : "text-muted-foreground",
-                  )}
-                >
-                  {status === "loading"
-                    ? "Loading…"
-                    : status === "errors"
-                      ? `${errors} error${errors === 1 ? "" : "s"}`
-                      : "No errors"}
-                </span>
-              </h2>
-              <div className="min-h-0 flex-1 overflow-auto px-4 py-2">
-                {result && (
-                  <ProblemsPanel
-                    diagnostics={result.diagnostics}
-                    reveal={reveal}
-                    apply={(fix) => editor.current?.apply(fix)}
-                  />
-                )}
+          <ResizablePanel id="problems" defaultSize="28%" minSize="10%">
+            <Tabs
+              value={bottomTab}
+              onValueChange={(value) => setBottomTab(value as BottomTab)}
+              className="flex h-full flex-col gap-0"
+              aria-label="problems"
+            >
+              <div className="flex items-center gap-2 border-b pr-4 pl-2">
+                <TabsList variant="line" className="justify-start">
+                  <TabsTrigger value="problems">
+                    Problems
+                    <Badge variant={errors > 0 ? "destructive" : "secondary"}>
+                      {result?.diagnostics.length ?? 0}
+                    </Badge>
+                  </TabsTrigger>
+                  <TabsTrigger value="machine" data-action="state-machine">
+                    State machine
+                  </TabsTrigger>
+                </TabsList>
               </div>
-            </section>
+              <div className="min-h-0 flex-1 overflow-auto px-4 py-2">
+                <TabsContent value="problems">
+                  {result && (
+                    <ProblemsPanel
+                      diagnostics={result.diagnostics}
+                      reveal={reveal}
+                      apply={(fix) => editor.current?.apply(fix)}
+                    />
+                  )}
+                </TabsContent>
+                <TabsContent value="machine">
+                  {checked && usable && bottomTab === "machine" ? (
+                    <StateMachinePanel
+                      source={checked.source}
+                      settings={settings}
+                      nodes={nodeNames}
+                      initialNode={firstToProve}
+                      canSolve={chosenSolver !== null && solver.status !== "failed"}
+                    />
+                  ) : (
+                    <Empty>Fix the errors to see the state machine.</Empty>
+                  )}
+                </TabsContent>
+              </div>
+            </Tabs>
           </ResizablePanel>
         </ResizablePanelGroup>
       </ResizablePanel>
       <ResizableHandle withHandle />
-      <ResizablePanel defaultSize="45%" minSize="25%">
+      <ResizablePanel id="run" defaultSize="45%" minSize="25%">
         <Tabs
           value={tab}
           onValueChange={(value) => setTab(value as Tab)}
@@ -213,6 +286,33 @@ export function Workspace({ session, ready, solver, onSourceChange }: Props) {
             <TabsContent value="proof" className="space-y-4">
               <div className="flex flex-wrap items-end gap-3">
                 <div className="grid gap-1.5">
+                  <Label htmlFor="solver">Solver</Label>
+                  <div className="relative">
+                    <Select
+                      value={chosenSolver ?? ""}
+                      onValueChange={(value) => chooseSolver(value as SolverName)}
+                    >
+                      <SelectTrigger id="solver" className="w-36" data-action="solver">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="z3">Z3</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {chosenSolver && (
+                      <button
+                        type="button"
+                        aria-label="clear the solver"
+                        data-action="clear-solver"
+                        onClick={() => chooseSolver(null)}
+                        className="absolute top-1/2 right-8 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="grid gap-1.5">
                   <div className="flex items-center gap-1">
                     <Label htmlFor="depth">Max depth</Label>
                     <Tooltip>
@@ -243,25 +343,40 @@ export function Workspace({ session, ready, solver, onSourceChange }: Props) {
                   />
                 </div>
                 <Button onClick={runProof} disabled={!canProve} data-action="prove">
-                  {solver.status === "loading" || proving ? (
+                  {chosenSolver === "z3" && (solver.status === "loading" || proving) ? (
                     <Loader2 className="animate-spin" />
                   ) : (
                     <Play />
                   )}
-                  {solver.status === "loading" ? "Loading Z3" : proving ? "Proving" : "Prove"}
+                  {chosenSolver === "z3" && solver.status === "loading"
+                    ? "Loading Z3"
+                    : proving
+                      ? "Proving"
+                      : "Prove"}
                 </Button>
+                <TranscriptDialog transcript={transcript} />
                 {!usable && result && (
                   <span className="pb-2 text-sm text-muted-foreground">
                     Fix the errors to prove.
                   </span>
                 )}
               </div>
-              {solver.status === "failed" && <ErrorMessage>{solver.message}</ErrorMessage>}
+              {chosenSolver === "z3" && solver.status === "failed" && (
+                <ErrorMessage>{solver.message}</ErrorMessage>
+              )}
               {proofError && <ErrorMessage>{proofError}</ErrorMessage>}
               {outcomes && <ProofPanel outcomes={outcomes} reveal={reveal} />}
-              {!proving && !outcomes && !proofError && solver.status !== "failed" && (
-                <Empty>Prove checks every property with Z3, in this browser.</Empty>
-              )}
+              {chosenSolver === null && <Empty>Choose a solver to prove.</Empty>}
+              {chosenSolver === "z3" &&
+                !proving &&
+                !outcomes &&
+                !proofError &&
+                solver.status !== "failed" && (
+                  <Empty>
+                    Prove checks every property with Z3, in this browser. Afterwards, SMT-LIB shows
+                    what the prover sent to Z3 and what Z3 answered.
+                  </Empty>
+                )}
             </TabsContent>
           </div>
         </Tabs>

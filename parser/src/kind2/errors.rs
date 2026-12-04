@@ -270,6 +270,11 @@ fn syntax_error(
                 found_span,
             )
             .label(format!("expected {expected}"));
+            if found_span.text(source) == "enum" && expected == "a type" {
+                return diagnostic
+                    .note("an enumeration can only be the definition of a named type")
+                    .help("declare it with `type name = enum { ... };`, and write `name` here");
+            }
             match misspelled_keyword(found_span.text(source), expected_names) {
                 Some(keyword) => diagnostic.suggest(
                     format!("there is a keyword `{keyword}` with a similar name"),

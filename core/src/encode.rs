@@ -19,8 +19,8 @@ use std::collections::{HashMap, HashSet};
 
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
 
-use crate::smt::{Sort, Term};
-use crate::types::Type;
+use crate::smt::{Sort, Term, variant_symbol};
+use crate::types::{Enum, Type};
 use crate::value::parse_real;
 use crate::{Analysis, Span};
 
@@ -47,6 +47,13 @@ pub(crate) struct Property<'a> {
     /// The instance that the property belongs to; 0 is the root.
     pub instance: usize,
     expr: &'a ast::Expr,
+}
+
+/// A `pre` or `fby` of an instance, and the operand whose value it keeps.
+pub(crate) struct Delayed<'a> {
+    pub instance: usize,
+    pub expr: &'a ast::Expr,
+    pub operand: &'a ast::Expr,
 }
 
 /// Names in the program paired with their names in the solver.
@@ -138,6 +145,51 @@ impl<'a> System<'a> {
         index
     }
 
+    /// Every instance with its path and node; the root comes first.
+    pub(crate) fn instances(&self) -> impl Iterator<Item = (&str, &'a ast::Node)> {
+        self.instances
+            .iter()
+            .map(|instance| (instance.path.as_str(), instance.node))
+    }
+
+    /// Every `pre` and `fby` in the equations and assertions of every
+    /// instance, with its operand: what a run remembers from one step to the
+    /// next. Properties are left out; they do not change what a run does.
+    pub(crate) fn delayed(&self) -> Vec<Delayed<'a>> {
+        let mut delayed = Vec::new();
+        for (instance, each) in self.instances.iter().enumerate() {
+            let mut collect = |expr: &'a ast::Expr| match &expr.kind {
+                ExprKind::Unary {
+                    op: UnaryOp::Pre,
+                    operand,
+                    ..
+                } => delayed.push(Delayed {
+                    instance,
+                    expr,
+                    operand,
+                }),
+                ExprKind::Binary {
+                    op: BinaryOp::Fby,
+                    rhs,
+                    ..
+                } => delayed.push(Delayed {
+                    instance,
+                    expr,
+                    operand: rhs,
+                }),
+                _ => {}
+            };
+            for item in &each.node.body {
+                match item {
+                    ast::Item::Equation(equation) => equation.rhs.walk(&mut collect),
+                    ast::Item::Assert(assert) => assert.expr.walk(&mut collect),
+                    ast::Item::Property(_) => {}
+                }
+            }
+        }
+        delayed
+    }
+
     /// Where the instance of a property sits, as a chain of calls from the
     /// root: `top/counter@120`. `None` for the root itself.
     pub(crate) fn path_of(&self, property: &Property<'_>) -> Option<&str> {
@@ -155,6 +207,17 @@ impl<'a> System<'a> {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The enumerations of the program, each of which is a solver datatype.
+    pub(crate) fn enums(&self) -> Vec<&Enum> {
+        let mut enums: Vec<&Enum> = Vec::new();
+        for enumeration in self.analysis.symbols.variants.values() {
+            if !enums.iter().any(|known| known.name == enumeration.name) {
+                enums.push(enumeration);
+            }
+        }
+        enums
     }
 
     /// The global constants without a value: one solver constant each, the
@@ -201,12 +264,13 @@ impl<'a> System<'a> {
     }
 }
 
-fn sort_of(ty: &Type) -> Option<Sort> {
+pub(crate) fn sort_of(ty: &Type) -> Option<Sort> {
     Some(match ty {
         Type::Bool => Sort::Bool,
         Type::Int => Sort::Int,
         Type::Real => Sort::Real,
         Type::Abstract(name) => Sort::Uninterpreted(name.clone()),
+        Type::Enum(enumeration) => Sort::Enum(enumeration.name.clone()),
         Type::Tuple(_) | Type::Error => return None,
     })
 }
@@ -338,7 +402,14 @@ impl<'a> Unrolling<'a> {
     }
 
     /// The value of `expr` at position `k`, one term per component.
-    fn term(&mut self, index: usize, expr: &'a ast::Expr, k: usize) -> Result<Vec<Term>, String> {
+    /// The value of `expr` in instance `index` at position `k`: one term per
+    /// component.
+    pub(crate) fn term(
+        &mut self,
+        index: usize,
+        expr: &'a ast::Expr,
+        k: usize,
+    ) -> Result<Vec<Term>, String> {
         let system = self.system;
         let instance = &system.instances[index];
         let one = |term: Term| Ok(vec![term]);
@@ -374,6 +445,9 @@ impl<'a> Unrolling<'a> {
                         value: Some(value), ..
                     }) => self.term(index, value, k),
                     Some(_) => one(Term::var(format!("const.{name}"))),
+                    None if system.analysis.symbols.variants.contains_key(name) => {
+                        one(Term::var(variant_symbol(name)))
+                    }
                     None => Err(format!("`{name}` is not declared")),
                 }
             }
@@ -497,7 +571,7 @@ impl<'a> Unrolling<'a> {
     }
 
     /// The sort of each component of `expr`.
-    fn sorts(&self, index: usize, expr: &ast::Expr) -> Result<Vec<Sort>, String> {
+    pub(crate) fn sorts(&self, index: usize, expr: &ast::Expr) -> Result<Vec<Sort>, String> {
         let system = self.system;
         let instance = &system.instances[index];
         Ok(match &expr.kind {
@@ -506,7 +580,11 @@ impl<'a> Unrolling<'a> {
             ExprKind::Real(_) => vec![Sort::Real],
             ExprKind::Error => return Err("the program has errors".to_owned()),
             ExprKind::Name(name) => {
-                let sort = system.variable_type(instance, name).and_then(sort_of);
+                let variant = system.analysis.symbols.variants.get(name);
+                let sort = system
+                    .variable_type(instance, name)
+                    .and_then(sort_of)
+                    .or_else(|| variant.map(|enumeration| Sort::Enum(enumeration.name.clone())));
                 vec![
                     sort.ok_or_else(|| {
                         format!("`{name}` has a type that the prover cannot handle")

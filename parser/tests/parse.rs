@@ -279,6 +279,37 @@ tel
     assert_eq!(clamp.body.len(), 3);
 }
 
+/// Checked against Kind 2 3.0.0: an enumeration is the definition of a named
+/// type, never a type written in place.
+#[test]
+fn enumerations_define_named_types() {
+    let parsed = parse_ok("type color = enum { red, amber, green };");
+    let Declaration::Type(ty) = &parsed.program.declarations[0] else {
+        panic!("expected a type declaration");
+    };
+    let Some(TypeKind::Enum(variants)) = ty.definition.as_ref().map(|ty| &ty.kind) else {
+        panic!("expected an enumeration, got {:?}", ty.definition);
+    };
+    let variants: Vec<&str> = variants.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(variants, ["red", "amber", "green"]);
+
+    assert_eq!(
+        messages("node n(x: enum { red, green }) returns (y: bool); let y = true; tel"),
+        ["expected a type, found `enum`"]
+    );
+    assert_eq!(
+        messages("type a, b = enum { on, off };"),
+        ["several types cannot share one enumeration"]
+    );
+}
+
+/// Kind 2 accepts a node without outputs; its properties are its purpose.
+#[test]
+fn a_node_may_have_no_outputs() {
+    let parsed = parse_ok("node watch(a: int) returns (); let check a > 0; tel");
+    assert_eq!(signature(nodes(&parsed.program)[0])[1], Vec::<&str>::new());
+}
+
 #[test]
 fn comments_are_skipped() {
     let source = "\
@@ -469,8 +500,8 @@ fn real_literals_are_those_of_kind2() {
 #[test]
 fn expectations_come_from_the_place_of_the_error() {
     assert_eq!(
-        messages("node n(a: int) returns (); let tel"),
-        ["expected `const` or an identifier, found `)`"]
+        messages("node n(a: int) returns (x: int); var ; let x = a; tel"),
+        ["expected `const` or an identifier, found `;`"]
     );
 }
 

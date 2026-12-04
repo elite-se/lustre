@@ -7,6 +7,7 @@ const keywords = new Set([
   "var",
   "const",
   "type",
+  "enum",
   "let",
   "tel",
   "include",

@@ -15,6 +15,7 @@ use ts_rs::TS;
 
 use crate::prove::{Outcome, Replay, Verdict};
 use crate::trace::{Role, Run, Trace};
+use crate::types::Type;
 use crate::value::Value;
 use crate::{Diagnostic, Severity, Span};
 
@@ -184,6 +185,10 @@ pub struct ColumnReport {
     #[serde(rename = "type")]
     #[cfg_attr(feature = "typescript", ts(rename = "type"))]
     pub ty: String,
+    /// For an enumeration, its values in declaration order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub variants: Option<Vec<String>>,
     pub role: RoleReport,
 }
 
@@ -204,6 +209,7 @@ impl From<&Trace> for TraceReport {
                 .map(|column| ColumnReport {
                     name: column.name.clone(),
                     ty: column.ty.to_string(),
+                    variants: variants(&column.ty),
                     role: match column.role {
                         Role::Input => RoleReport::Input,
                         Role::Output => RoleReport::Output,
@@ -225,6 +231,8 @@ impl From<&Trace> for TraceReport {
 #[serde(rename_all = "camelCase")]
 pub struct PropertyRunReport {
     pub place: Place,
+    /// The name the property is given in the source, if any.
+    pub name: Option<String>,
     /// The first step in which the property was false.
     pub violated_at: Option<usize>,
     /// The first step in which the property had no value.
@@ -258,6 +266,7 @@ impl RunReport {
                 .iter()
                 .map(|property| PropertyRunReport {
                     place: Place::of(property.span, source),
+                    name: property.name.clone(),
                     violated_at: property.violated_at,
                     undefined_at: property.undefined_at,
                 })
@@ -351,5 +360,13 @@ impl OutcomeReport {
             instance: outcome.instance.clone(),
             verdict,
         }
+    }
+}
+
+/// The values of `ty`, if it is an enumeration.
+pub fn variants(ty: &Type) -> Option<Vec<String>> {
+    match ty {
+        Type::Enum(enumeration) => Some(enumeration.variants.clone()),
+        _ => None,
     }
 }

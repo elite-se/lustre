@@ -1,0 +1,9 @@
+type color = enum { red, amber, green };
+type direction = enum { up, down };
+
+node n(c: color; d: direction) returns (a, b: bool; i: int);
+let
+  a = c < green;
+  b = c = up;
+  i = int c;
+tel

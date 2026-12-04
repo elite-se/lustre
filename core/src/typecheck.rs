@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
 
-use crate::types::Type;
+use crate::types::{Enum, Type};
 use crate::{Diagnostic, Span, codes};
 
 /// What later stages need to know about a node, beyond its syntax.
@@ -44,6 +44,8 @@ pub struct Symbols {
     pub constants: BTreeMap<String, Type>,
     /// The type of every variable and local constant, per node.
     pub variables: BTreeMap<String, BTreeMap<String, Type>>,
+    /// Each value of an enumeration and the enumeration it belongs to.
+    pub variants: BTreeMap<String, Enum>,
 }
 
 pub(crate) fn check(program: &ast::Program, out: &mut Vec<Diagnostic>) -> Symbols {
@@ -51,6 +53,7 @@ pub(crate) fn check(program: &ast::Program, out: &mut Vec<Diagnostic>) -> Symbol
         out,
         types: BTreeMap::new(),
         constants: BTreeMap::new(),
+        variants: BTreeMap::new(),
         nodes: BTreeMap::new(),
     };
     checker.declare_globals(program);
@@ -63,6 +66,11 @@ pub(crate) fn check(program: &ast::Program, out: &mut Vec<Diagnostic>) -> Symbol
             .map(|(name, constant)| (name, constant.ty))
             .collect(),
         variables,
+        variants: checker
+            .variants
+            .into_iter()
+            .map(|(name, variant)| (name, variant.ty))
+            .collect(),
     }
 }
 
@@ -74,6 +82,12 @@ struct TypeDef {
 
 struct Constant {
     ty: Type,
+    span: Span,
+}
+
+/// A value of an enumeration.
+struct Variant {
+    ty: Enum,
     span: Span,
 }
 
@@ -114,6 +128,7 @@ struct Checker<'a> {
     out: &'a mut Vec<Diagnostic>,
     types: BTreeMap<String, TypeDef>,
     constants: BTreeMap<String, Constant>,
+    variants: BTreeMap<String, Variant>,
     nodes: BTreeMap<String, Signature>,
 }
 
@@ -136,6 +151,7 @@ impl Checker<'_> {
                     if let Some(first) = self.types.get(&ty.name.name) {
                         self.already_declared("type", &ty.name, first.span);
                     } else {
+                        self.declare_variants(ty);
                         self.types.insert(
                             ty.name.name.clone(),
                             TypeDef {
@@ -153,6 +169,11 @@ impl Checker<'_> {
         for constant in program.constants() {
             if let Some(first) = self.constants.get(&constant.name.name) {
                 self.already_declared("constant", &constant.name, first.span);
+                continue;
+            }
+            if let Some(variant) = self.variants.get(&constant.name.name) {
+                let first = variant.span;
+                self.already_declared("name", &constant.name, first);
                 continue;
             }
             let ty = self.constant_type(constant, None);
@@ -186,6 +207,39 @@ impl Checker<'_> {
         }
     }
 
+    /// Declares the values of an enumeration. They are global, like
+    /// constants.
+    fn declare_variants(&mut self, ty: &ast::TypeDecl) {
+        let Some(ast::Type {
+            kind: ast::TypeKind::Enum(variants),
+            ..
+        }) = &ty.definition
+        else {
+            return;
+        };
+        let enumeration = Enum {
+            name: ty.name.name.clone(),
+            variants: variants
+                .iter()
+                .map(|variant| variant.name.clone())
+                .collect(),
+        };
+        for variant in variants {
+            if let Some(first) = self.variants.get(&variant.name) {
+                let first = first.span;
+                self.already_declared("value", variant, first);
+                continue;
+            }
+            self.variants.insert(
+                variant.name.clone(),
+                Variant {
+                    ty: enumeration.clone(),
+                    span: variant.span,
+                },
+            );
+        }
+    }
+
     fn already_declared(&mut self, what: &str, name: &ast::Ident, first: Span) {
         self.out.push(
             Diagnostic::error(
@@ -208,7 +262,25 @@ impl Checker<'_> {
                 ast::TypeKind::Bool => return Type::Bool,
                 ast::TypeKind::Int => return Type::Int,
                 ast::TypeKind::Real => return Type::Real,
+                // Only the definition of a named type, handled below.
+                ast::TypeKind::Enum(_) => return Type::Error,
                 ast::TypeKind::Named(name) => match self.types.get(name) {
+                    Some(TypeDef {
+                        definition:
+                            Some(ast::Type {
+                                kind: ast::TypeKind::Enum(variants),
+                                ..
+                            }),
+                        ..
+                    }) => {
+                        return Type::Enum(Enum {
+                            name: name.clone(),
+                            variants: variants
+                                .iter()
+                                .map(|variant| variant.name.clone())
+                                .collect(),
+                        });
+                    }
                     Some(TypeDef {
                         definition: Some(definition),
                         ..
@@ -307,24 +379,26 @@ impl Checker<'_> {
     }
 
     fn declare(&mut self, scope: &mut Scope<'_>, name: &ast::Ident, ty: Type, kind: VarKind) {
-        let first = scope
-            .vars
-            .get(&name.name)
-            .map(|var| var.span)
-            .or_else(|| self.constants.get(&name.name).map(|c| c.span));
-        match first {
-            Some(first) => self.already_declared("name", name, first),
-            None => {
-                scope.vars.insert(
-                    name.name.clone(),
-                    Var {
-                        ty,
-                        kind,
-                        span: name.span,
-                    },
-                );
-            }
+        if let Some(first) = scope.vars.get(&name.name) {
+            let first = first.span;
+            self.already_declared("name", name, first);
+            return;
         }
+        let global = (self.constants.get(&name.name).map(|c| c.span))
+            .or_else(|| self.variants.get(&name.name).map(|v| v.span));
+        if let Some(first) = global {
+            self.already_declared("name", name, first);
+        }
+        // Declared even so: the body then reads the name as this variable,
+        // as the user meant, and reports no follow-up errors.
+        scope.vars.insert(
+            name.name.clone(),
+            Var {
+                ty,
+                kind,
+                span: name.span,
+            },
+        );
     }
 
     fn check_body(&mut self, scope: &Scope<'_>) {
@@ -400,6 +474,9 @@ impl Checker<'_> {
         let Some(var) = scope.vars.get(&target.name) else {
             if self.constants.contains_key(&target.name) {
                 self.cannot_define(target, "a constant", None);
+            } else if let Some(variant) = self.variants.get(&target.name) {
+                let (what, first) = (format!("a value of `{}`", variant.ty.name), variant.span);
+                self.cannot_define(target, &what, Some(first));
             } else {
                 let known: Vec<&str> = scope.vars.keys().map(String::as_str).collect();
                 self.out
@@ -577,7 +654,11 @@ impl Checker<'_> {
         if let Some(constant) = self.constants.get(name) {
             return constant.ty.clone();
         }
+        if let Some(variant) = self.variants.get(name) {
+            return Type::Enum(variant.ty.clone());
+        }
         let mut known: Vec<&str> = self.constants.keys().map(String::as_str).collect();
+        known.extend(self.variants.keys().map(String::as_str));
         if let Some(scope) = scope {
             known.extend(scope.vars.keys().map(String::as_str));
         }
@@ -633,7 +714,7 @@ impl Checker<'_> {
                 let var = scope.and_then(|scope| scope.vars.get(name));
                 fixed &= match var {
                     Some(var) => matches!(var.kind, VarKind::Constant | VarKind::ConstantInput),
-                    None => self.constants.contains_key(name),
+                    None => self.constants.contains_key(name) || self.variants.contains_key(name),
                 };
             }
             ExprKind::Unary {
@@ -772,6 +853,10 @@ impl Checker<'_> {
         .label(format!("takes {wanted}"))
         .secondary(lhs.span, format!("`{left}`"))
         .secondary(rhs.span, format!("`{right}`"));
+        let enumeration = |ty: &Type| matches!(ty, Type::Enum(_));
+        if matches!(op, Lt | Le | Gt | Ge) && (enumeration(&left) || enumeration(&right)) {
+            diagnostic = diagnostic.note("the values of an enumeration have no order");
+        }
         // The usual cause is an `int` literal next to a `real`.
         let literal_fix = match (&left, &right) {
             (Type::Int, Type::Real) => literal_as(lhs, &Type::Real),

@@ -29,6 +29,19 @@ test("generated inputs have the right types and stay the same", () => {
   expect(inputRows(node, 5, 1, {})).not.toEqual(rows);
 });
 
+test("a generated value of an enumeration is one of its values", () => {
+  const colors = ["red", "amber", "green"];
+  const lamp: NodeInfo = {
+    name: "lamp",
+    inputs: [{ name: "c", type: "color", variants: colors, constant: false }],
+    outputs: [],
+  };
+  const values = inputRows(lamp, 40, 0, {}).map((row) => row[0]);
+  for (const value of values) expect(colors).toContain(value);
+  // Forty draws from three values reach all of them.
+  expect(new Set(values).size).toBe(3);
+});
+
 test("a constant input has one value in every step", () => {
   const values = inputRows(node, 6, 0, {}).map((row) => row[3]);
   expect(new Set(values).size).toBe(1);

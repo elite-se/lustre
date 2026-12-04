@@ -5,7 +5,17 @@ import { readFileSync } from "node:fs";
 import { init as initZ3, killThreads } from "z3-solver";
 import { afterAll, beforeAll, expect, test } from "vitest";
 
-import { check, explain, load, prove, simulate, type SolverSession } from "./index.ts";
+import {
+  check,
+  explain,
+  load,
+  prove,
+  recordSessions,
+  simulate,
+  stateGraph,
+  stateMachine,
+  type SolverSession,
+} from "./index.ts";
 import { z3Sessions } from "./z3.ts";
 
 const counter = `
@@ -114,6 +124,75 @@ test("prove handles a program that calls a node", async () => {
   const source = readFileSync(new URL("../../core/tests/corpus/counter.lus", import.meta.url), "utf8");
   const outcomes = await prove(source, openSession);
   expect(outcomes.map((outcome) => outcome.verdict.kind)).toEqual(["valid", "valid"]);
+});
+
+const light = `
+type color = enum { red, amber, green };
+
+node light(go: bool) returns (c: color);
+let
+  c = red -> if go then (if pre c = red then amber else green) else red;
+  check "never green" c <> green;
+tel
+`;
+
+test("an enumeration carries its values, as inputs, columns and counterexample values", async () => {
+  const result = check(light);
+  expect(result.diagnostics).toEqual([]);
+  expect(result.nodes[0].outputs).toEqual([
+    { name: "c", type: "color", variants: ["red", "amber", "green"], constant: false },
+  ]);
+  const run = simulate(light, "light", "go\ntrue\ntrue\ntrue\n");
+  expect(run.trace.columns[1]).toMatchObject({ name: "c", variants: ["red", "amber", "green"] });
+  expect(run.trace.steps.map((values) => values[1])).toEqual(["red", "amber", "green"]);
+  expect(run.properties[0]).toMatchObject({ name: "never green", violatedAt: 2 });
+
+  // The solver sees the enumeration as a datatype.
+  const [outcome] = await prove(light, openSession);
+  if (outcome.verdict.kind !== "falsified") throw new Error(`not falsified: ${outcome.verdict.kind}`);
+  expect(outcome.verdict.replay).toBe("confirmed");
+  expect(outcome.verdict.trace.steps.map((values) => values[1])).toEqual(["red", "amber", "green"]);
+});
+
+test("the state machine inlines calls and names the next state with a prime", () => {
+  const source = readFileSync(new URL("../../core/tests/corpus/counter.lus", import.meta.url), "utf8");
+  const machine = stateMachine(source, "counter_observer");
+  expect(machine.instances).toEqual([{ name: "counter#1", node: "counter", call: "20:15" }]);
+  expect(machine.variables[0]).toEqual({ name: "reset", type: "bool", kind: "input", note: null });
+  expect(machine.transition).toContain("counter#1.prev' = counter#1.n");
+});
+
+test("the state graph lists the reachable states and the inputs between them, with Z3", async () => {
+  const graph = await stateGraph(light, "light", openSession);
+  expect(graph.incomplete).toBeNull();
+  expect(graph.states.map((state) => state.remembered)).toEqual([
+    [{ name: "c", value: "red" }],
+    [{ name: "c", value: "amber" }],
+    [{ name: "c", value: "green" }],
+  ]);
+  expect(graph.transitions).toContainEqual({ from: 0, to: 1, guard: "go" });
+  expect(graph.transitions).toContainEqual({ from: null, to: 0, guard: "" });
+});
+
+test("a recording keeps what the prover sent and Z3 answered, and Z3 runs it again", async () => {
+  const recording = recordSessions(openSession, "Z3");
+  const [outcome] = await prove(light, recording.open);
+  expect(outcome.verdict.kind).toBe("falsified");
+  const transcript = recording.text();
+  expect(transcript).toContain("; ---- node `light`, base case");
+  expect(transcript).toContain("; ---- node `light`, inductive step");
+  expect(transcript).toContain(
+    '; base case, step 2, property 1 "never green": sat means the property is false in step 2 of a run',
+  );
+  // The counterexample: the prover asked for the values, and Z3 gave them.
+  expect(transcript).toMatch(/\(check-sat\)\n; sat/);
+  expect(transcript).toMatch(/\(get-value \(\|light\.go@0\|/);
+  expect(transcript).toContain("; (set-option :print-success true)");
+
+  const session = openSession();
+  const replayed = await session.exchange(transcript);
+  session.close();
+  expect(replayed).not.toContain("error");
 });
 
 test("sessions survive long commands back to back", async () => {

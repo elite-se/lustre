@@ -1,0 +1,10 @@
+error[E0103]: `light` cannot be another name for the enumeration `color`
+ --> E0103-enum-alias.lus:2:14
+  |
+1 | type color = enum { red, green };
+  |      ----- declared here
+2 | type light = color;
+  |              ^^^^^ an enumeration
+  |
+  = note: Kind 2 3.0.0 rejects a second name for an enumeration
+  = help: use `color` in place of `light`

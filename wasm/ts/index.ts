@@ -13,6 +13,8 @@ import type {
   OutcomeReport,
   RunReport,
   Settings,
+  StateGraph,
+  StateMachine,
   TraceReport,
   VerdictReport,
 } from "./generated.ts";
@@ -34,7 +36,20 @@ export interface SolverSession {
   /** Sends one command and resolves to the solver's reply. */
   exchange(command: string): Promise<string>;
   close(): void;
+  /** Hears what the next check asks, in words. Optional. */
+  note?(text: string): void;
 }
+
+/**
+ * What a session is for: the base case or the inductive step of a proof, or
+ * listing the states of a state graph and simplifying its guards.
+ */
+export type SessionRole = "base" | "step" | "graph" | "guards";
+
+/** Opens a fresh session for `node`, for the given role. */
+export type OpenSession = (node: string, role: SessionRole) => SolverSession;
+
+export { recordSessions, type Recording } from "./transcript.ts";
 
 /**
  * Loads the WebAssembly module. In a browser it is fetched next to this
@@ -65,11 +80,12 @@ export function simulate(
 
 /**
  * Proves the properties of `node`, or of the nodes that Kind 2 would analyse.
- * `openSession` is called twice per node; the sessions are closed afterwards.
+ * `openSession` is called twice per node, for the base case and the inductive
+ * step; the sessions are closed afterwards.
  */
 export async function prove(
   source: string,
-  openSession: () => SolverSession,
+  openSession: OpenSession,
   options: { settings?: Settings; node?: string; maxDepth?: number } = {},
 ): Promise<Outcome[]> {
   const result = await raw.prove(
@@ -80,6 +96,30 @@ export async function prove(
     openSession,
   );
   return JSON.parse(result);
+}
+
+/** The state machine of `node`, with every call inlined, as the prover sees it. */
+export function stateMachine(
+  source: string,
+  node: string,
+  options: { settings?: Settings } = {},
+): StateMachine {
+  return JSON.parse(raw.state_machine(source, JSON.stringify(options.settings ?? {}), node));
+}
+
+/**
+ * The states of `node` that runs reach, with the inputs that lead between
+ * them, found with a solver. `openSession` is called twice.
+ */
+export async function stateGraph(
+  source: string,
+  node: string,
+  openSession: OpenSession,
+  options: { settings?: Settings } = {},
+): Promise<StateGraph> {
+  return JSON.parse(
+    await raw.state_graph(source, JSON.stringify(options.settings ?? {}), node, openSession),
+  );
 }
 
 /** The long-form explanation of a diagnostic code. */

@@ -103,6 +103,33 @@ enum Command {
         #[arg(long = "feature", value_name = "NAME=on|off", value_parser = parse_feature)]
         features: Vec<(String, bool)>,
     },
+    /// Print the states that runs of a node reach and the transitions between
+    /// them, found with an SMT solver
+    Graph {
+        /// The Lustre source file
+        file: PathBuf,
+
+        /// The node to explore. Default: the node marked as main, or else the
+        /// node that no other node calls
+        #[arg(long)]
+        node: Option<String>,
+
+        /// Print a machine per part instead: the node and each call on its own
+        #[arg(long)]
+        nested: bool,
+
+        /// The SMT solver to run: z3 or cvc5
+        #[arg(long, default_value = "z3")]
+        solver: String,
+
+        /// The Lustre dialect the file is written in
+        #[arg(long, default_value = Dialect::Kind2.name(), value_parser = parse_dialect)]
+        dialect: Dialect,
+
+        /// Switch a feature of the dialect on or off, as NAME=on or NAME=off
+        #[arg(long = "feature", value_name = "NAME=on|off", value_parser = parse_feature)]
+        features: Vec<(String, bool)>,
+    },
     /// Explain a diagnostic code such as E0002, or list all codes
     Explain {
         /// The code to explain
@@ -156,6 +183,17 @@ fn main() -> ExitCode {
             features,
         } => match options(dialect, features) {
             Ok(options) => prove(&file, &options, node, &solver, max_depth),
+            Err(code) => code,
+        },
+        Command::Graph {
+            file,
+            node,
+            nested,
+            solver,
+            dialect,
+            features,
+        } => match options(dialect, features) {
+            Ok(options) => graph(&file, &options, node, nested, &solver),
             Err(code) => code,
         },
         Command::Explain { code } => explain(code.as_deref()),
@@ -340,29 +378,113 @@ fn sim(
     }
     let mut violated = false;
     for property in &run.properties {
+        let what = match &property.name {
+            Some(name) => format!("\"{name}\" at {}", place(property.span)),
+            None => format!("the property at {}", place(property.span)),
+        };
         match (property.violated_at, property.undefined_at) {
             (Some(step), _) => {
                 violated = true;
-                eprintln!(
-                    "error: the property at {} is false in step {step}",
-                    place(property.span)
-                );
+                eprintln!("error: {what} is false in step {step}");
             }
-            (None, Some(step)) => eprintln!(
-                "warning: the property at {} has no value in step {step}",
-                place(property.span)
-            ),
-            (None, None) => eprintln!(
-                "the property at {} holds in all {}",
-                place(property.span),
-                plural(steps, "step")
-            ),
+            (None, Some(step)) => eprintln!("warning: {what} has no value in step {step}"),
+            (None, None) => eprintln!("{what} holds in all {}", plural(steps, "step")),
         }
     }
     if violated {
         ExitCode::from(EXIT_PROBLEMS)
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+fn graph(
+    file: &Path,
+    options: &Options,
+    node: Option<String>,
+    nested: bool,
+    solver: &str,
+) -> ExitCode {
+    let (source, analysis, errors, _) = match analyze(file, options) {
+        Ok(analyzed) => analyzed,
+        Err(code) => return code,
+    };
+    if errors > 0 {
+        return ExitCode::from(EXIT_PROBLEMS);
+    }
+    let fail = |message: String| {
+        eprintln!("error: {message}");
+        ExitCode::from(EXIT_FAILURE)
+    };
+    let Some(node) = node.or_else(|| trace::nodes_to_prove(&analysis).into_iter().next()) else {
+        return fail("the program has no node to explore".to_owned());
+    };
+    let sessions = solver::ProcessSession::spawn(solver)
+        .and_then(|explore| Ok((explore, solver::ProcessSession::spawn(solver)?)));
+    let (explore, simplify) = match sessions {
+        Ok(sessions) => sessions,
+        Err(error) => return fail(error.to_string()),
+    };
+    let graph = match pollster::block_on(lustre_core::graph::state_graph(
+        &analysis,
+        &node,
+        &source,
+        explore,
+        simplify,
+        &Default::default(),
+    )) {
+        Ok(graph) => graph,
+        Err(error) => return fail(format!("node `{node}`: {error}")),
+    };
+    if nested {
+        for part in &graph.parts {
+            if part.name.is_empty() {
+                println!("{}", part.node);
+            } else {
+                println!("{} : {}", part.name, part.node);
+            }
+            if part.depends_on_calls {
+                println!("  (also depends on what its calls remember)");
+            }
+            print_machine(&part.states, &part.transitions, "  ");
+        }
+    } else {
+        print_machine(&graph.states, &graph.transitions, "");
+    }
+    if let Some(reason) = &graph.incomplete {
+        eprintln!("warning: incomplete: {reason}");
+    }
+    ExitCode::SUCCESS
+}
+
+/// States as `S1: a = 1, b = true`, then transitions as `S1 -> S2 [guard]`.
+fn print_machine(
+    states: &[lustre_core::graph::GraphState],
+    transitions: &[lustre_core::graph::Transition],
+    indent: &str,
+) {
+    if states.is_empty() {
+        println!("{indent}remembers nothing");
+        return;
+    }
+    for (index, state) in states.iter().enumerate() {
+        let values: Vec<String> = state
+            .remembered
+            .iter()
+            .map(|value| format!("{} = {}", value.name, value.value))
+            .collect();
+        println!("{indent}S{}: {}", index + 1, values.join(", "));
+    }
+    for transition in transitions {
+        let from = transition
+            .from
+            .map_or("start".to_owned(), |from| format!("S{}", from + 1));
+        let guard = if transition.guard.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", transition.guard)
+        };
+        println!("{indent}{from} -> S{}{guard}", transition.to + 1);
     }
 }
 

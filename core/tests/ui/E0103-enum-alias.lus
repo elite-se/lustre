@@ -1,0 +1,7 @@
+type color = enum { red, green };
+type light = color;
+
+node lamp(go: bool) returns (l: light);
+let
+  l = if go then green else red;
+tel

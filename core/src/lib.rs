@@ -7,8 +7,10 @@
 mod causality;
 pub mod codes;
 mod encode;
+pub mod graph;
 mod interp;
 pub mod kind2;
+pub mod machine;
 pub mod prove;
 #[cfg(feature = "report")]
 pub mod report;

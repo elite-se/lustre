@@ -8,6 +8,16 @@ paramGroup
     : constant='const'? IDENT (',' IDENT)* ':' typeName
     ;
 
+// As in Kind 2, an enumeration can only be the whole definition of a named
+// type: `type color = enum { red, green };`.
+typeDef
+    : IDENT (',' IDENT)* ('=' (typeName | enumType))?
+    ;
+
+enumType
+    : 'enum' '{' IDENT (',' IDENT)* '}'
+    ;
+
 bodyItem
     : equation
     | assertion

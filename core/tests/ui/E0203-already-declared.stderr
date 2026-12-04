@@ -23,6 +23,22 @@ error[E0203]: name `limit` is already declared
 5 | var x: int; limit: int;
   |             ^^^^^ declared again here
 
+error[E0206]: local variable `limit` has no equation
+ --> E0203-already-declared.lus:5:13
+  |
+5 | var x: int; limit: int;
+  |             ^^^^^ declared here, and never defined
+  |
+  = help: add an equation `limit = ...;` to the body
+
+warning[W0201]: local variable `limit` is never read
+ --> E0203-already-declared.lus:5:13
+  |
+5 | var x: int; limit: int;
+  |             ^^^^^ no equation or property uses it
+  |
+  = help: remove it, or rename it to `_limit` if it is unused on purpose
+
 error[E0203]: node `n` is already declared
   --> E0203-already-declared.lus:10:6
    |
