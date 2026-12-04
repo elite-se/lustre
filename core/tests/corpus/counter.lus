@@ -1,0 +1,24 @@
+-- A counter that saturates at a limit and can be reset.
+const limit: int = 10;
+
+node counter(reset: bool) returns (n: int; full: bool);
+var
+  prev: int;
+let
+  prev = 0 -> pre n;
+  n = if reset then 0
+      else if prev >= limit then limit
+      else prev + 1;
+  full = n = limit;
+tel
+
+node counter_observer(reset: bool) returns (ok: bool);
+var
+  n: int;
+  full: bool;
+let
+  (n, full) = counter(reset);
+  ok = 0 <= n and n <= limit and (full => n = limit);
+  check ok;
+  --%PROPERTY reset => n = 0;
+tel

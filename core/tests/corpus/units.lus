@@ -1,0 +1,32 @@
+-- Declarations of the V4 core: constants, type aliases and functions.
+include "edge.lus"
+
+const
+  sample_time: real = 0.01;
+  gravity: real = 9.81;
+  low, high: real;
+
+type speed = real;
+type handle;
+
+function clamp(x, lo, hi: real) returns (y: real);
+let
+  y = if x < lo then lo else if x > hi then hi else x;
+tel
+
+function to_ticks(seconds: real) returns (ticks: int);
+let
+  ticks = int (seconds / sample_time);
+tel
+
+node fall(start: speed) returns (v: speed; ticks: int);
+const step: real = gravity * sample_time;
+var
+  elapsed: real;
+let
+  assert low <= high;
+  elapsed = 0.0 -> pre elapsed + sample_time;
+  v = clamp(start -> pre v + step, low, high);
+  ticks = to_ticks(elapsed);
+  check low <= v and v <= high;
+tel

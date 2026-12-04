@@ -1,6 +1,6 @@
 # Lustre toolchain: plan
 
-Status: M0 done, M1 next. Last updated 2026-12-04.
+Status: M0 and M1 done, M2 next. Last updated 2026-12-04.
 
 ## 1. Goal
 
@@ -18,7 +18,7 @@ warnings should be as helpful as the Rust compiler's.
 | Tool versions | [mise](https://mise.jdx.dev), in `mise.toml` | One file pins Rust, Node, pnpm, moon and Java, locally and in CI. |
 | Parser | ANTLR 4 grammar, Rust target via `antlr4rust` | The grammar is the canonical language definition. See risk R1. |
 | Language | A subset of Kind 2's Lustre dialect, built on a shared V4 core | Kind 2 can serve as a test oracle. See section 4. |
-| Dialects | Several dialects can exist; each has feature flags | Luke, Kind 2 and Lustre V6 differ in details that users care about. |
+| Dialects | Several dialects can exist; each defines its own feature flags | Luke, Kind 2 and Lustre V6 differ in details that users care about. |
 | Integers | `int` is mathematical (unbounded); `int8` … `uint64` are separate machine types | Same as Kind 2. Overflow is only possible where the program asks for a machine type. |
 | Solver access | An abstract, async solver session; `core` contains no solver | Works with any SMT-LIB solver, natively and in the browser. A linked Z3 can be added later. |
 | Web app | Verification runs in the browser only, for now | No backend to host. |
@@ -63,9 +63,18 @@ Notes:
 
 ### 4.1 Dialects and feature flags
 
-A **dialect** is a named variant of Lustre, for example `kind2`. Each dialect has
-**feature flags** that switch individual language rules on or off. The first dialect
-is `kind2`; it is the default.
+A **dialect** is a named variant of Lustre, for example `kind2`. The first dialect is
+`kind2`; it is the default.
+
+**Feature flags belong to a dialect.** Each dialect defines its own flags, and a flag
+of one dialect does not exist in another. In the code, the options of a run are the
+dialect together with that dialect's flag settings, so a flag cannot be set for the
+wrong dialect.
+
+**A flag is not a way to accept what the dialect's language does not have.** If Kind 2
+does not support a construct at all, the `kind2` dialect rejects it, always. A flag
+exists only where a choice is real: where versions of Kind 2 differ, or where we
+decided that something Kind 2 accepts should be switchable.
 
 All dialects share one **V4 core** and extend it. Sharing happens at three levels:
 
@@ -77,22 +86,17 @@ All dialects share one **V4 core** and extend it. Sharing happens at three level
    dialects.
 
 Feature flags do not change the grammar. The grammar accepts the permissive form, and
-a gate pass after parsing reports what the active flags rule out. The user gets a
-precise diagnostic that names the flag, not a generic syntax error.
+a check after parsing reports what the active flags rule out. The user gets a precise
+diagnostic that names the flag, not a generic syntax error.
 
 What "off" means is defined per flag: a warning if the program still has a meaning
 without the feature, an error if it does not.
 
-Flags so far:
+Flags of the `kind2` dialect:
 
-| Flag | Default in `kind2` | Effect when off |
-|---|---|---|
-| `nodes-without-inputs` | on | Warning on `node n() returns (...)`. The node is still accepted. |
-
-Kind 2 accepts nodes without inputs but does nothing useful with them, so the
-compatibility rule in section 4.3 does not cover verdicts for such nodes.
-
-Each later extension (machine integers, contracts, …) gets its own flag when it lands.
+| Flag | Default | Effect when off | Why it is a flag |
+|---|---|---|---|
+| `fby` | off | Error `E0102` on `a fby b`. | Kind 2 3.0.0 has no `fby`; its development branch adds it. |
 
 How a later dialect would fit, as a check on the design (not planned work): Luke
 treats `int` as a fixed bit width. A `luke` dialect would lower `int` to the machine
@@ -104,7 +108,7 @@ Shared by every dialect:
 
 - Declarations: `node`, `function`, `const`, `type` aliases, `include`
 - Types: `bool`, `int`, `real`
-- Temporal operators: `pre`, `->`, `fby`
+- Temporal operators: `pre`, `->`, and `fby` behind a feature flag
 - Boolean operators: `and`, `or`, `xor`, `not`, `=>`
 - Comparison: `=`, `<>`, `<`, `<=`, `>`, `>=`
 - Arithmetic: `+`, `-`, `*`, `div`, `mod` on `int`; `+`, `-`, `*`, `/` on `real`
@@ -118,6 +122,15 @@ Not in the core for now: clocks (`when`, `current`, `merge`), arrays, static rec
 Compatibility rule: every program accepted by the `kind2` dialect with default flags
 is a valid Kind 2 program, and both tools give the same verdict. We do not promise to
 accept everything Kind 2 accepts.
+
+Fixed rules of the dialect, which no flag changes because Kind 2 has no other
+behaviour:
+
+| Rule | Diagnostic |
+|---|---|
+| Every constant with a value has a type. `const c = 1;` is rejected. | `E0005`, with the type as a fix when the value is a literal |
+| Each type declaration has its own `type` keyword. | `E0004`, with a fix that adds the keyword |
+| Unary minus binds looser than `*`, `div` and `mod`. | none; it is how the dialect parses |
 
 Extensions over the core, in the order they are planned:
 
@@ -188,7 +201,7 @@ pub trait SolverSession {
 The bar is the Rust compiler. Every error and warning, from every stage, is one
 structured value with:
 
-- a severity (error, warning) and a stable code such as `E0201` or `W0001`;
+- a severity (error, warning) and a stable code such as `E0201` or `W0201`;
 - a primary source span with a label, and any number of secondary labelled spans;
 - notes that explain why, and a help line with a concrete fix where one exists;
 - a long-form explanation per code, shown by `lustre explain <code>`.
@@ -207,14 +220,13 @@ error[E0201]: mismatched types
   │
   = help: write the literal as `0.0`
 
-warning[W0001]: node `tick` has no inputs
-  ┌─ counter.lus:1:6
+warning[W0201]: `pre n` has no value in the first step
+  ┌─ counter.lus:3:7
   │
-1 │ node tick() returns (n: int);
-  │      ^^^^ declared without inputs
+3 │   n = pre n + 1;
+  │       ^^^^^ undefined in the first step
   │
-  = note: flag `nodes-without-inputs` is off for dialect `kind2`
-  = help: add an input, or pass `--feature nodes-without-inputs=on`
+  = help: give it an initial value: `0 -> pre n + 1`
 ```
 
 Rules that follow from this:
@@ -232,8 +244,8 @@ Rules that follow from this:
   in the first step without a `->` guard, or an unused local. `--deny-warnings` turns
   them into errors for CI.
 - **Syntax errors get targeted messages.** The grammar has error rules for common
-  mistakes such as `==` for `=`, `!=` for `<>`, a missing `;` and a missing `tel`.
-  See risk R6.
+  mistakes such as `==` for `=` and `!=` for `<>`, and the parser's own errors are
+  reworded from the facts behind them. Section 7.2 lists the techniques.
 
 ### 5.4 Packages
 
@@ -254,11 +266,15 @@ no I/O and spawns no processes.
 
 ```
 lustre check <file>                      # parse, gate, typecheck
-lustre sim   <file> --node N --input T   # run N on input trace T
+lustre sim   <file> --node N [--input T] [--steps K]   # run N on input trace T
 lustre prove <file> [--node N] [--solver z3]
 lustre explain <code>                    # long-form explanation of a diagnostic
 common: --dialect kind2  --feature <flag>=<on|off>  --format text|json  --deny-warnings
 ```
+
+`sim` runs as many steps as the input trace has rows, or `--steps K` steps. A node
+without inputs has no rows, so for it `--steps` is required; Kind 2's simulator runs
+zero steps in that case and shows empty outputs, which looks like a broken node.
 
 **wasm.** Exposes `check`, `sim` and `prove` to JavaScript. `prove` takes a session
 object from the host, so the host decides where solving happens. TypeScript types are
@@ -286,7 +302,7 @@ Worker.
 | # | Deliverable | Done when |
 |---|---|---|
 | M0 ✓ | moon workspace, five empty packages, CI. ANTLR spike: a core grammar, a dialect grammar that imports it, generated to Rust. | A test parses a 20-line node through the `parser` API. Done 2026-12-04; see section 7.1. |
-| M1 | Full V4 core grammar, AST, `kind2` dialect, feature gate with `nodes-without-inputs`. Diagnostic types, text renderer, parser error recovery, targeted syntax errors. | Core corpus parses; with the flag off, an input-less node gets the warning; a file with several syntax errors reports all of them. |
+| M1 ✓ | Full V4 core grammar, AST, `kind2` dialect with its feature flags. Diagnostic types, text renderer, an error strategy for the parser, targeted syntax errors. | Core corpus parses and is valid Kind 2; a switched-off feature is reported by name; a file with several syntax errors reports all of them. Done 2026-12-04; see section 7.2. |
 | M2 | Typechecker and interpreter. CLI `check` and `sim`. | Corpus traces match expected outputs. |
 | M3 | Normalization, transition system, SMT layer, `SolverSession`, BMC and k-induction, subprocess backend, property syntax. CLI `prove`. | Verdicts match Kind 2 on the core corpus; all counterexamples replay. |
 | M4 | WASM build and web app with in-browser solving. | A property is proved and a counterexample is shown, with no server. |
@@ -345,6 +361,100 @@ it.
 **Not verified.** The GitHub Actions workflow has never run; the repository has no
 remote yet.
 
+### 7.2 M1 results
+
+**Language.** The grammar now covers the V4 core of section 4.2: `include`, `const`
+(global and local, with or without a value), `type` (alias or abstract), `node` and
+`function`, `assert`, `fby`, the `int` and `real` conversions, and tuples. `include`
+is parsed but not resolved yet; that needs file access and belongs to M2.
+
+**Feature flags.** `core/src/kind2.rs` holds the flags of the `kind2` dialect and the
+checks that apply them. The dialect has one flag so far, `fby`.
+
+**Diagnostics.** One `Diagnostic` type carries severity, code, message, a primary
+label, secondary labels, notes, help and suggested edits. `annotate-snippets`
+renders it, which settles the open question about the renderer; the Rust project
+maintains that crate, so the output has the shape of rustc's. Each code has an explanation
+file, shown by `lustre explain`.
+
+| Code | Meaning |
+|---|---|
+| `E0001` | A character that starts no token, or an unterminated string |
+| `E0002` | A token the grammar does not allow at this place |
+| `E0003` | An operator from another language: `==`, `!=`, `!`, `&&`, `\|\|`, `:=` |
+| `E0004` | Several type declarations after one `type` keyword |
+| `E0005` | A constant with a value and no type |
+| `E0102` | The `fby` operator while the feature is off |
+
+How the syntax errors got better than ANTLR's:
+
+- **A custom error strategy** (`parser/src/kind2/strategy.rs`). It follows ANTLR's
+  default strategy and differs in four ways:
+  - It records facts (kind of error, token found, tokens expected) and leaves the
+    wording to us. Nothing is read from ANTLR's message strings.
+  - It resumes only at punctuation and keywords. ANTLR resumes at any token that
+    may follow a rule being parsed; an identifier or `(` nearly always qualifies, so
+    the remains of a broken statement came back as new errors.
+  - A `;` that no rule is waiting for ends the broken construct. The statements
+    after it are parsed normally and stay in the tree.
+  - It never drops a keyword or a punctuation mark to make the next token fit. ANTLR
+    read `if then 1 else 2` as `if 1 else 2` and then complained about `else`.
+- **A grammar without long lookahead.** Alternatives that started with the same
+  tokens are merged (parenthesised expression and tuple; the forms of a constant).
+  The parser then fails at the token that is wrong, where it still knows what it
+  expected, and the lowering code rejects the combinations that make no sense.
+- **Named groups.** A set of expected tokens that means "any expression", "any
+  type", "any operator", "an equation" or "a declaration" is named as such.
+- **Missing tokens** are reported where they belong, at the end of the previous
+  token, with an edit that inserts them. A comment in between does not move the
+  error.
+- **Foreign operators** are grammar alternatives. The parser accepts `==` and the
+  lowering code reports it with a fix, so the tree is the one `=` would have built
+  and no follow-up error appears.
+- **Misspelled keywords** get a suggestion: `retruns` → `returns`.
+- **Unknown characters** are reported once per run of them, and the parser's
+  complaint about the token behind them is dropped.
+
+The result, pinned by tests: one mistake gives one error, and independent mistakes
+in one file are all reported.
+
+**Tests.** `core/tests/ui/` holds one small `.lus` file per case with a snapshot of
+the rendered output; `BLESS=1` regenerates the snapshots. A test fails if a code has
+no snapshot. `core/tests/corpus/` holds four valid programs that must check clean.
+
+**Not done, and why.**
+
+- JSON output of diagnostics (`--format json`). It moves to M2 with the rest of the
+  CLI work.
+
+### 7.3 Checks against Kind 2
+
+Run with the Kind 2 3.0.0 release binary and Z3, and read from Kind 2's parser
+source where a version difference mattered.
+
+| Question | Kind 2's answer | What we did |
+|---|---|---|
+| `fby` | 3.0.0 has no usable `fby`: infix `a fby b` is a syntax error. The development branch adds it, right-associative, binding tighter than `*` and looser than `pre`. | A flag of the dialect, off by default, because Kind 2 versions differ. When on, it parses as in the development branch: `0 fby n + 1` is `(0 fby n) + 1`. |
+| Constant without a type | Rejected, globally and inside a node: "Untyped constants not supported". | A fixed rule of the dialect, error `E0005`; the error offers the type when the value is a literal. |
+| Unary minus | Binds looser than `*`, `div` and `mod`: `- 5 mod 3` is `-2`, not `1`. | Grammar changed to match. This differs from Lustre V4 and changes verdicts. |
+| `div` and `mod` on negative operands | Euclidean, as in SMT-LIB: `(-7) div 2 = -4`, `(-7) mod 2 = 1`, `7 div (-2) = -3`, `7 mod (-2) = 1`, `(-7) div (-2) = 4`. | Recorded for the interpreter and the SMT encoding in M2 and M3. |
+| Several types after one `type` | A syntax error; each declaration needs the keyword. `type a, b = int;` is fine. | Error `E0004` with a fix that adds the keyword. |
+| Real literals | `.5` and `1.e3` are reals; `1.` is a syntax error. | Lexer changed to match. |
+| Node without inputs | Verified like any node, as the top node and when called. In simulation the outputs come out empty: the interpreter runs one step per row of input values, and its step count defaults to 0. With `--interpreter_steps 3` the node `n = 0 -> pre n + 1` gives 0 1 2. The web interface shows the empty result. | Accepted without a flag or a warning; the empty simulation is a matter of how the interpreter is called, not of the language. Our `sim` must not take its length from the inputs alone (section 5.4). |
+| Our corpus | All four programs are accepted, and every property in them is valid. | The corpus is now known to be valid Kind 2. |
+
+About twenty more syntax forms were run through both parsers (tuples, conversions,
+functions, local constants, optional semicolons, comments, annotations, includes).
+They agree except for the following, where we are stricter or not there yet:
+
+- `--%MAIN;` is accepted by Kind 2 and is an error for us. It is planned for M3.
+- A line that starts with `--%` and is not a known annotation is a comment for
+  Kind 2 and an error for us.
+- `returns ()`, a node without outputs, is accepted by Kind 2 and rejected by us.
+- Hexadecimal integers such as `0x1F` are accepted by Kind 2 and rejected by us.
+- Kind 2 rejects `pre` and `->` inside a `function`. We do not check that yet; it
+  belongs to the typechecker in M2.
+
 ## 8. Risks
 
 - **R1: `antlr4rust` is not an official ANTLR target.** Its generator lives in a fork
@@ -360,24 +470,24 @@ remote yet.
 - **R5: Compatibility drift.** Kind 2's language keeps changing. The compatibility
   rule is checked against one pinned Kind 2 version.
 - **R6: Syntax-error quality from a generated parser.** ANTLR's default messages
-  ("mismatched input … expecting …") are far below the bar in section 5.3. Reaching
-  it needs a custom error strategy plus error rules in the grammar. M1 must show
-  that `antlr4rust` exposes enough hooks for this; if it does not, that is a second
-  reason to replace the parser behind its API.
+  ("mismatched input … expecting …") are far below the bar in section 5.3. M1 closed
+  most of the gap with its own error strategy and a grammar shaped for good errors
+  (section 7.2). The strategy uses parts of `antlr4rust` that are public but not
+  documented, and it copies six state-kind numbers that the crate keeps private. An
+  update of the crate can break it; the parser tests would show that.
 
 ## 9. Open questions
 
-1. What exactly does Kind 2 do with a node that has no inputs? Pin it down in M1 and
-   record it next to the flag.
-2. What do `div` and `mod` return for negative operands in Kind 2? Match it and add
-   corpus cases in M2.
+1. Which Kind 2 version is the reference in the long run? The checks so far used
+   3.0.0, the latest release. Its development branch already differs (`fby`).
+2. How to run Kind 2 in CI as the oracle (M3).
 3. Should `prove` offer a Luke-style option that treats every boolean output of the
    main node as a property?
-4. Which Kind 2 version to pin as the oracle, and how to run it in CI.
-5. Editor component for the web app: CodeMirror or Monaco. Decide in M4.
-6. Project and binary name. `lustre` is a placeholder.
-7. Which library renders diagnostics as text (candidates: `annotate-snippets`,
-   `ariadne`, `miette`), or whether to write our own. Decide in M1.
+4. Editor component for the web app: CodeMirror or Monaco. Decide in M4.
+5. Project and binary name. `lustre` is a placeholder.
+6. Should the `kind2` dialect accept the forms where it is stricter than Kind 2
+   today (section 7.3): nodes without outputs, hexadecimal integers, unknown `--%`
+   lines as comments?
 
 ## 10. References
 

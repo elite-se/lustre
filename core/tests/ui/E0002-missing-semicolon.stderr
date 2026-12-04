@@ -1,0 +1,12 @@
+error[E0002]: expected `;`, found `tel`
+ --> E0002-missing-semicolon.lus:3:8
+  |
+3 |   y = x -- the semicolon belongs before this comment
+  |        ^ expected `;`
+4 | tel
+  | --- unexpected token
+  |
+help: add `;`
+  |
+3 |   y = x; -- the semicolon belongs before this comment
+  |        +

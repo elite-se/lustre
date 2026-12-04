@@ -1,0 +1,5 @@
+error[E0002]: expected an expression, found `then`
+ --> E0002-missing-condition.lus:3:10
+  |
+3 |   b = if then 1 else 2;
+  |          ^^^^ expected an expression

@@ -35,6 +35,16 @@ fn enter_program(&mut self, _ctx: &ProgramContext<'input>) { }
  */
 fn exit_program(&mut self, _ctx: &ProgramContext<'input>) { }
 /**
+ * Enter a parse tree produced by {@link Kind2Parser#include}.
+ * @param ctx the parse tree
+ */
+fn enter_include(&mut self, _ctx: &IncludeContext<'input>) { }
+/**
+ * Exit a parse tree produced by {@link Kind2Parser#include}.
+ * @param ctx the parse tree
+ */
+fn exit_include(&mut self, _ctx: &IncludeContext<'input>) { }
+/**
  * Enter a parse tree produced by {@link Kind2Parser#declaration}.
  * @param ctx the parse tree
  */
@@ -44,6 +54,46 @@ fn enter_declaration(&mut self, _ctx: &DeclarationContext<'input>) { }
  * @param ctx the parse tree
  */
 fn exit_declaration(&mut self, _ctx: &DeclarationContext<'input>) { }
+/**
+ * Enter a parse tree produced by {@link Kind2Parser#constDecl}.
+ * @param ctx the parse tree
+ */
+fn enter_constDecl(&mut self, _ctx: &ConstDeclContext<'input>) { }
+/**
+ * Exit a parse tree produced by {@link Kind2Parser#constDecl}.
+ * @param ctx the parse tree
+ */
+fn exit_constDecl(&mut self, _ctx: &ConstDeclContext<'input>) { }
+/**
+ * Enter a parse tree produced by {@link Kind2Parser#constDef}.
+ * @param ctx the parse tree
+ */
+fn enter_constDef(&mut self, _ctx: &ConstDefContext<'input>) { }
+/**
+ * Exit a parse tree produced by {@link Kind2Parser#constDef}.
+ * @param ctx the parse tree
+ */
+fn exit_constDef(&mut self, _ctx: &ConstDefContext<'input>) { }
+/**
+ * Enter a parse tree produced by {@link Kind2Parser#typeDecl}.
+ * @param ctx the parse tree
+ */
+fn enter_typeDecl(&mut self, _ctx: &TypeDeclContext<'input>) { }
+/**
+ * Exit a parse tree produced by {@link Kind2Parser#typeDecl}.
+ * @param ctx the parse tree
+ */
+fn exit_typeDecl(&mut self, _ctx: &TypeDeclContext<'input>) { }
+/**
+ * Enter a parse tree produced by {@link Kind2Parser#typeDef}.
+ * @param ctx the parse tree
+ */
+fn enter_typeDef(&mut self, _ctx: &TypeDefContext<'input>) { }
+/**
+ * Exit a parse tree produced by {@link Kind2Parser#typeDef}.
+ * @param ctx the parse tree
+ */
+fn exit_typeDef(&mut self, _ctx: &TypeDefContext<'input>) { }
 /**
  * Enter a parse tree produced by {@link Kind2Parser#nodeDecl}.
  * @param ctx the parse tree
@@ -75,15 +125,29 @@ fn enter_paramGroup(&mut self, _ctx: &ParamGroupContext<'input>) { }
  */
 fn exit_paramGroup(&mut self, _ctx: &ParamGroupContext<'input>) { }
 /**
- * Enter a parse tree produced by {@link Kind2Parser#localDecls}.
+ * Enter a parse tree produced by the {@code localVars}
+ * labeled alternative in {@link Kind2Parser#localDecl}.
  * @param ctx the parse tree
  */
-fn enter_localDecls(&mut self, _ctx: &LocalDeclsContext<'input>) { }
+fn enter_localVars(&mut self, _ctx: &LocalVarsContext<'input>) { }
 /**
- * Exit a parse tree produced by {@link Kind2Parser#localDecls}.
+ * Exit a parse tree produced by the {@code localVars}
+ * labeled alternative in {@link Kind2Parser#localDecl}.
  * @param ctx the parse tree
  */
-fn exit_localDecls(&mut self, _ctx: &LocalDeclsContext<'input>) { }
+fn exit_localVars(&mut self, _ctx: &LocalVarsContext<'input>) { }
+/**
+ * Enter a parse tree produced by the {@code localConsts}
+ * labeled alternative in {@link Kind2Parser#localDecl}.
+ * @param ctx the parse tree
+ */
+fn enter_localConsts(&mut self, _ctx: &LocalConstsContext<'input>) { }
+/**
+ * Exit a parse tree produced by the {@code localConsts}
+ * labeled alternative in {@link Kind2Parser#localDecl}.
+ * @param ctx the parse tree
+ */
+fn exit_localConsts(&mut self, _ctx: &LocalConstsContext<'input>) { }
 /**
  * Enter a parse tree produced by {@link Kind2Parser#typeName}.
  * @param ctx the parse tree
@@ -114,6 +178,16 @@ fn enter_lhs(&mut self, _ctx: &LhsContext<'input>) { }
  * @param ctx the parse tree
  */
 fn exit_lhs(&mut self, _ctx: &LhsContext<'input>) { }
+/**
+ * Enter a parse tree produced by {@link Kind2Parser#assertion}.
+ * @param ctx the parse tree
+ */
+fn enter_assertion(&mut self, _ctx: &AssertionContext<'input>) { }
+/**
+ * Exit a parse tree produced by {@link Kind2Parser#assertion}.
+ * @param ctx the parse tree
+ */
+fn exit_assertion(&mut self, _ctx: &AssertionContext<'input>) { }
 /**
  * Enter a parse tree produced by the {@code call}
  * labeled alternative in {@link Kind2Parser#expr}.

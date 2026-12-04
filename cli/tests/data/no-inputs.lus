@@ -1,0 +1,4 @@
+node tick() returns (n: int);
+let
+  n = 0 -> pre n + 1;
+tel

@@ -5,6 +5,7 @@
 //! technology can be replaced without touching any other package.
 
 pub mod ast;
+pub mod codes;
 mod diagnostic;
 mod kind2;
 mod span;
@@ -22,7 +23,7 @@ mod generated {
     pub mod kind2parser;
 }
 
-pub use diagnostic::{Diagnostic, Severity};
+pub use diagnostic::{Code, Diagnostic, Edit, Explanation, Label, Severity, Style, Suggestion};
 pub use span::Span;
 
 /// A named variant of the Lustre language.
@@ -48,6 +49,21 @@ impl Parsed {
         self.diagnostics
             .iter()
             .any(|d| d.severity == Severity::Error)
+    }
+}
+
+impl Dialect {
+    pub const ALL: &[Dialect] = &[Dialect::Kind2];
+
+    /// The name used on the command line and in messages.
+    pub fn name(self) -> &'static str {
+        match self {
+            Dialect::Kind2 => "kind2",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Dialect> {
+        Self::ALL.iter().copied().find(|d| d.name() == name)
     }
 }
 

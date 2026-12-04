@@ -48,12 +48,72 @@ pub trait Kind2BaseListener<'input>:
      * Enter a parse tree produced by \{@link Kind2BaseParser#s}.
      * @param ctx the parse tree
      */
+    fn enter_include(&mut self, _ctx: &IncludeContext<'input>) {}
+    /**
+     * Exit a parse tree produced by \{@link  Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn exit_include(&mut self, _ctx: &IncludeContext<'input>) {}
+
+
+    /**
+     * Enter a parse tree produced by \{@link Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
     fn enter_declaration(&mut self, _ctx: &DeclarationContext<'input>) {}
     /**
      * Exit a parse tree produced by \{@link  Kind2BaseParser#s}.
      * @param ctx the parse tree
      */
     fn exit_declaration(&mut self, _ctx: &DeclarationContext<'input>) {}
+
+
+    /**
+     * Enter a parse tree produced by \{@link Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn enter_constdecl(&mut self, _ctx: &ConstDeclContext<'input>) {}
+    /**
+     * Exit a parse tree produced by \{@link  Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn exit_constdecl(&mut self, _ctx: &ConstDeclContext<'input>) {}
+
+
+    /**
+     * Enter a parse tree produced by \{@link Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn enter_constdef(&mut self, _ctx: &ConstDefContext<'input>) {}
+    /**
+     * Exit a parse tree produced by \{@link  Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn exit_constdef(&mut self, _ctx: &ConstDefContext<'input>) {}
+
+
+    /**
+     * Enter a parse tree produced by \{@link Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn enter_typedecl(&mut self, _ctx: &TypeDeclContext<'input>) {}
+    /**
+     * Exit a parse tree produced by \{@link  Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn exit_typedecl(&mut self, _ctx: &TypeDeclContext<'input>) {}
+
+
+    /**
+     * Enter a parse tree produced by \{@link Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn enter_typedef(&mut self, _ctx: &TypeDefContext<'input>) {}
+    /**
+     * Exit a parse tree produced by \{@link  Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn exit_typedef(&mut self, _ctx: &TypeDefContext<'input>) {}
 
 
     /**
@@ -96,12 +156,24 @@ pub trait Kind2BaseListener<'input>:
      * Enter a parse tree produced by \{@link Kind2BaseParser#s}.
      * @param ctx the parse tree
      */
-    fn enter_localdecls(&mut self, _ctx: &LocalDeclsContext<'input>) {}
+    fn enter_localvars(&mut self, _ctx: &LocalVarsContext<'input>) {}
     /**
      * Exit a parse tree produced by \{@link  Kind2BaseParser#s}.
      * @param ctx the parse tree
      */
-    fn exit_localdecls(&mut self, _ctx: &LocalDeclsContext<'input>) {}
+    fn exit_localvars(&mut self, _ctx: &LocalVarsContext<'input>) {}
+
+
+    /**
+     * Enter a parse tree produced by \{@link Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn enter_localconsts(&mut self, _ctx: &LocalConstsContext<'input>) {}
+    /**
+     * Exit a parse tree produced by \{@link  Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn exit_localconsts(&mut self, _ctx: &LocalConstsContext<'input>) {}
 
 
     /**
@@ -138,6 +210,18 @@ pub trait Kind2BaseListener<'input>:
      * @param ctx the parse tree
      */
     fn exit_lhs(&mut self, _ctx: &LhsContext<'input>) {}
+
+
+    /**
+     * Enter a parse tree produced by \{@link Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn enter_assertion(&mut self, _ctx: &AssertionContext<'input>) {}
+    /**
+     * Exit a parse tree produced by \{@link  Kind2BaseParser#s}.
+     * @param ctx the parse tree
+     */
+    fn exit_assertion(&mut self, _ctx: &AssertionContext<'input>) {}
 
 
     /**

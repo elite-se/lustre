@@ -1,0 +1,5 @@
+error[E0001]: unterminated string
+ --> E0001-unterminated-string.lus:1:9
+  |
+1 | include "lib.lus
+  |         ^ this string is not closed on its line

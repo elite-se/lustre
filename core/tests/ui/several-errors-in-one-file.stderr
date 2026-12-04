@@ -1,0 +1,36 @@
+error[E0002]: expected `,` or `:`, found `int`
+ --> several-errors-in-one-file.lus:3:10
+  |
+3 | var prev int;
+  |          ^^^ expected `,` or `:`
+
+error[E0002]: expected `;`, found `n`
+ --> several-errors-in-one-file.lus:5:20
+  |
+5 |   prev = 0 -> pre n
+  |                    ^ expected `;`
+6 |   n = if reset == true then 0 else prev + 1;
+  |   - unexpected token
+  |
+help: add `;`
+  |
+5 |   prev = 0 -> pre n;
+  |                    +
+
+error[E0003]: `==` is not a Lustre operator
+ --> several-errors-in-one-file.lus:6:16
+  |
+6 |   n = if reset == true then 0 else prev + 1;
+  |                ^^ Lustre writes `=`
+  |
+help: use `=`
+  |
+6 -   n = if reset == true then 0 else prev + 1;
+6 +   n = if reset = true then 0 else prev + 1;
+  |
+
+error[E0001]: unknown character `?`
+ --> several-errors-in-one-file.lus:7:16
+  |
+7 |   check n >= 0 ? true;
+  |                ^ not part of any Lustre token

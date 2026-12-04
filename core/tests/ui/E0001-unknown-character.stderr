@@ -1,0 +1,5 @@
+error[E0001]: unknown character `?`
+ --> E0001-unknown-character.lus:3:9
+  |
+3 |   y = x ? 1;
+  |         ^ not part of any Lustre token

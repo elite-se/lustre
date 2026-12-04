@@ -1,0 +1,5 @@
+error[E0002]: expected `tel` or an equation, found end of file
+ --> E0002-missing-tel.lus:3:10
+  |
+3 |   y = x;
+  |         ^ expected `tel` or an equation

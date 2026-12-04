@@ -5,6 +5,7 @@ import LustreCore;
 
 bodyItem
     : equation
+    | assertion
     | property
     ;
 

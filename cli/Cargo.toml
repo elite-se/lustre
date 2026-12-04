@@ -10,5 +10,6 @@ name = "lustre"
 path = "src/main.rs"
 
 [dependencies]
+anstream.workspace = true
 clap.workspace = true
 lustre-core.workspace = true

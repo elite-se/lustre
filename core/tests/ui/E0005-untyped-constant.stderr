@@ -1,0 +1,44 @@
+error[E0005]: constant `limit` has no type
+ --> E0005-untyped-constant.lus:1:7
+  |
+1 | const limit = 10;
+  |       ^^^^^ needs a type
+  |
+  = note: the `kind2` dialect requires a type on every constant, as Kind 2 does
+help: add the type `int`
+  |
+1 | const limit: int = 10;
+  |            +++++
+
+error[E0005]: constant `ratio` has no type
+ --> E0005-untyped-constant.lus:2:7
+  |
+2 | const ratio = 0.5;
+  |       ^^^^^ needs a type
+  |
+  = note: the `kind2` dialect requires a type on every constant, as Kind 2 does
+help: add the type `real`
+  |
+2 | const ratio: real = 0.5;
+  |            ++++++
+
+error[E0005]: constant `double` has no type
+ --> E0005-untyped-constant.lus:3:7
+  |
+3 | const double = limit * 2;
+  |       ^^^^^^ needs a type
+  |
+  = note: the `kind2` dialect requires a type on every constant, as Kind 2 does
+  = help: write the type after the name, for example `c: int = 1`
+
+error[E0005]: constant `offset` has no type
+ --> E0005-untyped-constant.lus:6:7
+  |
+6 | const offset = 1;
+  |       ^^^^^^ needs a type
+  |
+  = note: the `kind2` dialect requires a type on every constant, as Kind 2 does
+help: add the type `int`
+  |
+6 | const offset: int = 1;
+  |             +++++

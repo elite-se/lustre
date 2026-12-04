@@ -1,0 +1,8 @@
+-- Every mistake below must be reported in a single run.
+node counter(reset: bool) returns (n: int)
+var prev int;
+let
+  prev = 0 -> pre n
+  n = if reset == true then 0 else prev + 1;
+  check n >= 0 ? true;
+tel

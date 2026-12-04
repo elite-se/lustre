@@ -1,0 +1,9 @@
+error[E0102]: the `fby` operator is not available
+ --> E0102-fby.lus:3:9
+  |
+3 |   n = 0 fby (if tick then n + 1 else n);
+  |         ^^^ not available
+  |
+  = note: feature `fby` of dialect `kind2` is off
+  = note: Kind 2 3.0.0 has no `fby` operator
+  = help: `a fby b` means `a -> pre b`

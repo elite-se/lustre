@@ -1,0 +1,5 @@
+node n(a, b: int) returns (same, other: bool);
+let
+  same := a == b;
+  other = !same && a != b || false;
+tel

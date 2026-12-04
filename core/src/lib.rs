@@ -4,12 +4,117 @@
 //! This crate must compile to WebAssembly, so it does no I/O and starts no
 //! processes. Solvers are reached through a trait that the host implements.
 
-pub use lustre_parser::{Diagnostic, Dialect, Severity, Span, ast};
+pub mod codes;
+pub mod kind2;
 
-/// Reports every problem found in `source`.
+use std::fmt;
+
+pub use lustre_parser::{
+    Code, Diagnostic, Dialect, Edit, Explanation, Label, Severity, Span, Style, Suggestion, ast,
+};
+
+/// How to read a program: the dialect it is written in, together with the
+/// settings of that dialect's feature flags.
 ///
-/// M0 runs the parser only. The feature gate joins in M1 and the typechecker
-/// in M2.
-pub fn check(source: &str, dialect: Dialect) -> Vec<Diagnostic> {
-    lustre_parser::parse(source, dialect).diagnostics
+/// Feature flags belong to a dialect. Each dialect defines its own set, and a
+/// flag of one dialect means nothing in another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Options {
+    Kind2(kind2::Features),
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self::for_dialect(Dialect::default())
+    }
+}
+
+impl Options {
+    /// The dialect with its default feature settings.
+    pub fn for_dialect(dialect: Dialect) -> Self {
+        match dialect {
+            Dialect::Kind2 => Options::Kind2(kind2::Features::default()),
+        }
+    }
+
+    pub fn dialect(&self) -> Dialect {
+        match self {
+            Options::Kind2(_) => Dialect::Kind2,
+        }
+    }
+
+    /// The names of the feature flags that `dialect` defines.
+    pub fn feature_names(dialect: Dialect) -> Vec<&'static str> {
+        match dialect {
+            Dialect::Kind2 => kind2::Feature::ALL.iter().map(|f| f.name()).collect(),
+        }
+    }
+
+    /// Switches a feature of this dialect, by name.
+    pub fn set_feature(&mut self, name: &str, enabled: bool) -> Result<(), UnknownFeature> {
+        match self {
+            Options::Kind2(features) => match kind2::Feature::from_name(name) {
+                Some(feature) => {
+                    features.set(feature, enabled);
+                    Ok(())
+                }
+                None => Err(UnknownFeature {
+                    name: name.to_owned(),
+                    dialect: Dialect::Kind2,
+                }),
+            },
+        }
+    }
+}
+
+/// A feature name that the dialect does not define.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnknownFeature {
+    pub name: String,
+    pub dialect: Dialect,
+}
+
+impl fmt::Display for UnknownFeature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "dialect `{}` has no feature `{}`; its features are: {}",
+            self.dialect.name(),
+            self.name,
+            Options::feature_names(self.dialect).join(", ")
+        )
+    }
+}
+
+impl std::error::Error for UnknownFeature {}
+
+/// Reports every problem found in `source`, in source order.
+///
+/// Runs the parser and the dialect's feature checks. The typechecker joins in
+/// M2.
+pub fn check(source: &str, options: &Options) -> Vec<Diagnostic> {
+    let parsed = lustre_parser::parse(source, options.dialect());
+    let mut diagnostics = parsed.diagnostics;
+    match options {
+        Options::Kind2(features) => kind2::check(&parsed.program, features, &mut diagnostics),
+    }
+    diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
+    diagnostics
+}
+
+/// The long-form explanation of every diagnostic code, ordered by code.
+pub fn explanations() -> Vec<&'static Explanation> {
+    let mut all: Vec<&Explanation> = lustre_parser::codes::EXPLANATIONS
+        .iter()
+        .chain(codes::EXPLANATIONS)
+        .collect();
+    all.sort_by_key(|explanation| explanation.code.0);
+    all
+}
+
+/// The explanation of one code. The lookup ignores case.
+pub fn explain(code: &str) -> Option<&'static Explanation> {
+    explanations()
+        .into_iter()
+        .find(|explanation| explanation.code.0.eq_ignore_ascii_case(code))
 }

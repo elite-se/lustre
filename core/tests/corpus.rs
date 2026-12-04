@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use lustre_core::{Dialect, check};
+use lustre_core::{Options, Style, check};
 
 /// Every program in the corpus is valid, so `check` must stay silent on all of
 /// them.
@@ -15,9 +15,9 @@ fn corpus_checks_clean() {
             continue;
         }
         let source = fs::read_to_string(&path).expect("a readable corpus file");
-        let rendered: Vec<String> = check(&source, Dialect::Kind2)
+        let rendered: Vec<String> = check(&source, &Options::default())
             .iter()
-            .map(|d| d.render_short(&path.display().to_string(), &source))
+            .map(|d| d.render(&path.display().to_string(), &source, Style::Plain))
             .collect();
         assert!(rendered.is_empty(), "{}", rendered.join("\n"));
         checked += 1;

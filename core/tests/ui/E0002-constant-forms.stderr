@@ -1,0 +1,15 @@
+error[E0002]: several constants cannot share one value
+ --> E0002-constant-forms.lus:1:19
+  |
+1 | const a, b: int = 1;
+  |       ----        ^ this value
+  |       |
+  |       is given to all of these
+  |
+  = help: declare each constant on its own, with its own value
+
+error[E0002]: constant `c` has neither a type nor a value
+ --> E0002-constant-forms.lus:2:7
+  |
+2 | const c;
+  |       ^ expected `:` and a type, or `=` and a value

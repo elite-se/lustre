@@ -1,0 +1,10 @@
+error[E0002]: expected a declaration or end of file, found `nod`
+ --> E0002-not-a-declaration.lus:1:1
+  |
+1 | nod n(x: int) returns (y: int);
+  | ^^^ expected a declaration or end of file
+  |
+help: there is a keyword `node` with a similar name
+  |
+1 | node n(x: int) returns (y: int);
+  |    +

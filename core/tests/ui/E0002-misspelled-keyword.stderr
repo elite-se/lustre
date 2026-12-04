@@ -1,0 +1,11 @@
+error[E0002]: expected `returns`, found `retruns`
+ --> E0002-misspelled-keyword.lus:1:16
+  |
+1 | node n(x: int) retruns (y: int);
+  |                ^^^^^^^ expected `returns`
+  |
+help: there is a keyword `returns` with a similar name
+  |
+1 - node n(x: int) retruns (y: int);
+1 + node n(x: int) returns (y: int);
+  |

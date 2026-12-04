@@ -1,0 +1,429 @@
+//! Turns the syntax errors that the lexer and the parser find into diagnostics.
+//!
+//! The lexer listener and the error strategy (`strategy.rs`) record facts: the
+//! kind of error, the token found, the tokens expected.
+//! [`Collector::into_diagnostics`] words them for a reader.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use antlr4rust::error_listener::ErrorListener;
+use antlr4rust::errors::ANTLRError;
+use antlr4rust::int_stream::EOF;
+use antlr4rust::recognizer::Recognizer;
+use antlr4rust::token::{TOKEN_DEFAULT_CHANNEL, Token};
+use antlr4rust::token_factory::TokenFactory;
+use antlr4rust::{InputStream, TokenSource};
+
+use super::span_from;
+use crate::generated::kind2lexer::Kind2Lexer;
+use crate::{Diagnostic, Span, codes};
+
+/// How the input failed to fit the grammar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// One token is absent; the parser pretends it was there.
+    Missing,
+    /// One token is too many; the parser skips it.
+    Extraneous,
+    /// The token is not one of those that may follow.
+    Mismatched,
+    /// No alternative of the current rule fits the input, and the parser
+    /// cannot say which tokens would have.
+    NoAlternative,
+}
+
+enum Raw {
+    /// The lexer could not start a token here. One-based line, zero-based
+    /// column in characters.
+    Lexer { line: isize, column: isize },
+    Parser {
+        kind: Kind,
+        /// Inclusive byte range of the token that was found.
+        found: (isize, isize),
+        /// ANTLR's display names of the tokens that could have come instead.
+        expected: Vec<String>,
+    },
+}
+
+/// Collects syntax errors from the lexer and the parser.
+#[derive(Clone, Default)]
+pub(super) struct Collector(Rc<RefCell<Vec<Raw>>>);
+
+pub(super) struct LexerErrors(Collector);
+
+impl Collector {
+    pub(super) fn for_lexer(&self) -> LexerErrors {
+        LexerErrors(self.clone())
+    }
+
+    /// Called by the error strategy.
+    pub(super) fn parser_error(&self, kind: Kind, found: (isize, isize), expected: Vec<String>) {
+        self.0.borrow_mut().push(Raw::Parser {
+            kind,
+            found,
+            expected,
+        });
+    }
+
+    /// Words the collected errors, in the order they were found.
+    pub(super) fn into_diagnostics(self, source: &str) -> Vec<Diagnostic> {
+        let tokens = TokenEnds::lex(source);
+        let raws = self.0.borrow();
+
+        let unknown_at: Vec<usize> = raws
+            .iter()
+            .filter_map(|raw| match raw {
+                Raw::Lexer { line, column } => Some(offset_of(source, *line, *column)),
+                Raw::Parser { .. } => None,
+            })
+            .collect();
+
+        let mut diagnostics = Vec::new();
+        let mut last_unknown = None;
+        for raw in raws.iter() {
+            match raw {
+                Raw::Lexer { line, column } => {
+                    let start = offset_of(source, *line, *column);
+                    // A run of unknown characters is one mistake.
+                    if last_unknown != Some(start) {
+                        diagnostics.push(unknown_character(source, start));
+                    }
+                    let width = source[start..].chars().next().map_or(0, char::len_utf8);
+                    last_unknown = Some(start + width);
+                }
+                Raw::Parser {
+                    kind,
+                    found,
+                    expected,
+                } => {
+                    // The parser never saw the unknown characters. If they
+                    // stand right before the token it complains about, they
+                    // are the cause, and they are reported already.
+                    let found_start = usize::try_from(found.0).unwrap_or(0);
+                    let previous_end = tokens.last_before(found_start).unwrap_or(0);
+                    if unknown_at
+                        .iter()
+                        .any(|offset| (previous_end..found_start).contains(offset))
+                    {
+                        continue;
+                    }
+                    diagnostics.push(syntax_error(source, &tokens, *kind, *found, expected));
+                }
+            }
+        }
+        diagnostics
+    }
+}
+
+impl<'a, T: Recognizer<'a>> ErrorListener<'a, T> for LexerErrors {
+    fn syntax_error(
+        &self,
+        _recognizer: &T,
+        _offending_symbol: Option<&<T::TF as TokenFactory<'a>>::Inner>,
+        line: isize,
+        column: isize,
+        _msg: &str,
+        _error: Option<&ANTLRError>,
+    ) {
+        self.0.0.borrow_mut().push(Raw::Lexer { line, column });
+    }
+}
+
+/// End offsets of the tokens the parser sees, in source order.
+///
+/// A missing token is reported where the previous token ends, so that a
+/// comment or a line break in between does not move the error.
+struct TokenEnds(Vec<usize>);
+
+impl TokenEnds {
+    fn lex(source: &str) -> Self {
+        let mut lexer = Kind2Lexer::new(InputStream::new(source));
+        lexer.remove_error_listeners();
+        let mut ends = Vec::new();
+        loop {
+            let token = lexer.next_token();
+            if token.get_token_type() == EOF {
+                break;
+            }
+            if token.get_channel() == TOKEN_DEFAULT_CHANNEL {
+                ends.push(span_from(token.get_start(), token.get_stop()).end);
+            }
+        }
+        Self(ends)
+    }
+
+    /// The end of the last token that ends at or before `offset`.
+    fn last_before(&self, offset: usize) -> Option<usize> {
+        let count = self.0.partition_point(|end| *end <= offset);
+        count.checked_sub(1).map(|index| self.0[index])
+    }
+}
+
+fn unknown_character(source: &str, start: usize) -> Diagnostic {
+    let Some(character) = source[start..].chars().next() else {
+        return Diagnostic::error(
+            codes::UNKNOWN_CHARACTER,
+            "unexpected end of file",
+            Span::new(start, start),
+        );
+    };
+    let span = Span::new(start, start + character.len_utf8());
+    if character == '"' {
+        return Diagnostic::error(codes::UNKNOWN_CHARACTER, "unterminated string", span)
+            .label("this string is not closed on its line");
+    }
+    Diagnostic::error(
+        codes::UNKNOWN_CHARACTER,
+        format!("unknown character `{character}`"),
+        span,
+    )
+    .label("not part of any Lustre token")
+}
+
+fn syntax_error(
+    source: &str,
+    tokens: &TokenEnds,
+    kind: Kind,
+    found: (isize, isize),
+    expected_names: &[String],
+) -> Diagnostic {
+    let found_span = {
+        let span = span_from(found.0, found.1);
+        let end = span.end.min(source.len());
+        Span::new(span.start.min(end), end)
+    };
+    let found_text = match found_span.text(source) {
+        "" => "end of file".to_owned(),
+        text => format!("`{text}`"),
+    };
+    let expected = describe_expected(expected_names);
+
+    match kind {
+        Kind::Missing => {
+            let Some(insert_at) = tokens.last_before(found_span.start) else {
+                return Diagnostic::error(
+                    codes::SYNTAX_ERROR,
+                    format!("expected {expected}, found {found_text}"),
+                    found_span,
+                )
+                .label(format!("expected {expected}"));
+            };
+            let insert_at = Span::new(insert_at, insert_at);
+            let mut diagnostic = Diagnostic::error(
+                codes::SYNTAX_ERROR,
+                format!("expected {expected}, found {found_text}"),
+                insert_at,
+            )
+            .label(format!("expected {expected}"))
+            .secondary(found_span, "unexpected token");
+            // Only a single literal token can be offered as a fix.
+            if let Some(token) = expected
+                .strip_prefix('`')
+                .and_then(|rest| rest.strip_suffix('`'))
+                .filter(|token| !token.contains('`'))
+            {
+                diagnostic = diagnostic.suggest(format!("add `{token}`"), insert_at, token);
+            }
+            diagnostic
+        }
+        // Whether the parser will skip the token or not makes no difference to
+        // the reader, so both cases read the same.
+        Kind::Mismatched | Kind::Extraneous => {
+            let diagnostic = Diagnostic::error(
+                codes::SYNTAX_ERROR,
+                format!("expected {expected}, found {found_text}"),
+                found_span,
+            )
+            .label(format!("expected {expected}"));
+            match misspelled_keyword(found_span.text(source), expected_names) {
+                Some(keyword) => diagnostic.suggest(
+                    format!("there is a keyword `{keyword}` with a similar name"),
+                    found_span,
+                    keyword,
+                ),
+                None => diagnostic,
+            }
+        }
+        Kind::NoAlternative => Diagnostic::error(
+            codes::SYNTAX_ERROR,
+            format!("unexpected {found_text}"),
+            found_span,
+        )
+        .label("not expected here"),
+    }
+}
+
+/// The expected keyword that `found` is most likely a misspelling of.
+fn misspelled_keyword<'a>(found: &str, expected_names: &'a [String]) -> Option<&'a str> {
+    if found.is_empty() || !found.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    expected_names
+        .iter()
+        .filter_map(|name| name.strip_prefix('\'')?.strip_suffix('\''))
+        .filter(|keyword| keyword.chars().all(|c| c.is_ascii_alphabetic()))
+        // One edit for short keywords, two for longer ones: `nod`, `retruns`.
+        .map(|keyword| (edit_distance(found, keyword), keyword))
+        .filter(|(distance, keyword)| *distance <= if keyword.len() > 4 { 2 } else { 1 })
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, keyword)| keyword)
+}
+
+/// The number of single-character insertions, deletions, substitutions and
+/// swaps of neighbours that turn `a` into `b`.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut rows = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in rows.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in rows[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let substitution = rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut best = substitution.min(rows[i - 1][j] + 1).min(rows[i][j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(rows[i - 2][j - 2] + 1);
+            }
+            rows[i][j] = best;
+        }
+    }
+    rows[a.len()][b.len()]
+}
+
+/// A set of tokens that is better named than spelled out.
+struct Group {
+    description: &'static str,
+    /// All of these must be expected for the group to apply.
+    required: &'static [&'static str],
+    /// These belong to the group as well, where a dialect has them.
+    optional: &'static [&'static str],
+}
+
+/// Token names are ANTLR display names. Larger groups come first, because
+/// `int`, `real` and identifiers belong to more than one.
+const GROUPS: &[Group] = &[
+    Group {
+        description: "an expression",
+        required: &[
+            "'('", "'-'", "'pre'", "'int'", "'real'", "'not'", "'if'", "BOOL", "IDENT", "REAL",
+            "INT",
+        ],
+        optional: &[],
+    },
+    Group {
+        description: "a type",
+        required: &["'bool'", "'int'", "'real'", "IDENT"],
+        optional: &[],
+    },
+    Group {
+        description: "an operator",
+        required: &[
+            "'*'", "'/'", "'div'", "'mod'", "'+'", "'-'", "'='", "'<>'", "'<'", "'<='", "'>'",
+            "'>='", "'and'", "'or'", "'xor'", "'=>'", "'->'", "'fby'",
+        ],
+        optional: &[],
+    },
+    Group {
+        description: "an equation",
+        required: &["'('", "IDENT", "'assert'"],
+        optional: &["'check'", "'--%PROPERTY'"],
+    },
+    Group {
+        description: "a declaration",
+        required: &["'const'", "'type'", "'node'", "'function'"],
+        optional: &["'include'"],
+    },
+];
+
+/// Whether parsing should not resume at this token after an error.
+///
+/// A token that can start or continue an expression says little about where
+/// the broken construct ends: the parser would resume in the middle of it.
+pub(super) fn is_weak_resume_point(display_name: &str) -> bool {
+    let (expression, operator) = (&GROUPS[0], &GROUPS[2]);
+    expression.required.contains(&display_name)
+        || operator.required.contains(&display_name)
+        || FOREIGN.contains(&display_name)
+}
+
+/// Operators that the grammar accepts only to report them (see `lower.rs`).
+/// They must never be offered as something the parser expected.
+const FOREIGN: &[&str] = &["'=='", "'!='", "'!'", "'&&'", "'||'", "':='"];
+
+/// Words a set of expected tokens: "`;`", "`,` or `:`", "one of `)`, `;`, or
+/// an operator".
+fn describe_expected(names: &[String]) -> String {
+    let mut names: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !FOREIGN.contains(name))
+        .collect();
+
+    let mut groups = Vec::new();
+    for group in GROUPS {
+        if group.required.iter().all(|member| names.contains(member)) {
+            names.retain(|name| !group.required.contains(name) && !group.optional.contains(name));
+            groups.push(group.description.to_owned());
+        }
+    }
+
+    // Literal tokens first, then kinds of token, then groups; "end of file"
+    // reads best at the end.
+    let at_end = names.contains(&"EOF");
+    names.retain(|name| *name != "EOF");
+    let (mut parts, mut kinds): (Vec<String>, Vec<String>) = names
+        .into_iter()
+        .map(describe_token)
+        .partition(|part| part.starts_with('`'));
+    parts.sort();
+    kinds.sort();
+    parts.extend(kinds);
+    parts.extend(groups);
+    if at_end {
+        parts.push("end of file".to_owned());
+    }
+
+    match parts.as_slice() {
+        [] => "something else".to_owned(),
+        [only] => only.clone(),
+        [first, second] => format!("{first} or {second}"),
+        [init @ .., last] => format!("one of {}, or {last}", init.join(", ")),
+    }
+}
+
+fn describe_token(name: &str) -> String {
+    if let Some(literal) = name
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+    {
+        return format!("`{literal}`");
+    }
+    match name {
+        "IDENT" => "an identifier".to_owned(),
+        "INT" => "an integer".to_owned(),
+        "REAL" => "a real number".to_owned(),
+        "BOOL" => "`true` or `false`".to_owned(),
+        "STRING" => "a string".to_owned(),
+        "PROPERTY" => "`--%PROPERTY`".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// Byte offset of a one-based line and a zero-based character column.
+fn offset_of(source: &str, line: isize, column: isize) -> usize {
+    let line_start = source
+        .split_inclusive('\n')
+        .take(usize::try_from(line - 1).unwrap_or(0))
+        .map(str::len)
+        .sum::<usize>()
+        .min(source.len());
+    let in_line = source[line_start..]
+        .char_indices()
+        .nth(usize::try_from(column).unwrap_or(0))
+        .map_or(source.len() - line_start, |(i, _)| i);
+    line_start + in_line
+}

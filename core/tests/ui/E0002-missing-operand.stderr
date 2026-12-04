@@ -1,0 +1,5 @@
+error[E0002]: expected an expression, found `;`
+ --> E0002-missing-operand.lus:3:11
+  |
+3 |   y = x + ;
+  |           ^ expected an expression

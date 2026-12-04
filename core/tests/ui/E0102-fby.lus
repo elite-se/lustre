@@ -1,0 +1,4 @@
+node count(tick: bool) returns (n: int);
+let
+  n = 0 fby (if tick then n + 1 else n);
+tel

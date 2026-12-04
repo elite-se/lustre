@@ -3,8 +3,9 @@
 Parse Lustre programs, run them, and prove safety properties about them. See
 [PLAN.md](PLAN.md) for the design, the milestones and the open questions.
 
-Status: milestone M0. The parser handles a subset of the language, and
-`lustre check` reports syntax errors. Nothing is proved yet.
+Status: milestone M1. The parser handles the core language, and `lustre check`
+reports syntax errors and uses of switched-off dialect features. Nothing is
+typechecked or proved yet.
 
 ## Packages
 
@@ -47,6 +48,19 @@ Try the CLI:
 
 ```sh
 cargo run -p lustre-cli -- check core/tests/corpus/edge.lus
+cargo run -p lustre-cli -- check core/tests/ui/several-errors-in-one-file.lus
+cargo run -p lustre-cli -- explain E0003
+```
+
+## Diagnostics
+
+Every error and warning has a code, and `lustre explain <code>` describes it.
+`core/tests/ui/` holds one small program per case, next to a snapshot of what
+the user sees. After an intended change to a message, regenerate the snapshots
+and review the diff:
+
+```sh
+BLESS=1 cargo test -p lustre-core --test ui
 ```
 
 ## Changing a grammar

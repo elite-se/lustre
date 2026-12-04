@@ -4,15 +4,102 @@ use crate::span::Span;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
-    pub nodes: Vec<Node>,
+    pub declarations: Vec<Declaration>,
+}
+
+impl Program {
+    /// The nodes and functions, in source order.
+    pub fn nodes(&self) -> impl Iterator<Item = &Node> {
+        self.declarations
+            .iter()
+            .filter_map(|declaration| match declaration {
+                Declaration::Node(node) => Some(node),
+                _ => None,
+            })
+    }
+
+    /// The global constants, in source order.
+    pub fn constants(&self) -> impl Iterator<Item = &ConstDecl> {
+        self.declarations
+            .iter()
+            .filter_map(|declaration| match declaration {
+                Declaration::Const(constant) => Some(constant),
+                _ => None,
+            })
+    }
+
+    /// Calls `visit` on every expression of the program, parents before
+    /// children.
+    pub fn for_each_expr(&self, visit: &mut impl FnMut(&Expr)) {
+        for constant in self.constants() {
+            constant.value.iter().for_each(|value| value.walk(visit));
+        }
+        for node in self.nodes() {
+            for constant in &node.constants {
+                constant.value.iter().for_each(|value| value.walk(visit));
+            }
+            for item in &node.body {
+                match item {
+                    Item::Equation(equation) => equation.rhs.walk(visit),
+                    Item::Assert(assert) => assert.expr.walk(visit),
+                    Item::Property(property) => property.expr.walk(visit),
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Declaration {
+    Include(Include),
+    Const(ConstDecl),
+    Type(TypeDecl),
+    Node(Node),
+}
+
+/// `include "file.lus"`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Include {
+    /// The path as written, without the quotes.
+    pub path: String,
+    pub span: Span,
+}
+
+/// One constant. `const a, b: int;` yields two of these.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConstDecl {
+    pub name: Ident,
+    pub ty: Option<Type>,
+    /// `None` for a constant whose value comes from outside the program.
+    pub value: Option<Expr>,
+    pub span: Span,
+}
+
+/// One type name. `type a, b;` yields two of these.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeDecl {
+    pub name: Ident,
+    /// `None` for an abstract type.
+    pub definition: Option<Type>,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeKind {
+    /// May keep state between steps.
+    Node,
+    /// Stateless: the outputs depend only on the current inputs.
+    Function,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node {
+    pub kind: NodeKind,
     pub name: Ident,
     pub inputs: Vec<VarDecl>,
     pub outputs: Vec<VarDecl>,
     pub locals: Vec<VarDecl>,
+    pub constants: Vec<ConstDecl>,
     pub body: Vec<Item>,
     pub span: Span,
 }
@@ -35,16 +122,19 @@ pub struct Type {
     pub span: Span,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TypeKind {
     Bool,
     Int,
     Real,
+    /// A type declared with `type`.
+    Named(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     Equation(Equation),
+    Assert(Assert),
     Property(Property),
 }
 
@@ -52,6 +142,13 @@ pub enum Item {
 pub struct Equation {
     pub lhs: Vec<Ident>,
     pub rhs: Expr,
+    pub span: Span,
+}
+
+/// `assert e;`: an assumption about the node's environment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assert {
+    pub expr: Expr,
     pub span: Span,
 }
 
@@ -68,6 +165,37 @@ pub struct Expr {
     pub span: Span,
 }
 
+impl Expr {
+    /// Calls `visit` on this expression and then on everything inside it.
+    pub fn walk(&self, visit: &mut impl FnMut(&Expr)) {
+        visit(self);
+        match &self.kind {
+            ExprKind::Unary { operand, .. } => operand.walk(visit),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                lhs.walk(visit);
+                rhs.walk(visit);
+            }
+            ExprKind::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                condition.walk(visit);
+                then_branch.walk(visit);
+                else_branch.walk(visit);
+            }
+            ExprKind::Call { args: elements, .. } | ExprKind::Tuple(elements) => {
+                elements.iter().for_each(|element| element.walk(visit));
+            }
+            ExprKind::Bool(_)
+            | ExprKind::Int(_)
+            | ExprKind::Real(_)
+            | ExprKind::Name(_)
+            | ExprKind::Error => {}
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExprKind {
     Bool(bool),
@@ -78,10 +206,14 @@ pub enum ExprKind {
     Name(String),
     Unary {
         op: UnaryOp,
+        /// Where the operator itself is written.
+        op_span: Span,
         operand: Box<Expr>,
     },
     Binary {
         op: BinaryOp,
+        /// Where the operator itself is written.
+        op_span: Span,
         lhs: Box<Expr>,
         rhs: Box<Expr>,
     },
@@ -94,6 +226,8 @@ pub enum ExprKind {
         callee: Ident,
         args: Vec<Expr>,
     },
+    /// `(a, b)`: at least two elements.
+    Tuple(Vec<Expr>),
     /// Stands in for an expression that could not be parsed. A diagnostic has
     /// already been reported for it.
     Error,
@@ -104,6 +238,10 @@ pub enum UnaryOp {
     Neg,
     Not,
     Pre,
+    /// `int e`: conversion from `real`.
+    ToInt,
+    /// `real e`: conversion from `int`.
+    ToReal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,5 +262,8 @@ pub enum BinaryOp {
     Or,
     Xor,
     Implies,
+    /// `a -> b`: `a` in the first step, `b` afterwards.
     Arrow,
+    /// `a fby b`: `a` in the first step, the previous value of `b` afterwards.
+    Fby,
 }

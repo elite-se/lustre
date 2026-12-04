@@ -1,0 +1,4 @@
+node n(x: int) retruns (y: int);
+let
+  y = x;
+tel

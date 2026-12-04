@@ -1,0 +1,9 @@
+const limit = 10;
+const ratio = 0.5;
+const double = limit * 2;
+
+node n(x: int) returns (y: int);
+const offset = 1;
+let
+  y = x + offset;
+tel

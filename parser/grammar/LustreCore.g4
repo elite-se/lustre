@@ -1,21 +1,47 @@
-// The V4 core shared by every dialect. Dialect grammars import this file and
-// override the rules marked "extension point".
-//
-// M0 covers the subset needed to parse a plain node. M1 completes the core.
+// The V4 core shared by every dialect (PLAN.md section 4.2). Dialect grammars
+// import this file and override the rules marked "extension point".
 grammar LustreCore;
 
 program
-    : declaration* EOF
+    : (include | declaration)* EOF
+    ;
+
+include
+    : 'include' path=STRING ';'?
     ;
 
 // Extension point.
 declaration
-    : nodeDecl
+    : constDecl
+    | typeDecl
+    | nodeDecl
+    ;
+
+constDecl
+    : 'const' (constDef ';')+
+    ;
+
+// One rule for every form, so that the parser never has to look ahead past the
+// type to tell them apart; the lowering code rejects the combinations that
+// make no sense. Without a value, the constant's value comes from outside the
+// program.
+constDef
+    : IDENT (',' IDENT)* (':' typeName)? ('=' expr)?
+    ;
+
+typeDecl
+    : 'type' (typeDef ';')+
+    ;
+
+// Without a right-hand side the type is abstract.
+typeDef
+    : IDENT (',' IDENT)* ('=' typeName)?
     ;
 
 nodeDecl
-    : 'node' name=IDENT '(' inputs=paramList? ')' 'returns' '(' outputs=paramList ')' ';'?
-      localDecls?
+    : kind=('node' | 'function') name=IDENT
+      '(' inputs=paramList? ')' 'returns' '(' outputs=paramList ')' ';'?
+      localDecl*
       'let' bodyItem* 'tel' ';'?
     ;
 
@@ -27,23 +53,28 @@ paramGroup
     : IDENT (',' IDENT)* ':' typeName
     ;
 
-localDecls
-    : 'var' (paramGroup ';')+
+localDecl
+    : 'var' (paramGroup ';')+                # localVars
+    | 'const' (constDef ';')+                # localConsts
     ;
 
 typeName
     : 'bool'
     | 'int'
     | 'real'
+    | IDENT
     ;
 
 // Extension point.
 bodyItem
     : equation
+    | assertion
     ;
 
+// `==` and `:=` are accepted for the same reason as the foreign operators in
+// `expr` below.
 equation
-    : lhs '=' expr ';'
+    : lhs op=('=' | '==' | ':=') expr ';'
     ;
 
 lhs
@@ -51,28 +82,45 @@ lhs
     | '(' IDENT (',' IDENT)* ')'
     ;
 
-// Alternatives are listed from highest to lowest precedence.
+assertion
+    : 'assert' expr ';'
+    ;
+
+// Alternatives are listed from highest to lowest precedence. The order is the
+// one of Kind 2, which differs from Lustre V4 in two places: `fby` binds
+// tighter than the arithmetic operators, and unary minus binds looser than
+// `*`, so that `- a mod b` means `-(a mod b)`.
+//
+// No two alternatives start with the same tokens. The parser then sees an
+// error at the token where it occurs, not at the end of a failed lookahead.
+//
+// `==`, `!=`, `!`, `&&` and `||` are not Lustre. The grammar accepts them so
+// that the parser can name the Lustre operator and carry on; the lowering
+// code reports them as errors.
 expr
-    : callee=IDENT '(' (expr (',' expr)*)? ')'                 # call
-    | '(' expr ')'                                             # paren
-    | value=(BOOL | INT | REAL)                                # literal
-    | IDENT                                                    # name
-    | op=('-' | 'pre') expr                                    # unary
-    | expr op=('*' | '/' | 'div' | 'mod') expr                 # binary
-    | expr op=('+' | '-') expr                                 # binary
-    | op='not' expr                                            # unary
-    | expr op=('=' | '<>' | '<' | '<=' | '>' | '>=') expr      # binary
-    | expr op='and' expr                                       # binary
-    | expr op=('or' | 'xor') expr                              # binary
-    | <assoc=right> expr op='=>' expr                          # binary
-    | <assoc=right> expr op='->' expr                          # binary
-    | 'if' expr 'then' expr 'else' expr                        # ite
+    : callee=IDENT '(' (expr (',' expr)*)? ')'                         # call
+    | '(' expr (',' expr)* ')'                                         # paren
+    | value=(BOOL | INT | REAL)                                        # literal
+    | IDENT                                                            # name
+    | op=('not' | '!' | 'pre' | 'int' | 'real') expr                   # unary
+    | <assoc=right> expr op='fby' expr                                 # binary
+    | expr op=('*' | '/' | 'div' | 'mod') expr                         # binary
+    | op='-' expr                                                      # unary
+    | expr op=('+' | '-') expr                                         # binary
+    | expr op=('=' | '<>' | '<' | '<=' | '>' | '>=' | '==' | '!=') expr  # binary
+    | expr op=('and' | '&&') expr                                      # binary
+    | expr op=('or' | 'xor' | '||') expr                               # binary
+    | <assoc=right> expr op='=>' expr                                  # binary
+    | <assoc=right> expr op='->' expr                                  # binary
+    | 'if' expr 'then' expr 'else' expr                                # ite
     ;
 
 BOOL       : 'true' | 'false' ;
 IDENT      : [a-zA-Z_] [a-zA-Z_0-9]* ;
-REAL       : [0-9]+ '.' [0-9]* EXPONENT? | [0-9]+ EXPONENT ;
+// As in Kind 2: `.5` and `1.e3` are reals, `1.` is not.
+REAL       : [0-9]* '.' [0-9]+ EXPONENT? | [0-9]+ '.'? EXPONENT ;
 INT        : [0-9]+ ;
+STRING     : '"' ~["\r\n]* '"' ;
 SL_COMMENT : '--' ~[\r\n]* -> channel(HIDDEN) ;
 ML_COMMENT : ('(*' .*? '*)' | '/*' .*? '*/') -> channel(HIDDEN) ;
 WS         : [ \t\r\n]+ -> skip ;

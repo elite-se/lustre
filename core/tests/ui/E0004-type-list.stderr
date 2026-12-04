@@ -1,0 +1,11 @@
+error[E0004]: expected `type` before this declaration
+ --> E0004-type-list.lus:3:3
+  |
+3 |   handle;
+  |   ^^^^^^ continues the declaration above
+  |
+  = note: Kind 2 accepts one declaration per `type` keyword
+help: add `type`
+  |
+3 |   type handle;
+  |   ++++

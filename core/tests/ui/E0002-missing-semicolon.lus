@@ -1,0 +1,4 @@
+node n(x: int) returns (y: int);
+let
+  y = x -- the semicolon belongs before this comment
+tel

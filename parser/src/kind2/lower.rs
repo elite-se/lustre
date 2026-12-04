@@ -1,0 +1,482 @@
+//! Lowers the ANTLR parse tree to the AST.
+//!
+//! The tree can be incomplete after a syntax error. Lowering then keeps what
+//! it can and leaves out the rest; the parser has already reported the error.
+
+use std::rc::Rc;
+
+use antlr4rust::parser_rule_context::ParserRuleContext;
+use antlr4rust::token::Token;
+use antlr4rust::tree::TerminalNode;
+
+use super::span_from;
+use crate::generated::kind2parser::*;
+use crate::generated::kind2parser::{
+    Kind2_BOOL as TOKEN_BOOL, Kind2_IDENT as TOKEN_IDENT, Kind2_INT as TOKEN_INT,
+    Kind2_REAL as TOKEN_REAL,
+};
+use crate::{Diagnostic, Span, ast, codes};
+
+pub(super) fn program(
+    ctx: &ProgramContextAll<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> ast::Program {
+    let mut lowerer = Lowerer { diagnostics };
+
+    let mut declarations = Vec::new();
+    for include in ctx.include_all() {
+        declarations.extend(lowerer.include(&include).map(ast::Declaration::Include));
+    }
+    for declaration in ctx.declaration_all() {
+        lowerer.declaration(&declaration, &mut declarations);
+    }
+    // The two loops above lose the order in which includes and other
+    // declarations were written.
+    declarations.sort_by_key(|declaration| match declaration {
+        ast::Declaration::Include(include) => include.span.start,
+        ast::Declaration::Const(constant) => constant.span.start,
+        ast::Declaration::Type(ty) => ty.span.start,
+        ast::Declaration::Node(node) => node.span.start,
+    });
+    ast::Program { declarations }
+}
+
+type Terminal<'input> = TerminalNode<'input, Kind2ParserContextType>;
+type ExprCtx<'input> = Option<Rc<ExprContextAll<'input>>>;
+
+struct Lowerer<'a> {
+    diagnostics: &'a mut Vec<Diagnostic>,
+}
+
+impl Lowerer<'_> {
+    fn include(&mut self, ctx: &IncludeContextAll<'_>) -> Option<ast::Include> {
+        let path = real_token(ctx.path.as_deref()?)?;
+        Some(ast::Include {
+            path: path.get_text().trim_matches('"').to_owned(),
+            span: ctx_span(ctx),
+        })
+    }
+
+    fn declaration(&mut self, ctx: &DeclarationContextAll<'_>, out: &mut Vec<ast::Declaration>) {
+        if let Some(constants) = ctx.constDecl() {
+            for definition in constants.constDef_all() {
+                out.extend(
+                    self.constants(&definition)
+                        .into_iter()
+                        .map(ast::Declaration::Const),
+                );
+            }
+        } else if let Some(types) = ctx.typeDecl() {
+            for (index, definition) in types.typeDef_all().iter().enumerate() {
+                if index > 0 {
+                    self.type_without_keyword(definition);
+                }
+                out.extend(
+                    self.types(definition)
+                        .into_iter()
+                        .map(ast::Declaration::Type),
+                );
+            }
+        } else if let Some(node) = ctx.nodeDecl() {
+            out.extend(self.node(&node).map(ast::Declaration::Node));
+        }
+    }
+
+    /// The grammar has one permissive rule for constants; the combinations
+    /// that make no sense are rejected here.
+    fn constants(&mut self, ctx: &ConstDefContextAll<'_>) -> Vec<ast::ConstDecl> {
+        let span = ctx_span(ctx);
+        let names = idents(&ctx.IDENT_all());
+        let ty = ctx.typeName().and_then(|ty| type_name(&ty));
+        let value = ctx.expr().map(|value| self.expr(&value));
+
+        match (&value, names.as_slice()) {
+            (Some(value), [first, .., last]) => self.diagnostics.push(
+                Diagnostic::error(
+                    codes::SYNTAX_ERROR,
+                    "several constants cannot share one value",
+                    value.span,
+                )
+                .label("this value")
+                .secondary(first.span.to(last.span), "is given to all of these")
+                .help("declare each constant on its own, with its own value"),
+            ),
+            (None, [first, ..]) if ty.is_none() => self.diagnostics.push(
+                Diagnostic::error(
+                    codes::SYNTAX_ERROR,
+                    format!("constant `{}` has neither a type nor a value", first.name),
+                    span,
+                )
+                .label("expected `:` and a type, or `=` and a value"),
+            ),
+            _ => {}
+        }
+
+        if let ([name], None, Some(value)) = (names.as_slice(), &ty, &value) {
+            self.untyped_constant(name, value);
+        }
+
+        names
+            .into_iter()
+            .map(|name| ast::ConstDecl {
+                name,
+                ty: ty.clone(),
+                value: value.clone(),
+                span,
+            })
+            .collect()
+    }
+
+    /// Lustre V4 lets one `type` keyword introduce a list of declarations.
+    /// Kind 2 wants the keyword before each one.
+    fn type_without_keyword(&mut self, ctx: &TypeDefContextAll<'_>) {
+        let span = ctx_span(ctx);
+        let start = Span::new(span.start, span.start);
+        self.diagnostics.push(
+            Diagnostic::error(
+                codes::KEYWORD_PER_TYPE,
+                "expected `type` before this declaration",
+                span,
+            )
+            .label("continues the declaration above")
+            .note("Kind 2 accepts one declaration per `type` keyword")
+            .suggest("add `type`", start, "type "),
+        );
+    }
+
+    /// Kind 2 rejects a constant that has a value and no type, so the dialect
+    /// does too.
+    fn untyped_constant(&mut self, name: &ast::Ident, value: &ast::Expr) {
+        let diagnostic = Diagnostic::error(
+            codes::UNTYPED_CONSTANT,
+            format!("constant `{}` has no type", name.name),
+            name.span,
+        )
+        .label("needs a type")
+        .note("the `kind2` dialect requires a type on every constant, as Kind 2 does");
+
+        // Only a literal shows its type without a typechecker.
+        let ty = match value.kind {
+            ast::ExprKind::Bool(_) => Some("bool"),
+            ast::ExprKind::Int(_) => Some("int"),
+            ast::ExprKind::Real(_) => Some("real"),
+            _ => None,
+        };
+        let after_name = Span::new(name.span.end, name.span.end);
+        self.diagnostics.push(match ty {
+            Some(ty) => diagnostic.suggest(
+                format!("add the type `{ty}`"),
+                after_name,
+                format!(": {ty}"),
+            ),
+            None => diagnostic.help("write the type after the name, for example `c: int = 1`"),
+        });
+    }
+
+    fn types(&mut self, ctx: &TypeDefContextAll<'_>) -> Vec<ast::TypeDecl> {
+        let span = ctx_span(ctx);
+        let definition = ctx.typeName().and_then(|ty| type_name(&ty));
+        idents(&ctx.IDENT_all())
+            .into_iter()
+            .map(|name| ast::TypeDecl {
+                name,
+                definition: definition.clone(),
+                span,
+            })
+            .collect()
+    }
+
+    fn node(&mut self, ctx: &NodeDeclContextAll<'_>) -> Option<ast::Node> {
+        let kind = match real_token(ctx.kind.as_deref()?)?.get_text() {
+            "function" => ast::NodeKind::Function,
+            _ => ast::NodeKind::Node,
+        };
+        let params = |list: &Option<Rc<ParamListContextAll<'_>>>| {
+            list.as_ref()
+                .map(|list| var_decls(&list.paramGroup_all()))
+                .unwrap_or_default()
+        };
+
+        let mut locals = Vec::new();
+        let mut constants = Vec::new();
+        for local in ctx.localDecl_all() {
+            match &*local {
+                LocalDeclContextAll::LocalVarsContext(vars) => {
+                    locals.extend(var_decls(&vars.paramGroup_all()));
+                }
+                LocalDeclContextAll::LocalConstsContext(consts) => {
+                    for definition in consts.constDef_all() {
+                        constants.extend(self.constants(&definition));
+                    }
+                }
+                LocalDeclContextAll::Error(_) => {}
+            }
+        }
+
+        Some(ast::Node {
+            kind,
+            name: ident(ctx.name.as_deref()?)?,
+            inputs: params(&ctx.inputs),
+            outputs: params(&ctx.outputs),
+            locals,
+            constants,
+            body: ctx
+                .bodyItem_all()
+                .iter()
+                .filter_map(|item| self.item(item))
+                .collect(),
+            span: ctx_span(ctx),
+        })
+    }
+
+    fn item(&mut self, ctx: &BodyItemContextAll<'_>) -> Option<ast::Item> {
+        if let Some(equation) = ctx.equation() {
+            let span = ctx_span(&*equation);
+            let lhs = idents(&equation.lhs()?.IDENT_all());
+            if let Some(op) = equation.op.as_deref().and_then(real_token) {
+                self.check_operator(op, "=");
+            }
+            let rhs = self.operand(equation.expr(), span);
+            return Some(ast::Item::Equation(ast::Equation { lhs, rhs, span }));
+        }
+        if let Some(assertion) = ctx.assertion() {
+            let span = ctx_span(&*assertion);
+            let expr = self.operand(assertion.expr(), span);
+            return Some(ast::Item::Assert(ast::Assert { expr, span }));
+        }
+        let property = ctx.property()?;
+        let span = ctx_span(&*property);
+        let expr = self.operand(property.expr(), span);
+        Some(ast::Item::Property(ast::Property { expr, span }))
+    }
+
+    /// Lowers a sub-expression that the grammar requires. If the parser could
+    /// not produce it, the result is an error expression located at `parent`.
+    fn operand(&mut self, ctx: ExprCtx<'_>, parent: Span) -> ast::Expr {
+        match ctx {
+            Some(ctx) => self.expr(&ctx),
+            None => ast::Expr {
+                kind: ast::ExprKind::Error,
+                span: parent,
+            },
+        }
+    }
+
+    fn expr(&mut self, ctx: &ExprContextAll<'_>) -> ast::Expr {
+        use ast::ExprKind;
+
+        let span = expr_span(ctx);
+        let kind = match ctx {
+            // One element is a parenthesised expression, more are a tuple.
+            ExprContextAll::ParenContext(paren) => match paren.expr_all().as_slice() {
+                [] => ExprKind::Error,
+                [only] => return self.expr(only),
+                elements => ExprKind::Tuple(elements.iter().map(|e| self.expr(e)).collect()),
+            },
+            ExprContextAll::LiteralContext(literal) => {
+                match literal.value.as_deref().and_then(real_token) {
+                    Some(token) => match token.get_token_type() {
+                        TOKEN_BOOL => ExprKind::Bool(token.get_text() == "true"),
+                        TOKEN_INT => ExprKind::Int(token.get_text().to_owned()),
+                        TOKEN_REAL => ExprKind::Real(token.get_text().to_owned()),
+                        _ => ExprKind::Error,
+                    },
+                    None => ExprKind::Error,
+                }
+            }
+            ExprContextAll::NameContext(name) => {
+                match name.IDENT().and_then(|name| ident(&*name.symbol)) {
+                    Some(name) => ExprKind::Name(name.name),
+                    None => ExprKind::Error,
+                }
+            }
+            ExprContextAll::UnaryContext(unary) => {
+                let token = unary.op.as_deref().and_then(real_token);
+                match token.and_then(|token| Some((token, unary_op(token.get_text())?))) {
+                    Some((token, (op, lustre))) => {
+                        self.check_operator(token, lustre);
+                        ExprKind::Unary {
+                            op,
+                            op_span: token_span(token),
+                            operand: Box::new(self.operand(unary.expr(), span)),
+                        }
+                    }
+                    None => ExprKind::Error,
+                }
+            }
+            ExprContextAll::BinaryContext(binary) => {
+                let token = binary.op.as_deref().and_then(real_token);
+                match token.and_then(|token| Some((token, binary_op(token.get_text())?))) {
+                    Some((token, (op, lustre))) => {
+                        self.check_operator(token, lustre);
+                        ExprKind::Binary {
+                            op,
+                            op_span: token_span(token),
+                            lhs: Box::new(self.operand(binary.expr(0), span)),
+                            rhs: Box::new(self.operand(binary.expr(1), span)),
+                        }
+                    }
+                    None => ExprKind::Error,
+                }
+            }
+            ExprContextAll::IteContext(ite) => ExprKind::If {
+                condition: Box::new(self.operand(ite.expr(0), span)),
+                then_branch: Box::new(self.operand(ite.expr(1), span)),
+                else_branch: Box::new(self.operand(ite.expr(2), span)),
+            },
+            ExprContextAll::CallContext(call) => match call.callee.as_deref().and_then(ident) {
+                Some(callee) => ExprKind::Call {
+                    callee,
+                    args: call.expr_all().iter().map(|arg| self.expr(arg)).collect(),
+                },
+                None => ExprKind::Error,
+            },
+            ExprContextAll::Error(_) => ExprKind::Error,
+        };
+        ast::Expr { kind, span }
+    }
+
+    /// Reports `written` if it is an operator from another language. `lustre`
+    /// is how Lustre spells it.
+    fn check_operator<T: Token<Data = str> + ?Sized>(&mut self, written: &T, lustre: &str) {
+        let text = written.get_text();
+        // After a syntax error the operator slot can hold any token, so only
+        // the known foreign operators count.
+        if !FOREIGN_OPERATORS.contains(&text) {
+            return;
+        }
+        let span = token_span(written);
+        // `!x` needs a space after the keyword that replaces `!`.
+        let replacement = if lustre == "not" { "not " } else { lustre };
+        self.diagnostics.push(
+            Diagnostic::error(
+                codes::FOREIGN_OPERATOR,
+                format!("`{text}` is not a Lustre operator"),
+                span,
+            )
+            .label(format!("Lustre writes `{lustre}`"))
+            .suggest(format!("use `{lustre}`"), span, replacement),
+        );
+    }
+}
+
+/// Operators that the grammar accepts only so that they can be reported.
+const FOREIGN_OPERATORS: &[&str] = &["==", "!=", "!", "&&", "||", ":="];
+
+fn token_span<T: Token + ?Sized>(token: &T) -> Span {
+    span_from(token.get_start(), token.get_stop())
+}
+
+fn ctx_span<'input, C: ParserRuleContext<'input>>(ctx: &C) -> Span {
+    span_from(ctx.start().get_start(), ctx.stop().get_stop())
+}
+
+/// `None` for a token the parser made up while recovering from an error.
+fn real_token<T: Token + ?Sized>(token: &T) -> Option<&T> {
+    (token.get_token_index() >= 0).then_some(token)
+}
+
+fn ident<T: Token<Data = str> + ?Sized>(token: &T) -> Option<ast::Ident> {
+    let token = real_token(token)?;
+    Some(ast::Ident {
+        name: token.get_text().to_owned(),
+        span: token_span(token),
+    })
+}
+
+/// The identifiers among `terminals`.
+///
+/// The generated `IDENT_all()` accessors return every terminal child of a
+/// rule, punctuation included, so the token type has to be checked here.
+fn idents(terminals: &[Rc<Terminal<'_>>]) -> Vec<ast::Ident> {
+    terminals
+        .iter()
+        .filter(|terminal| terminal.symbol.get_token_type() == TOKEN_IDENT)
+        .filter_map(|terminal| ident(&*terminal.symbol))
+        .collect()
+}
+
+fn var_decls(groups: &[Rc<ParamGroupContextAll<'_>>]) -> Vec<ast::VarDecl> {
+    let mut decls = Vec::new();
+    for group in groups {
+        // Without a type there is nothing to declare.
+        let Some(ty) = group.typeName().and_then(|ty| type_name(&ty)) else {
+            continue;
+        };
+        for name in idents(&group.IDENT_all()) {
+            decls.push(ast::VarDecl {
+                name,
+                ty: ty.clone(),
+            });
+        }
+    }
+    decls
+}
+
+fn type_name(ctx: &TypeNameContextAll<'_>) -> Option<ast::Type> {
+    let start = ctx.start();
+    let token = real_token(&*start)?;
+    let kind = match token.get_text() {
+        "bool" => ast::TypeKind::Bool,
+        "int" => ast::TypeKind::Int,
+        "real" => ast::TypeKind::Real,
+        name if token.get_token_type() == TOKEN_IDENT => ast::TypeKind::Named(name.to_owned()),
+        _ => return None,
+    };
+    Some(ast::Type {
+        kind,
+        span: ctx_span(ctx),
+    })
+}
+
+fn expr_span(ctx: &ExprContextAll<'_>) -> Span {
+    match ctx {
+        ExprContextAll::CallContext(c) => ctx_span(c),
+        ExprContextAll::ParenContext(c) => ctx_span(c),
+        ExprContextAll::BinaryContext(c) => ctx_span(c),
+        ExprContextAll::NameContext(c) => ctx_span(c),
+        ExprContextAll::UnaryContext(c) => ctx_span(c),
+        ExprContextAll::IteContext(c) => ctx_span(c),
+        ExprContextAll::LiteralContext(c) => ctx_span(c),
+        ExprContextAll::Error(c) => ctx_span(c),
+    }
+}
+
+/// The operator a token stands for, and how Lustre spells it.
+fn unary_op(text: &str) -> Option<(ast::UnaryOp, &'static str)> {
+    use ast::UnaryOp::*;
+    Some(match text {
+        "-" => (Neg, "-"),
+        "not" | "!" => (Not, "not"),
+        "pre" => (Pre, "pre"),
+        "int" => (ToInt, "int"),
+        "real" => (ToReal, "real"),
+        _ => return None,
+    })
+}
+
+/// The operator a token stands for, and how Lustre spells it.
+fn binary_op(text: &str) -> Option<(ast::BinaryOp, &'static str)> {
+    use ast::BinaryOp::*;
+    Some(match text {
+        "*" => (Mul, "*"),
+        "/" => (Div, "/"),
+        "div" => (IntDiv, "div"),
+        "mod" => (Mod, "mod"),
+        "+" => (Add, "+"),
+        "-" => (Sub, "-"),
+        "=" | "==" => (Eq, "="),
+        "<>" | "!=" => (Ne, "<>"),
+        "<" => (Lt, "<"),
+        "<=" => (Le, "<="),
+        ">" => (Gt, ">"),
+        ">=" => (Ge, ">="),
+        "and" | "&&" => (And, "and"),
+        "or" | "||" => (Or, "or"),
+        "xor" => (Xor, "xor"),
+        "=>" => (Implies, "=>"),
+        "->" => (Arrow, "->"),
+        "fby" => (Fby, "fby"),
+        _ => return None,
+    })
+}

@@ -1,0 +1,20 @@
+-- A stopwatch: `toggle` starts and stops it, `clear` sets it back to zero.
+node stopwatch(toggle, clear: bool) returns (time: int; running: bool);
+let
+  running = false -> if toggle then not pre running else pre running;
+  time = 0 -> if clear then 0
+              else if running then pre time + 1
+              else pre time;
+tel
+
+node stopwatch_observer(toggle, clear: bool) returns (ok: bool);
+var
+  time: int;
+  running: bool;
+let
+  (time, running) = stopwatch(toggle, clear);
+  -- Time never runs backwards unless the stopwatch is cleared.
+  ok = true -> clear or time >= pre time;
+  check ok;
+  check time >= 0;
+tel

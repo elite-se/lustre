@@ -1,4 +1,6 @@
-use lustre_parser::ast::{Expr, ExprKind, Item, Node, TypeKind, VarDecl};
+use lustre_parser::ast::{
+    Declaration, Expr, ExprKind, Item, Node, NodeKind, Program, TypeKind, VarDecl,
+};
 use lustre_parser::{Dialect, Parsed, parse};
 
 const COUNTER: &str = include_str!("data/counter.lus");
@@ -9,13 +11,17 @@ fn parse_ok(source: &str) -> Parsed {
     parsed
 }
 
+fn nodes(program: &Program) -> Vec<&Node> {
+    program.nodes().collect()
+}
+
 /// Parses `expr` as the right-hand side of an equation and prints its tree.
 fn tree_of(expr: &str) -> String {
     let source = format!("node n(a, b, c: int) returns (x: int); let x = {expr}; tel");
     let parsed = parse_ok(&source);
-    match &parsed.program.nodes[0].body[0] {
+    match &nodes(&parsed.program)[0].body[0] {
         Item::Equation(equation) => sexp(&equation.rhs),
-        Item::Property(_) => panic!("expected an equation"),
+        other => panic!("expected an equation, got {other:?}"),
     }
 }
 
@@ -23,8 +29,8 @@ fn sexp(expr: &Expr) -> String {
     match &expr.kind {
         ExprKind::Bool(value) => value.to_string(),
         ExprKind::Int(text) | ExprKind::Real(text) | ExprKind::Name(text) => text.clone(),
-        ExprKind::Unary { op, operand } => format!("({op:?} {})", sexp(operand)),
-        ExprKind::Binary { op, lhs, rhs } => format!("({op:?} {} {})", sexp(lhs), sexp(rhs)),
+        ExprKind::Unary { op, operand, .. } => format!("({op:?} {})", sexp(operand)),
+        ExprKind::Binary { op, lhs, rhs, .. } => format!("({op:?} {} {})", sexp(lhs), sexp(rhs)),
         ExprKind::If {
             condition,
             then_branch,
@@ -38,6 +44,10 @@ fn sexp(expr: &Expr) -> String {
         ExprKind::Call { callee, args } => {
             let args: Vec<String> = args.iter().map(sexp).collect();
             format!("({} {})", callee.name, args.join(" "))
+        }
+        ExprKind::Tuple(elements) => {
+            let elements: Vec<String> = elements.iter().map(sexp).collect();
+            format!("(Tuple {})", elements.join(" "))
         }
         ExprKind::Error => "<error>".to_owned(),
     }
@@ -59,11 +69,12 @@ fn signature(node: &Node) -> [Vec<&str>; 3] {
 #[test]
 fn parses_the_counter_example() {
     let parsed = parse_ok(COUNTER);
-    let [counter, observer] = parsed.program.nodes.as_slice() else {
-        panic!("expected two nodes, got {}", parsed.program.nodes.len());
+    let [counter, observer] = nodes(&parsed.program)[..] else {
+        panic!("expected two nodes");
     };
 
     assert_eq!(counter.name.name, "counter");
+    assert_eq!(counter.kind, NodeKind::Node);
     assert_eq!(
         signature(counter),
         [vec!["reset", "limit"], vec!["n", "at_limit"], vec!["prev"]]
@@ -89,7 +100,7 @@ fn parses_the_counter_example() {
 #[test]
 fn spans_point_at_the_source() {
     let parsed = parse_ok(COUNTER);
-    let counter = &parsed.program.nodes[0];
+    let counter = nodes(&parsed.program)[0];
 
     assert_eq!(counter.name.span.text(COUNTER), "counter");
     assert_eq!(counter.name.span.line_col(COUNTER), (2, 6));
@@ -106,12 +117,12 @@ fn spans_point_at_the_source() {
 #[test]
 fn kind2_properties_extend_the_core_grammar() {
     let parsed = parse_ok(COUNTER);
-    let properties: Vec<String> = parsed.program.nodes[1]
+    let properties: Vec<String> = nodes(&parsed.program)[1]
         .body
         .iter()
         .filter_map(|item| match item {
             Item::Property(property) => Some(sexp(&property.expr)),
-            Item::Equation(_) => None,
+            _ => None,
         })
         .collect();
 
@@ -124,7 +135,6 @@ fn kind2_properties_extend_the_core_grammar() {
 fn operator_precedence_and_associativity() {
     assert_eq!(tree_of("a + b * c"), "(Add a (Mul b c))");
     assert_eq!(tree_of("a - b - c"), "(Sub (Sub a b) c)");
-    assert_eq!(tree_of("- a * b"), "(Mul (Neg a) b)");
     assert_eq!(tree_of("a -> b -> c"), "(Arrow a (Arrow b c))");
     assert_eq!(tree_of("0 -> pre a + 1"), "(Arrow 0 (Add (Pre a) 1))");
     assert_eq!(tree_of("(a + b) * c"), "(Mul (Add a b) c)");
@@ -135,14 +145,36 @@ fn operator_precedence_and_associativity() {
     );
 }
 
+/// The two places where Kind 2 deviates from Lustre V4. Both change what a
+/// program computes, so they are pinned here. Checked against Kind 2 3.0.0
+/// (unary minus) and its development branch (`fby`).
+#[test]
+fn precedence_follows_kind2_where_it_differs_from_lustre_v4() {
+    // Unary minus binds looser than `*`, `div` and `mod`: -(5 mod 3) = -2,
+    // while (-5) mod 3 = 1.
+    assert_eq!(tree_of("- a mod b"), "(Neg (Mod a b))");
+    assert_eq!(tree_of("- a * b"), "(Neg (Mul a b))");
+    assert_eq!(tree_of("- a + b"), "(Add (Neg a) b)");
+    assert_eq!(tree_of("a * - b * c"), "(Mul a (Neg (Mul b c)))");
+    assert_eq!(tree_of("a - - b"), "(Sub a (Neg b))");
+
+    // `fby` binds tighter than the arithmetic operators.
+    assert_eq!(tree_of("0 fby a + 1"), "(Add (Fby 0 a) 1)");
+    assert_eq!(tree_of("2 fby a * b"), "(Mul (Fby 2 a) b)");
+    assert_eq!(tree_of("a fby b fby c"), "(Fby a (Fby b c))");
+    assert_eq!(tree_of("a fby b -> c"), "(Arrow (Fby a b) c)");
+    assert_eq!(tree_of("pre a fby b"), "(Fby (Pre a) b)");
+    assert_eq!(tree_of("- a fby b"), "(Neg (Fby a b))");
+}
+
 #[test]
 fn boolean_operator_precedence() {
     let tree_of = |expr: &str| {
         let source = format!("node n(a, b, c: bool) returns (x: bool); let x = {expr}; tel");
         let parsed = parse_ok(&source);
-        match &parsed.program.nodes[0].body[0] {
+        match &nodes(&parsed.program)[0].body[0] {
             Item::Equation(equation) => sexp(&equation.rhs),
-            Item::Property(_) => panic!("expected an equation"),
+            other => panic!("expected an equation, got {other:?}"),
         }
     };
     assert_eq!(tree_of("a or b and c"), "(Or a (And b c))");
@@ -150,6 +182,101 @@ fn boolean_operator_precedence() {
     assert_eq!(tree_of("a => b => c"), "(Implies a (Implies b c))");
     assert_eq!(tree_of("a and b => c or a"), "(Implies (And a b) (Or c a))");
     assert_eq!(tree_of("true -> false"), "(Arrow true false)");
+}
+
+#[test]
+fn conversions_tuples_and_calls() {
+    assert_eq!(tree_of("int 2.5 + a"), "(Add (ToInt 2.5) a)");
+    assert_eq!(tree_of("f(real a, b)"), "(f (ToReal a) b)");
+    assert_eq!(tree_of("f()"), "(f )");
+    assert_eq!(
+        tree_of("if a > 0 then (a, b) else (b, a)"),
+        "(If (Gt a 0) (Tuple a b) (Tuple b a))"
+    );
+}
+
+#[test]
+fn declarations_of_the_core() {
+    let source = r#"
+include "lib.lus"
+
+const
+  limit: int = 10;
+  pi: real = 3.14;
+  low, high: real;
+
+type speed = real;
+type handle;
+type a, b = int;
+
+function double(x: speed) returns (y: speed);
+let
+  y = 2.0 * x;
+tel
+
+node clamp(x: int) returns (y: int);
+const half: int = limit div 2;
+var over: bool;
+let
+  assert x >= 0;
+  over = x > half;
+  y = if over then half else x;
+tel
+"#;
+    let parsed = parse_ok(source);
+    let summary: Vec<String> = parsed
+        .program
+        .declarations
+        .iter()
+        .map(|declaration| match declaration {
+            Declaration::Include(include) => format!("include {}", include.path),
+            Declaration::Const(constant) => format!(
+                "const {}: {} = {}",
+                constant.name.name,
+                constant
+                    .ty
+                    .as_ref()
+                    .map_or("?".to_owned(), |ty| format!("{:?}", ty.kind)),
+                constant.value.as_ref().map_or("?".to_owned(), sexp),
+            ),
+            Declaration::Type(ty) => format!(
+                "type {} = {}",
+                ty.name.name,
+                ty.definition
+                    .as_ref()
+                    .map_or("?".to_owned(), |ty| format!("{:?}", ty.kind)),
+            ),
+            Declaration::Node(node) => format!("{:?} {}", node.kind, node.name.name),
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            "include lib.lus",
+            "const limit: Int = 10",
+            "const pi: Real = 3.14",
+            "const low: Real = ?",
+            "const high: Real = ?",
+            "type speed = Real",
+            "type handle = ?",
+            "type a = Int",
+            "type b = Int",
+            "Function double",
+            "Node clamp",
+        ]
+    );
+
+    let double = nodes(&parsed.program)[0];
+    assert_eq!(
+        double.inputs[0].ty.kind,
+        TypeKind::Named("speed".to_owned())
+    );
+
+    let clamp = nodes(&parsed.program)[1];
+    assert_eq!(clamp.constants[0].name.name, "half");
+    assert_eq!(names(&clamp.locals), ["over"]);
+    assert!(matches!(clamp.body[0], Item::Assert(_)));
+    assert_eq!(clamp.body.len(), 3);
 }
 
 #[test]
@@ -165,7 +292,7 @@ let
 tel
 ";
     let parsed = parse_ok(source);
-    assert_eq!(parsed.program.nodes[0].body.len(), 1);
+    assert_eq!(nodes(&parsed.program)[0].body.len(), 1);
 }
 
 #[test]
@@ -185,16 +312,224 @@ tel
         .diagnostics
         .iter()
         .map(|d| {
-            let (line, column) = d.span.line_col(source);
-            (line, column, d.span.text(source))
+            let (line, column) = d.primary.span.line_col(source);
+            (line, column, d.message.as_str())
         })
         .collect();
-    // A missing `:` in the declaration, and a missing `;` before `n`.
-    assert_eq!(found, [(2, 10, "int"), (5, 3, "n")]);
+    assert_eq!(
+        found,
+        [
+            (2, 10, "expected `,` or `:`, found `int`"),
+            // Reported where the `;` belongs, not at the token after it.
+            (4, 20, "expected `;`, found `n`"),
+        ]
+    );
 
-    let counter = &parsed.program.nodes[0];
+    let counter = nodes(&parsed.program)[0];
     assert_eq!(counter.name.name, "counter");
     assert_eq!(counter.body.len(), 2);
+}
+
+#[test]
+fn a_missing_token_is_reported_before_a_comment_not_after_it() {
+    let source = "node n(a: int) returns (x: int);\nlet\n  x = a -- note\n  -- more\ntel\n";
+    let parsed = parse(source, Dialect::Kind2);
+    let [diagnostic] = parsed.diagnostics.as_slice() else {
+        panic!("expected one diagnostic, got {:?}", parsed.diagnostics);
+    };
+    assert_eq!(diagnostic.primary.span.line_col(source), (3, 8));
+    assert_eq!(diagnostic.suggestions[0].edits[0].replacement, ";");
+}
+
+#[test]
+fn operators_from_other_languages_are_reported_and_understood() {
+    let source = "node n(a, b: int) returns (x: bool); let x := a == b && !(a != b) || false; tel";
+    let parsed = parse(source, Dialect::Kind2);
+
+    let reported: Vec<(&str, &str)> = parsed
+        .diagnostics
+        .iter()
+        .map(|d| {
+            (
+                d.primary.span.text(source),
+                d.suggestions[0].edits[0].replacement.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            (":=", "="),
+            ("==", "="),
+            ("&&", "and"),
+            ("!", "not "),
+            ("!=", "<>"),
+            ("||", "or"),
+        ]
+    );
+
+    // The tree is the one the Lustre operators would have produced.
+    let Item::Equation(equation) = &nodes(&parsed.program)[0].body[0] else {
+        panic!("expected an equation");
+    };
+    assert_eq!(
+        sexp(&equation.rhs),
+        "(Or (And (Eq a b) (Not (Ne a b))) false)"
+    );
+}
+
+fn messages(source: &str) -> Vec<String> {
+    parse(source, Dialect::Kind2)
+        .diagnostics
+        .iter()
+        .map(|d| d.message.clone())
+        .collect()
+}
+
+/// One mistake, one error: the parser must not report the remains of a broken
+/// construct as further errors.
+#[test]
+fn one_mistake_gives_one_error() {
+    let equation = |rhs: &str| {
+        messages(&format!(
+            "node n(a: int) returns (b, c: int);\nlet\n  b = {rhs};\n  c = a;\ntel\n"
+        ))
+    };
+    assert_eq!(equation("a +"), ["expected an expression, found `;`"]);
+    assert_eq!(
+        equation("(a + ) * 2"),
+        ["expected an expression, found `)`"]
+    );
+    assert_eq!(equation("a + * 2"), ["expected an expression, found `*`"]);
+    assert_eq!(equation("f(a, )"), ["expected an expression, found `)`"]);
+    assert_eq!(equation("a)"), ["expected `;`, found `)`"]);
+    assert_eq!(equation("1 2"), ["expected `;`, found `2`"]);
+    // A keyword is never dropped to make the next token fit.
+    assert_eq!(
+        equation("if then 1 else 2"),
+        ["expected an expression, found `then`"]
+    );
+    assert_eq!(
+        equation("if a then else 2"),
+        ["expected an expression, found `else`"]
+    );
+    // The parser never sees unknown characters, so it must not complain about
+    // the token after them.
+    assert_eq!(equation("a ?? 1"), ["unknown character `?`"]);
+}
+
+/// A `;` ends a broken statement, and the statements after it are parsed
+/// normally.
+#[test]
+fn parsing_resumes_after_the_semicolon_of_a_broken_statement() {
+    let source =
+        "node n(a: int) returns (b, c, d: int);\nlet\n  b + 1 = 2;\n  c = a;\n  d = ;\ntel\n";
+    let parsed = parse(source, Dialect::Kind2);
+
+    let found: Vec<(usize, &str)> = parsed
+        .diagnostics
+        .iter()
+        .map(|d| (d.primary.span.line_col(source).0, d.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (3, "expected `,` or `=`, found `+`"),
+            (5, "expected an expression, found `;`"),
+        ]
+    );
+
+    let defined: Vec<&str> = nodes(&parsed.program)[0]
+        .body
+        .iter()
+        .filter_map(|item| match item {
+            Item::Equation(equation) => equation.lhs.first().map(|name| name.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(defined.contains(&"c"), "the equation for `c` was lost");
+}
+
+/// Checked against Kind 2 3.0.0: `.5` and `1.e3` are reals, `1.` is not.
+#[test]
+fn real_literals_are_those_of_kind2() {
+    assert_eq!(
+        tree_of("int (.5 + 1.0 + 1.e3 + 2.5E-3 + 1e3)"),
+        "(ToInt (Add (Add (Add (Add .5 1.0) 1.e3) 2.5E-3) 1e3))"
+    );
+    assert_eq!(
+        messages("node n(a: int) returns (x: real); let x = 1.; tel"),
+        ["unknown character `.`"]
+    );
+}
+
+/// The parser may let a token pass at an optional block and fail on it later.
+/// The error must name what was expected where it failed, not what the
+/// optional block before it would have taken.
+#[test]
+fn expectations_come_from_the_place_of_the_error() {
+    assert_eq!(
+        messages("node n(a: int) returns (); let tel"),
+        ["expected an identifier, found `)`"]
+    );
+}
+
+#[test]
+fn constants_that_make_no_sense_are_rejected() {
+    assert_eq!(
+        messages("const a, b: int = 1;"),
+        ["several constants cannot share one value"]
+    );
+    assert_eq!(
+        messages("const c;"),
+        ["constant `c` has neither a type nor a value"]
+    );
+}
+
+/// Kind 2 rejects a constant without a type, globally and inside a node, so
+/// the dialect does too. It is a fixed rule of the dialect, not a feature.
+#[test]
+fn kind2_requires_a_type_on_every_constant() {
+    let source =
+        "const limit = 10;\nnode n(x: int) returns (y: int);\nconst k = x;\nlet y = k; tel\n";
+    let parsed = parse(source, Dialect::Kind2);
+
+    let reported: Vec<(&str, Option<&str>)> = parsed
+        .diagnostics
+        .iter()
+        .map(|d| {
+            (
+                d.message.as_str(),
+                d.suggestions
+                    .first()
+                    .map(|fix| fix.edits[0].replacement.as_str()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            // A literal shows its type, so the fix can name it.
+            ("constant `limit` has no type", Some(": int")),
+            ("constant `k` has no type", None),
+        ]
+    );
+    // The constants are still in the tree, so later stages can go on.
+    assert_eq!(parsed.program.constants().count(), 1);
+    assert_eq!(nodes(&parsed.program)[0].constants.len(), 1);
+}
+
+#[test]
+fn kind2_wants_the_type_keyword_before_each_declaration() {
+    let source = "type\n  speed = real;\n  handle;\n";
+    let parsed = parse(source, Dialect::Kind2);
+    let [diagnostic] = parsed.diagnostics.as_slice() else {
+        panic!("expected one diagnostic, got {:?}", parsed.diagnostics);
+    };
+    assert_eq!(diagnostic.primary.span.text(source), "handle");
+    assert_eq!(diagnostic.suggestions[0].edits[0].replacement, "type ");
+    // Both types are still declared.
+    assert_eq!(parsed.program.declarations.len(), 2);
 }
 
 #[test]
@@ -202,21 +537,49 @@ fn spans_are_byte_offsets_when_the_source_is_not_ascii() {
     let source = "-- Zähler\nnode n(a: int) returns (x: int); let (* é *) x = a ? 1; tel\n";
     let parsed = parse(source, Dialect::Kind2);
 
-    let name = &parsed.program.nodes[0].name;
+    let name = &nodes(&parsed.program)[0].name;
     assert_eq!(name.span.text(source), "n");
     assert_eq!(name.span.line_col(source), (2, 6));
 
     // `?` is not a token, so this error comes from the lexer.
-    let texts: Vec<&str> = parsed
-        .diagnostics
-        .iter()
-        .map(|d| d.span.text(source))
-        .collect();
-    assert!(texts.contains(&"?"), "diagnostics cover: {texts:?}");
+    let [diagnostic] = parsed.diagnostics.as_slice() else {
+        panic!("expected one diagnostic, got {:?}", parsed.diagnostics);
+    };
+    assert_eq!(diagnostic.primary.span.text(source), "?");
 }
 
 #[test]
 fn empty_input_is_an_empty_program() {
     let parsed = parse_ok("");
-    assert!(parsed.program.nodes.is_empty());
+    assert!(parsed.program.declarations.is_empty());
+}
+
+/// No stage reports a warning yet, so the rendering of one is pinned here.
+#[test]
+fn a_warning_renders_with_its_notes_and_help() {
+    use lustre_parser::{Code, Diagnostic, Span, Style};
+
+    let source = "node n(x: int) returns (y: int);\nlet\n  y = pre x;\ntel\n";
+    let start = source.find("pre x").unwrap();
+    let warning = Diagnostic::warning(
+        Code("W9999"),
+        "`pre x` has no value in the first step",
+        Span::new(start, start + "pre x".len()),
+    )
+    .label("undefined in the first step")
+    .note("a note")
+    .help("give it an initial value: `0 -> pre x`");
+
+    assert_eq!(
+        warning.render("n.lus", source, Style::Plain),
+        "\
+warning[W9999]: `pre x` has no value in the first step
+ --> n.lus:3:7
+  |
+3 |   y = pre x;
+  |       ^^^^^ undefined in the first step
+  |
+  = note: a note
+  = help: give it an initial value: `0 -> pre x`"
+    );
 }
