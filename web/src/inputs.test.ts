@@ -42,6 +42,22 @@ test("a generated value of an enumeration is one of its values", () => {
   expect(new Set(values).size).toBe(3);
 });
 
+test("a generated machine integer is in the range of its type", () => {
+  const bytes: NodeInfo = {
+    name: "bytes",
+    inputs: [
+      { name: "s", type: "int8", constant: false },
+      { name: "u", type: "uint16", constant: false },
+    ],
+    outputs: [],
+  };
+  for (const [s, u] of inputRows(bytes, 30, 0, {})) {
+    expect(Number(s)).toBeGreaterThanOrEqual(-128);
+    expect(Number(s)).toBeLessThanOrEqual(127);
+    expect(Number(u)).toBeGreaterThanOrEqual(0);
+  }
+});
+
 test("a constant input has one value in every step", () => {
   const values = inputRows(node, 6, 0, {}).map((row) => row[3]);
   expect(new Set(values).size).toBe(1);

@@ -77,3 +77,32 @@ fn unary_minus_is_written_as_kind2_reads_it() {
         ["x = -a mod b", "y = (-a) mod b", "z = -(a + b)"]
     );
 }
+
+/// Conversions to machine integers read as the program writes them, not as
+/// the bit vector operators that the solver gets.
+#[test]
+fn conversions_read_as_written() {
+    let source = include_str!("corpus/checksum.lus");
+    let machine = machine_of(source, "checksum");
+    assert!(
+        machine
+            .transition
+            .contains(&"byte' = (uint8 b')".to_owned()),
+        "{:?}",
+        machine.transition
+    );
+    assert!(
+        machine
+            .transition
+            .contains(&"wide' = wide + (uint16 byte')".to_owned()),
+        "{:?}",
+        machine.transition
+    );
+    assert!(
+        machine
+            .transition
+            .contains(&"high' = sum' rsh (uint8 7) = (uint8 1)".to_owned()),
+        "{:?}",
+        machine.transition
+    );
+}

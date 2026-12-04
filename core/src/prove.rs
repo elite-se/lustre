@@ -330,7 +330,15 @@ async fn counterexample<S: SolverSession>(
             .chain(&others)
             .map(|(_, solver_name)| solver_name.clone())
             .collect();
-        trace.steps.push(solver.values(&names).await?);
+        // A machine integer comes back as bits; its column gives its sign.
+        let values = solver.values(&names).await?;
+        trace.steps.push(
+            values
+                .into_iter()
+                .zip(&trace.columns)
+                .map(|(value, column)| value.as_type(&column.ty))
+                .collect(),
+        );
     }
 
     let free = system.free_constants();
@@ -340,8 +348,14 @@ async fn counterexample<S: SolverSession>(
         .collect();
     let constants: BTreeMap<String, Value> = free
         .iter()
-        .map(|(name, _, _)| name.clone())
         .zip(solver.values(&names).await?)
+        .map(|((name, _, _), value)| {
+            let ty = analysis.symbols.constants.get(name);
+            (
+                name.clone(),
+                ty.map_or(value.clone(), |ty| value.as_type(ty)),
+            )
+        })
         .collect();
 
     // The interpreter shares no code with the encoding. If it finds the

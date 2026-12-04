@@ -1,0 +1,5 @@
+-- A 2-bit counter in a uint8 that wraps at 4, stepped by a signed byte.
+node nibble(step: int8) returns (n: uint8);
+let
+  n = (uint8 0) -> if step > (int8 0) then (pre n + (uint8 1)) mod (uint8 4) else pre n;
+tel

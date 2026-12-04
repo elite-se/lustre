@@ -296,6 +296,7 @@ fn sort_name(sort: &crate::smt::Sort) -> String {
         Sort::Int => "int".to_owned(),
         Sort::Real => "real".to_owned(),
         Sort::Uninterpreted(name) | Sort::Enum(name) => name.clone(),
+        Sort::BitVec(machine) => machine.to_string(),
     }
 }
 
@@ -331,7 +332,48 @@ pub(crate) fn lustre_text(term: &Term, names: &HashMap<String, String>) -> Strin
         variables: HashMap::new(),
         solver: names.clone(),
     };
-    names.render(term, 0, 0)
+    names.render(&lustre_operators(term), 0, 0)
+}
+
+/// `term` with the bit vector operators of SMT-LIB written as Lustre's.
+fn lustre_operators(term: &Term) -> Term {
+    match term {
+        Term::App(op, args) => Term::App(
+            lustre_operator(op).unwrap_or(op),
+            args.iter().map(lustre_operators).collect(),
+        ),
+        Term::Indexed(op, indices, args) => Term::Indexed(
+            op,
+            indices.clone(),
+            args.iter().map(lustre_operators).collect(),
+        ),
+        Term::Converted { to, from, term } => Term::Converted {
+            to: *to,
+            from: Box::new(lustre_operators(from)),
+            term: term.clone(),
+        },
+        other => other.clone(),
+    }
+}
+
+/// The Lustre operator that a bit vector operator of SMT-LIB stands for.
+fn lustre_operator(op: &str) -> Option<&'static str> {
+    Some(match op {
+        "bvadd" => "+",
+        "bvsub" | "bvneg" => "-",
+        "bvmul" => "*",
+        "bvsdiv" | "bvudiv" => "div",
+        "bvsrem" | "bvurem" => "mod",
+        "bvslt" | "bvult" => "<",
+        "bvsle" | "bvule" => "<=",
+        "bvsgt" | "bvugt" => ">",
+        "bvsge" | "bvuge" => ">=",
+        "bvshl" => "lsh",
+        "bvashr" | "bvlshr" => "rsh",
+        "bvnot" => "!",
+        "bv2nat" => "int",
+        _ => return None,
+    })
 }
 
 /// How solver names are written.
@@ -366,6 +408,7 @@ impl Names {
 
     /// A constraint: an equation keeps its left side bare.
     fn constraint(&self, term: &Term, now: usize) -> String {
+        let term = &lustre_operators(term);
         match term {
             Term::App("=", args) if args.len() == 2 && matches!(args[0], Term::Var(_)) => {
                 format!(
@@ -391,9 +434,31 @@ impl Names {
     }
 
     fn write(&self, term: &Term, now: usize) -> (String, u8) {
-        const ATOM: u8 = 10;
+        const ATOM: u8 = 12;
         let render = |term: &Term, needed: u8| self.render(term, now, needed);
         match term {
+            Term::Bits(machine, value) if value.sign() == num_bigint::Sign::Minus => {
+                (format!("({machine} ({value}))"), ATOM)
+            }
+            Term::Bits(machine, value) => (format!("({machine} {value})"), ATOM),
+            Term::Converted { to, from, .. } => (format!("({to} {})", render(from, 0)), ATOM),
+            // A conversion from `int`, given its sign by `sign_bits`.
+            Term::Indexed(sign @ ("int" | "uint"), indices, args)
+                if indices.len() == 1 && args.len() == 1 =>
+            {
+                (
+                    format!("({sign}{} {})", indices[0], render(&args[0], 0)),
+                    ATOM,
+                )
+            }
+            Term::Indexed(op, indices, args) => {
+                let indices: Vec<String> = indices.iter().map(ToString::to_string).collect();
+                let args: Vec<String> = args.iter().map(|arg| render(arg, 0)).collect();
+                (
+                    format!("{op}[{}]({})", indices.join(", "), args.join(", ")),
+                    ATOM,
+                )
+            }
             Term::Bool(value) => (value.to_string(), ATOM),
             Term::Int(value) if value.sign() == num_bigint::Sign::Minus => {
                 (format!("-{}", -value), 7)
@@ -425,9 +490,10 @@ impl Names {
                     format!("{} <> {}", render(&pair[0], 6), render(&pair[1], 6)),
                     5,
                 ),
-                ("not", [operand]) => (format!("not {}", render(operand, 9)), 9),
-                ("to_real", [operand]) => (format!("real {}", render(operand, 9)), 9),
-                ("to_int", [operand]) => (format!("int {}", render(operand, 9)), 9),
+                ("not", [operand]) => (format!("not {}", render(operand, 11)), 11),
+                ("!", [operand]) => (format!("!{}", render(operand, 11)), 11),
+                ("to_real", [operand]) => (format!("real {}", render(operand, 11)), 11),
+                ("to_int" | "int", [operand]) => (format!("int {}", render(operand, 11)), 11),
                 ("-", [operand]) => (format!("-{}", render(operand, 8)), 7),
                 ("ite", [condition, then, otherwise]) => (
                     format!(
@@ -448,6 +514,8 @@ impl Names {
                 }
                 (_, [left, right]) => {
                     let (level, left_needed, right_needed) = match *op {
+                        // Kind 2's shifts bind tighter than `*`, and do not chain.
+                        "lsh" | "rsh" => (10, 11, 11),
                         "*" | "/" | "div" | "mod" => (8, 8, 9),
                         "+" | "-" => (6, 6, 7),
                         "=" | "<" | "<=" | ">" | ">=" => (5, 6, 6),

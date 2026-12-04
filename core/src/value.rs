@@ -9,7 +9,7 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{One, Signed, Zero};
 
-use crate::types::Type;
+use crate::types::{MachineType, Type};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
@@ -18,6 +18,8 @@ pub enum Value {
     Real(BigRational),
     /// A value of an enumeration, by name.
     Enum(String),
+    /// A machine integer: its type, and its value as a number, in range.
+    Machine(MachineType, BigInt),
     Tuple(Vec<Value>),
     /// No value: `pre` in the first step, or anything computed from it.
     Nil,
@@ -35,11 +37,23 @@ impl Value {
             | (Value::Int(_), Type::Int)
             | (Value::Real(_), Type::Real) => true,
             (Value::Enum(name), Type::Enum(ty)) => ty.variants.contains(name),
+            (Value::Machine(machine, _), Type::Machine(ty)) => machine == ty,
             (Value::Tuple(values), Type::Tuple(types)) => {
                 values.len() == types.len()
                     && values.iter().zip(types).all(|(value, ty)| value.fits(ty))
             }
             _ => false,
+        }
+    }
+
+    /// This value read as a value of type `ty`: a machine integer that a
+    /// solver gave as bits takes the sign of its type. Other values stay.
+    pub fn as_type(self, ty: &Type) -> Value {
+        match (self, ty) {
+            (Value::Machine(_, value), Type::Machine(machine)) => {
+                Value::Machine(*machine, wrap(*machine, &value))
+            }
+            (value, _) => value,
         }
     }
 
@@ -57,6 +71,14 @@ impl Value {
             },
             Type::Int => text.parse().map(Value::Int).map_err(|_| invalid()),
             Type::Real => parse_real(text).map(Value::Real).ok_or_else(invalid),
+            Type::Machine(machine) => {
+                let value: BigInt = text.parse().map_err(|_| invalid())?;
+                let (low, high) = range(*machine);
+                if value < low || value > high {
+                    return Err(format!("{}; its values are {low} to {high}", invalid()));
+                }
+                Ok(Value::Machine(*machine, value))
+            }
             Type::Enum(enumeration) => enumeration
                 .variants
                 .iter()
@@ -74,6 +96,31 @@ impl Value {
             )),
         }
     }
+}
+
+/// The smallest and the largest value of a machine integer type.
+pub fn range(machine: MachineType) -> (BigInt, BigInt) {
+    let size = BigInt::one() << machine.bits;
+    if machine.signed {
+        let half = &size >> 1u32;
+        (-&half, half - 1)
+    } else {
+        (BigInt::zero(), size - 1)
+    }
+}
+
+/// `value` wrapped around into the range of `machine`, as two's complement
+/// arithmetic does: `int8` of 200 is -56.
+pub fn wrap(machine: MachineType, value: &BigInt) -> BigInt {
+    let size = BigInt::one() << machine.bits;
+    let mut wrapped = value % &size;
+    if wrapped.is_negative() {
+        wrapped += &size;
+    }
+    if machine.signed && wrapped >= (&size >> 1u32) {
+        wrapped -= size;
+    }
+    wrapped
 }
 
 /// `1.5`, `.5`, `1.e3`, `2.5E-3`, `-7`, or a fraction `1/3`.
@@ -126,6 +173,7 @@ impl fmt::Display for Value {
             Value::Int(value) => write!(f, "{value}"),
             Value::Real(value) => f.write_str(&format_real(value)),
             Value::Enum(name) => f.write_str(name),
+            Value::Machine(_, value) => write!(f, "{value}"),
             Value::Tuple(elements) => {
                 f.write_str("(")?;
                 for (index, element) in elements.iter().enumerate() {

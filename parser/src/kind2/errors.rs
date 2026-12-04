@@ -351,12 +351,13 @@ const GROUPS: &[Group] = &[
             "'('", "'-'", "'pre'", "'int'", "'real'", "'not'", "'if'", "BOOL", "IDENT", "REAL",
             "INT",
         ],
-        optional: &[],
+        // A conversion to a machine integer: `int8 e`.
+        optional: &["MACHINE_TYPE"],
     },
     Group {
         description: "a type",
         required: &["'bool'", "'int'", "'real'", "IDENT"],
-        optional: &[],
+        optional: &["MACHINE_TYPE"],
     },
     Group {
         description: "an operator",
@@ -364,7 +365,7 @@ const GROUPS: &[Group] = &[
             "'*'", "'/'", "'div'", "'mod'", "'+'", "'-'", "'='", "'<>'", "'<'", "'<='", "'>'",
             "'>='", "'and'", "'or'", "'xor'", "'=>'", "'->'", "'fby'",
         ],
-        optional: &[],
+        optional: &["'lsh'", "'rsh'"],
     },
     Group {
         description: "an equation",
@@ -384,9 +385,9 @@ const GROUPS: &[Group] = &[
 /// the broken construct ends: the parser would resume in the middle of it.
 pub(super) fn is_weak_resume_point(display_name: &str) -> bool {
     let (expression, operator) = (&GROUPS[0], &GROUPS[2]);
-    expression.required.contains(&display_name)
-        || operator.required.contains(&display_name)
-        || FOREIGN.contains(&display_name)
+    [expression, operator].iter().any(|group| {
+        group.required.contains(&display_name) || group.optional.contains(&display_name)
+    }) || FOREIGN.contains(&display_name)
 }
 
 /// Operators that the grammar accepts only to report them (see `lower.rs`).

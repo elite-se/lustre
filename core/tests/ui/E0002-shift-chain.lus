@@ -1,0 +1,4 @@
+node n(x: uint8) returns (y: uint8);
+let
+  y = x lsh (uint8 1) lsh (uint8 2);
+tel

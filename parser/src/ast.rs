@@ -132,6 +132,8 @@ pub enum TypeKind {
     Bool,
     Int,
     Real,
+    /// `int8` to `int64`, `uint8` to `uint64`.
+    Machine(MachineType),
     /// A type declared with `type`.
     Named(String),
     /// `enum { red, green }`: only the definition of a named type.
@@ -246,11 +248,45 @@ pub enum ExprKind {
 pub enum UnaryOp {
     Neg,
     Not,
+    /// `!e`: every bit of a machine integer flipped.
+    BitNot,
     Pre,
-    /// `int e`: conversion from `real`.
+    /// `int e`: conversion from `real` or a machine integer.
     ToInt,
     /// `real e`: conversion from `int`.
     ToReal,
+    /// `int8 e` and the like: conversion to a machine integer, which wraps
+    /// around.
+    ToMachine(MachineType),
+}
+
+/// A machine integer type: a number of bits, two's complement if signed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MachineType {
+    pub signed: bool,
+    pub bits: u32,
+}
+
+impl MachineType {
+    /// `int8`, `uint64`, and the like.
+    pub fn from_name(name: &str) -> Option<MachineType> {
+        let (signed, bits) = match name.strip_prefix('u') {
+            Some(rest) => (false, rest.strip_prefix("int")?),
+            None => (true, name.strip_prefix("int")?),
+        };
+        let bits = bits
+            .parse()
+            .ok()
+            .filter(|bits| [8, 16, 32, 64].contains(bits))?;
+        Some(MachineType { signed, bits })
+    }
+}
+
+impl std::fmt::Display for MachineType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let sign = if self.signed { "" } else { "u" };
+        write!(f, "{sign}int{}", self.bits)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,4 +311,8 @@ pub enum BinaryOp {
     Arrow,
     /// `a fby b`: `a` in the first step, the previous value of `b` afterwards.
     Fby,
+    /// `a lsh b`: the bits of a machine integer shifted left.
+    Lsh,
+    /// `a rsh b`: shifted right, keeping the sign if the type is signed.
+    Rsh,
 }

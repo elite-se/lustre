@@ -1,0 +1,9 @@
+node n(x: int8; w: int16; u: uint8) returns (a, b, c, d, e, f: int8);
+let
+  a = x + 1;
+  b = x + w;
+  c = x / (int8 2);
+  d = x lsh (int8 1);
+  e = int8 (uint8 u);
+  f = int8 (int (real (x)));
+tel

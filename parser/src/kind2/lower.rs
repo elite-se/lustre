@@ -344,6 +344,7 @@ impl Lowerer<'_> {
                 match token.and_then(|token| Some((token, binary_op(token.get_text())?))) {
                     Some((token, (op, lustre))) => {
                         self.check_operator(token, lustre);
+                        self.check_shift_chain(binary, op);
                         ExprKind::Binary {
                             op,
                             op_span: token_span(token),
@@ -371,6 +372,27 @@ impl Lowerer<'_> {
         ast::Expr { kind, span }
     }
 
+    /// Kind 2 does not chain shifts: `a lsh b lsh c` needs parentheses.
+    fn check_shift_chain(&mut self, binary: &BinaryContext<'_>, op: ast::BinaryOp) {
+        use ast::BinaryOp::{Lsh, Rsh};
+        if !matches!(op, Lsh | Rsh) {
+            return;
+        }
+        for operand in [binary.expr(0), binary.expr(1)].into_iter().flatten() {
+            let ExprContextAll::BinaryContext(inner) = &*operand else {
+                continue;
+            };
+            let inner_op = inner.op.as_deref().and_then(real_token);
+            if inner_op.is_some_and(|token| matches!(token.get_text(), "lsh" | "rsh")) {
+                self.diagnostics.push(
+                    Diagnostic::error(codes::SYNTAX_ERROR, "shifts do not chain", ctx_span(inner))
+                        .label("a shift inside a shift")
+                        .help("add parentheses to say which shift comes first"),
+                );
+            }
+        }
+    }
+
     /// Reports `written` if it is an operator from another language. `lustre`
     /// is how Lustre spells it.
     fn check_operator<T: Token<Data = str> + ?Sized>(&mut self, written: &T, lustre: &str) {
@@ -396,7 +418,7 @@ impl Lowerer<'_> {
 }
 
 /// Operators that the grammar accepts only so that they can be reported.
-const FOREIGN_OPERATORS: &[&str] = &["==", "!=", "!", "&&", "||", ":="];
+const FOREIGN_OPERATORS: &[&str] = &["==", "!=", "&&", "||", ":="];
 
 fn token_span<T: Token + ?Sized>(token: &T) -> Span {
     span_from(token.get_start(), token.get_stop())
@@ -458,7 +480,7 @@ fn type_name(ctx: &TypeNameContextAll<'_>) -> Option<ast::Type> {
         "int" => ast::TypeKind::Int,
         "real" => ast::TypeKind::Real,
         name if token.get_token_type() == TOKEN_IDENT => ast::TypeKind::Named(name.to_owned()),
-        _ => return None,
+        name => ast::TypeKind::Machine(ast::MachineType::from_name(name)?),
     };
     Some(ast::Type {
         kind,
@@ -484,11 +506,14 @@ fn unary_op(text: &str) -> Option<(ast::UnaryOp, &'static str)> {
     use ast::UnaryOp::*;
     Some(match text {
         "-" => (Neg, "-"),
-        "not" | "!" => (Not, "not"),
+        "not" => (Not, "not"),
+        // Whether `!` is right depends on the type of its operand; the
+        // typechecker tells.
+        "!" => (BitNot, "!"),
         "pre" => (Pre, "pre"),
         "int" => (ToInt, "int"),
         "real" => (ToReal, "real"),
-        _ => return None,
+        name => (ToMachine(ast::MachineType::from_name(name)?), "conversion"),
     })
 }
 
@@ -514,6 +539,8 @@ fn binary_op(text: &str) -> Option<(ast::BinaryOp, &'static str)> {
         "=>" => (Implies, "=>"),
         "->" => (Arrow, "->"),
         "fby" => (Fby, "fby"),
+        "lsh" => (Lsh, "lsh"),
+        "rsh" => (Rsh, "rsh"),
         _ => return None,
     })
 }

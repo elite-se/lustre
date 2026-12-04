@@ -24,8 +24,22 @@ const keywords = new Set([
   "xor",
   "div",
   "mod",
+  "lsh",
+  "rsh",
 ]);
-const types = new Set(["bool", "int", "real"]);
+const types = new Set([
+  "bool",
+  "int",
+  "real",
+  "int8",
+  "int16",
+  "int32",
+  "int64",
+  "uint8",
+  "uint16",
+  "uint32",
+  "uint64",
+]);
 
 interface State {
   /** Inside a block comment: the text that ends it, `*)` or `*\/`. */

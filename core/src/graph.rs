@@ -32,11 +32,11 @@ use lustre_parser::ast;
 use num_bigint::BigInt;
 
 use crate::Analysis;
-use crate::encode::{Mode, System, Unrolling};
+use crate::encode::{Mode, System, Unrolling, sort_of};
 use crate::machine::{instance_names, lustre_text, shorten};
 use crate::prove::ProveError;
 use crate::smt::{Satisfiability, Solver, SolverSession, Sort, Term, variant_symbol};
-use crate::types::Type;
+use crate::types::{MachineType, Type};
 use crate::value::Value;
 
 /// How far the exploration goes.
@@ -132,6 +132,8 @@ struct Component {
     local: String,
     /// The part it belongs to; `None` for a constant of the program.
     part: Option<usize>,
+    /// Its sort, to read its values.
+    sort: Option<Sort>,
     /// Its value after the first step, before a later step, and after it.
     first_after: Term,
     before: Term,
@@ -179,11 +181,16 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
         let first_after = first.term(delayed.instance, delayed.operand, 0)?;
         let before = step.term(delayed.instance, delayed.expr, 0)?;
         let after = step.term(delayed.instance, delayed.operand, 0)?;
+        let sorts = step.sorts(delayed.instance, delayed.operand)?;
         let span = delayed.operand.span;
         let text = shorten(&source[span.start..span.end]);
         let width = after.len();
-        for (component, ((first_after, before), after)) in
-            first_after.into_iter().zip(before).zip(after).enumerate()
+        for (component, (((first_after, before), after), sort)) in first_after
+            .into_iter()
+            .zip(before)
+            .zip(after)
+            .zip(sorts)
+            .enumerate()
         {
             let local = if width > 1 {
                 format!("{text}[{component}]")
@@ -199,6 +206,7 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
                 },
                 local,
                 part: Some(delayed.instance),
+                sort: Some(sort),
                 first_after,
                 before,
                 after,
@@ -213,22 +221,29 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
             continue;
         }
         let value = Term::var(format!("{root_path}.{name}@0"));
+        let ty = signature
+            .inputs
+            .iter()
+            .find(|(input, _)| input == name)
+            .map(|(_, ty)| ty);
         components.push(Component {
             name: name.clone(),
             local: name.clone(),
             part: Some(0),
+            sort: ty.and_then(sort_of),
             first_after: value.clone(),
             before: value.clone(),
             after: value,
         });
     }
     let free_constants = system.free_constants();
-    for (name, solver_name, _) in &free_constants {
+    for (name, solver_name, sort) in &free_constants {
         let value = Term::var(solver_name.clone());
         components.push(Component {
             name: name.clone(),
             local: name.clone(),
             part: None,
+            sort: Some(sort.clone()),
             first_after: value.clone(),
             before: value.clone(),
             after: value,
@@ -322,7 +337,8 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
         &first_position.constraints,
     )
     .await?;
-    for values in models(&mut explorer, &first_after, limits.max_states + 1).await? {
+    let sorts: Vec<Option<Sort>> = components.iter().map(|c| c.sort.clone()).collect();
+    for values in models(&mut explorer, &first_after, &sorts, limits.max_states + 1).await? {
         if let Some(to) = add(values, &mut states) {
             edges.push((None, to));
         }
@@ -340,7 +356,7 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
     while next < states.len() {
         explorer.push().await?;
         explorer.assert(&equal(&before, &states[next])?).await?;
-        let found = models(&mut explorer, &after, limits.max_states + 1).await?;
+        let found = models(&mut explorer, &after, &sorts, limits.max_states + 1).await?;
         explorer.pop().await?;
         for values in found {
             if let Some(to) = add(values, &mut states) {
@@ -608,6 +624,7 @@ fn equal(terms: &[Term], values: &[Value]) -> Result<Term, ProveError> {
 async fn models<S: SolverSession>(
     solver: &mut Solver<S>,
     terms: &[Term],
+    sorts: &[Option<Sort>],
     most: usize,
 ) -> Result<Vec<Vec<Value>>, ProveError> {
     let mut found = Vec::new();
@@ -616,6 +633,15 @@ async fn models<S: SolverSession>(
         match solver.check().await? {
             Satisfiability::Sat => {
                 let values = solver.evaluate(terms).await?;
+                // A machine integer comes back as bits; its sort gives its sign.
+                let values: Vec<Value> = values
+                    .into_iter()
+                    .zip(sorts)
+                    .map(|(value, sort)| match sort {
+                        Some(Sort::BitVec(machine)) => value.as_type(&Type::Machine(*machine)),
+                        _ => value,
+                    })
+                    .collect();
                 solver.assert(&equal(terms, &values)?.negated()).await?;
                 found.push(values);
             }
@@ -677,7 +703,15 @@ async fn guard<E: SolverSession, G: SolverSession>(
             .collect();
         explorer.push().await?;
         explorer.assert(condition).await?;
-        let found = models(explorer, &terms, context.limits.max_combinations + 1).await?;
+        // Only `bool`s and enumerations: values that need no sort to read.
+        let sorts = vec![None; terms.len()];
+        let found = models(
+            explorer,
+            &terms,
+            &sorts,
+            context.limits.max_combinations + 1,
+        )
+        .await?;
         explorer.pop().await?;
         let combinations: Vec<Vec<usize>> = found
             .iter()
@@ -753,7 +787,7 @@ async fn guard<E: SolverSession, G: SolverSession>(
         let formula = simplifier.eliminate(&bound, &Term::and(body)).await?;
         let text = match &formula {
             Some(Term::Bool(true)) => String::new(),
-            Some(formula) => lustre_text(&tidy(formula.clone()), &display),
+            Some(formula) => lustre_text(&tidy(sign_bits(formula, context)), &display),
             None => UNSIMPLIFIED.to_owned(),
         };
         return Ok(Guard {
@@ -797,7 +831,7 @@ async fn guard<E: SolverSession, G: SolverSession>(
         alternatives.push(Term::and(alternative));
         let text = match &formula {
             Term::Bool(true) => String::new(),
-            formula => lustre_text(&tidy(formula.clone()), &display),
+            formula => lustre_text(&tidy(sign_bits(formula, context)), &display),
         };
         match groups.iter_mut().find(|(known, _, _)| *known == text) {
             Some((_, _, combinations)) => combinations.push(combination),
@@ -846,6 +880,54 @@ async fn guard<E: SolverSession, G: SolverSession>(
         combinations: None,
         formula: Some(Term::or(alternatives)),
     })
+}
+
+/// A solver's formula with each bit vector constant and each conversion from
+/// `int` given a sign, so that it reads as the program does: taken from the
+/// variable next to it, or from a signed or unsigned operator, and unsigned
+/// otherwise.
+fn sign_bits(term: &Term, context: &Context<'_>) -> Term {
+    let Term::App(op, args) = term else {
+        return term.clone();
+    };
+    let signed = match *op {
+        "bvslt" | "bvsle" | "bvsgt" | "bvsge" | "bvsdiv" | "bvsrem" | "bvashr" => Some(true),
+        "bvult" | "bvule" | "bvugt" | "bvuge" | "bvudiv" | "bvurem" | "bvlshr" => Some(false),
+        _ => None,
+    };
+    let beside = args.iter().find_map(|arg| match arg {
+        Term::Var(name) => context
+            .declarations
+            .iter()
+            .find_map(|(declared, sort)| match sort {
+                Sort::BitVec(machine) if declared == name => Some(machine.signed),
+                _ => None,
+            }),
+        _ => None,
+    });
+    let signed = beside.or(signed).unwrap_or(false);
+    let args = args
+        .iter()
+        .map(|arg| match arg {
+            Term::Bits(machine, value) => {
+                let machine = MachineType {
+                    signed,
+                    bits: machine.bits,
+                };
+                Term::Bits(machine, crate::value::wrap(machine, value))
+            }
+            Term::Indexed("int2bv", indices, inner) => Term::Indexed(
+                if signed { "int" } else { "uint" },
+                indices.clone(),
+                inner
+                    .iter()
+                    .map(|inner| sign_bits(inner, context))
+                    .collect(),
+            ),
+            other => sign_bits(other, context),
+        })
+        .collect();
+    Term::App(op, args)
 }
 
 /// A bound on an integer: `x <= k` or `x >= k`.

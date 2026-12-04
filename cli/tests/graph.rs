@@ -139,3 +139,13 @@ fn a_part_that_depends_on_its_calls_says_so() {
         "{nested}"
     );
 }
+
+/// A guard over a machine integer reads as the program writes it: signed,
+/// with the comparison the right way round.
+#[test]
+fn machine_integer_guards_keep_their_sign() {
+    let graph = graph(&["tests/data/nibble.lus"]);
+    assert!(graph.contains("S1 -> S1 [step <= (int8 0)]\n"), "{graph}");
+    assert!(graph.contains("S1 -> S2 [step > (int8 0)]\n"), "{graph}");
+    assert!(graph.contains("S4: n = 3\n"), "{graph}");
+}

@@ -20,9 +20,10 @@ use std::collections::{HashMap, HashSet};
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
 
 use crate::smt::{Sort, Term, variant_symbol};
-use crate::types::{Enum, Type};
+use crate::types::{Enum, MachineType, Type};
 use crate::value::parse_real;
 use crate::{Analysis, Span};
+use num_bigint::BigInt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -264,6 +265,100 @@ impl<'a> System<'a> {
     }
 }
 
+/// The bit vector operator of SMT-LIB for `op` on machine integers, if it
+/// has its own.
+fn bit_vector_symbol(op: BinaryOp, signed: bool) -> Option<&'static str> {
+    Some(match (op, signed) {
+        (BinaryOp::Add, _) => "bvadd",
+        (BinaryOp::Sub, _) => "bvsub",
+        (BinaryOp::Mul, _) => "bvmul",
+        // Machine integers divide towards zero, as in Kind 2.
+        (BinaryOp::IntDiv | BinaryOp::Div, true) => "bvsdiv",
+        (BinaryOp::IntDiv | BinaryOp::Div, false) => "bvudiv",
+        (BinaryOp::Mod, true) => "bvsrem",
+        (BinaryOp::Mod, false) => "bvurem",
+        (BinaryOp::Lt, true) => "bvslt",
+        (BinaryOp::Lt, false) => "bvult",
+        (BinaryOp::Le, true) => "bvsle",
+        (BinaryOp::Le, false) => "bvule",
+        (BinaryOp::Gt, true) => "bvsgt",
+        (BinaryOp::Gt, false) => "bvugt",
+        (BinaryOp::Ge, true) => "bvsge",
+        (BinaryOp::Ge, false) => "bvuge",
+        (BinaryOp::Lsh, _) => "bvshl",
+        (BinaryOp::Rsh, true) => "bvashr",
+        (BinaryOp::Rsh, false) => "bvlshr",
+        _ => return None,
+    })
+}
+
+/// `int x` for a machine integer `x`: its value as a number.
+fn to_integer(machine: MachineType, value: Term) -> Term {
+    let unsigned = Term::App("bv2nat", vec![value.clone()]);
+    if !machine.signed {
+        return unsigned;
+    }
+    let zero = Term::Bits(machine, BigInt::from(0));
+    let size = Term::Int(BigInt::from(1) << machine.bits);
+    Term::App(
+        "ite",
+        vec![
+            Term::App("bvslt", vec![value, zero]),
+            Term::App("-", vec![unsigned.clone(), size]),
+            unsigned,
+        ],
+    )
+}
+
+/// `int8 x` and the like: from an `int`, wrapped around, or from a machine
+/// integer of the same sign, cut or extended.
+fn to_machine(target: MachineType, sort: Option<Sort>, value: Term) -> Term {
+    match (sort, value) {
+        // A literal is converted here, so that the solver sees a constant.
+        (_, Term::Int(literal)) => Term::Bits(target, crate::value::wrap(target, &literal)),
+        (_, Term::App("-", negated)) if matches!(negated.as_slice(), [Term::Int(_)]) => {
+            let Some(Term::Int(literal)) = negated.first() else {
+                unreachable!("matched above")
+            };
+            Term::Bits(target, crate::value::wrap(target, &-literal))
+        }
+        (Some(Sort::BitVec(from)), value) => match from.bits.cmp(&target.bits) {
+            std::cmp::Ordering::Equal => value,
+            std::cmp::Ordering::Greater => converted(
+                target,
+                value.clone(),
+                Term::Indexed("extract", vec![target.bits - 1, 0], vec![value]),
+            ),
+            std::cmp::Ordering::Less => {
+                let extend = if from.signed {
+                    "sign_extend"
+                } else {
+                    "zero_extend"
+                };
+                converted(
+                    target,
+                    value.clone(),
+                    Term::Indexed(extend, vec![target.bits - from.bits], vec![value]),
+                )
+            }
+        },
+        (_, value) => converted(
+            target,
+            value.clone(),
+            Term::Indexed("int2bv", vec![target.bits], vec![value]),
+        ),
+    }
+}
+
+/// A conversion as the solver gets it, `term`, and as people read it.
+fn converted(to: MachineType, from: Term, term: Term) -> Term {
+    Term::Converted {
+        to,
+        from: Box::new(from),
+        term: Box::new(term),
+    }
+}
+
 pub(crate) fn sort_of(ty: &Type) -> Option<Sort> {
     Some(match ty {
         Type::Bool => Sort::Bool,
@@ -271,6 +366,7 @@ pub(crate) fn sort_of(ty: &Type) -> Option<Sort> {
         Type::Real => Sort::Real,
         Type::Abstract(name) => Sort::Uninterpreted(name.clone()),
         Type::Enum(enumeration) => Sort::Enum(enumeration.name.clone()),
+        Type::Machine(machine) => Sort::BitVec(*machine),
         Type::Tuple(_) | Type::Error => return None,
     })
 }
@@ -471,9 +567,13 @@ impl<'a> Unrolling<'a> {
                 let value = self.term(index, operand, k)?.remove(0);
                 one(match (op, sort) {
                     (UnaryOp::Not, _) => value.negated(),
+                    (UnaryOp::Neg, Some(Sort::BitVec(_))) => Term::App("bvneg", vec![value]),
                     (UnaryOp::Neg, _) => Term::App("-", vec![value]),
+                    (UnaryOp::BitNot, _) => Term::App("bvnot", vec![value]),
                     (UnaryOp::ToInt, Some(Sort::Real)) => Term::App("to_int", vec![value]),
+                    (UnaryOp::ToInt, Some(Sort::BitVec(machine))) => to_integer(machine, value),
                     (UnaryOp::ToReal, Some(Sort::Int)) => Term::App("to_real", vec![value]),
+                    (UnaryOp::ToMachine(target), sort) => to_machine(*target, sort, value),
                     _ => value,
                 })
             }
@@ -500,7 +600,8 @@ impl<'a> Unrolling<'a> {
                 _ => self.term(index, rhs, k - 1),
             },
             ExprKind::Binary { op, lhs, rhs, .. } => {
-                let integers = self.sorts(index, lhs)?.first() == Some(&Sort::Int);
+                let sort = self.sorts(index, lhs)?.into_iter().next();
+                let integers = sort == Some(Sort::Int);
                 let left = self.term(index, lhs, k)?;
                 let right = self.term(index, rhs, k)?;
                 if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
@@ -512,26 +613,36 @@ impl<'a> Unrolling<'a> {
                         equal.negated()
                     });
                 }
-                let symbol = match op {
-                    BinaryOp::Mul => "*",
-                    // On integers `/` is `div`, as in Kind 2.
-                    BinaryOp::Div if integers => "div",
-                    BinaryOp::Div => "/",
-                    BinaryOp::IntDiv => "div",
-                    BinaryOp::Mod => "mod",
-                    BinaryOp::Add => "+",
-                    BinaryOp::Sub => "-",
-                    BinaryOp::Lt => "<",
-                    BinaryOp::Le => "<=",
-                    BinaryOp::Gt => ">",
-                    BinaryOp::Ge => ">=",
-                    BinaryOp::And => "and",
-                    BinaryOp::Or => "or",
-                    BinaryOp::Xor => "xor",
-                    BinaryOp::Implies => "=>",
-                    BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Arrow | BinaryOp::Fby => {
-                        unreachable!("handled above")
-                    }
+                let symbol = match (op, &sort) {
+                    (_, Some(Sort::BitVec(machine))) => bit_vector_symbol(*op, machine.signed),
+                    _ => None,
+                };
+                let symbol = match symbol {
+                    Some(symbol) => symbol,
+                    None => match op {
+                        BinaryOp::Mul => "*",
+                        // On integers `/` is `div`, as in Kind 2.
+                        BinaryOp::Div if integers => "div",
+                        BinaryOp::Div => "/",
+                        BinaryOp::IntDiv => "div",
+                        BinaryOp::Mod => "mod",
+                        BinaryOp::Add => "+",
+                        BinaryOp::Sub => "-",
+                        BinaryOp::Lt => "<",
+                        BinaryOp::Le => "<=",
+                        BinaryOp::Gt => ">",
+                        BinaryOp::Ge => ">=",
+                        BinaryOp::And => "and",
+                        BinaryOp::Or => "or",
+                        BinaryOp::Xor => "xor",
+                        BinaryOp::Implies => "=>",
+                        BinaryOp::Lsh | BinaryOp::Rsh => {
+                            return Err("a shift of something not a machine integer".to_owned());
+                        }
+                        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Arrow | BinaryOp::Fby => {
+                            unreachable!("handled above")
+                        }
+                    },
                 };
                 let (left, right) = (left.into_iter().next(), right.into_iter().next());
                 match (left, right) {
@@ -602,7 +713,8 @@ impl<'a> Unrolling<'a> {
                 UnaryOp::Not => vec![Sort::Bool],
                 UnaryOp::ToInt => vec![Sort::Int],
                 UnaryOp::ToReal => vec![Sort::Real],
-                UnaryOp::Neg | UnaryOp::Pre => self.sorts(index, operand)?,
+                UnaryOp::ToMachine(machine) => vec![Sort::BitVec(*machine)],
+                UnaryOp::Neg | UnaryOp::BitNot | UnaryOp::Pre => self.sorts(index, operand)?,
             },
             ExprKind::Binary { op, lhs, .. } => match op {
                 BinaryOp::Mul
@@ -611,6 +723,8 @@ impl<'a> Unrolling<'a> {
                 | BinaryOp::Mod
                 | BinaryOp::Add
                 | BinaryOp::Sub
+                | BinaryOp::Lsh
+                | BinaryOp::Rsh
                 | BinaryOp::Arrow
                 | BinaryOp::Fby => self.sorts(index, lhs)?,
                 _ => vec![Sort::Bool],

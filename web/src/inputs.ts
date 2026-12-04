@@ -65,6 +65,9 @@ function generated({ type, variants }: Param, seed: string): Cell {
   if (variants) return variants[Math.floor(random * variants.length)];
   if (type === "bool") return random < 0.5;
   if (type === "int") return String(Math.floor(random * 21) - 10);
+  // Machine integers: small numbers too, in range.
+  if (/^int(8|16|32|64)$/.test(type)) return String(Math.floor(random * 21) - 10);
+  if (/^uint(8|16|32|64)$/.test(type)) return String(Math.floor(random * 21));
   if (type === "real") return (Math.round(random * 400 - 200) / 20).toFixed(2);
   return "";
 }

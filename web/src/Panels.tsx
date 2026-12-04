@@ -435,9 +435,7 @@ export function SimulationPanel({
       {grid && <TraceView trace={grid} highlight={violated ?? undefined} onEdit={edit} />}
       {run && (run.properties.length > 0 || run.failedAssertions.length > 0) && (
         <section aria-label="properties in the simulated steps" className="space-y-1.5">
-          <h3 className="text-sm font-medium">
-            Properties in these {run.trace.steps.length} simulated steps
-          </h3>
+          <h3 className="text-sm font-medium">Properties</h3>
           <p className="text-xs text-muted-foreground">
             Only the steps above are checked. Whether a property holds in every run of the node is
             for the Proof tab to show.

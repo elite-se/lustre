@@ -173,7 +173,7 @@ pub fn analyze(source: &str, options: &Options) -> Analysis {
     }
     let mut symbols = Symbols::default();
     if complete {
-        symbols = typecheck::check(&parsed.program, &mut diagnostics);
+        symbols = typecheck::check(&parsed.program, source, &mut diagnostics);
         causality::check(&parsed.program, &symbols, &mut diagnostics);
     }
 

@@ -13,7 +13,8 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::Signed;
 
-use crate::value::Value;
+use crate::types::MachineType;
+use crate::value::{Value, wrap};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Sort {
@@ -24,6 +25,9 @@ pub enum Sort {
     Uninterpreted(String),
     /// An enumeration: a datatype with one constructor per value.
     Enum(String),
+    /// A machine integer: a bit vector. The solver does not know the sign;
+    /// the operators and the reading of values do.
+    BitVec(MachineType),
 }
 
 /// The solver's name for a value of an enumeration. The prefix keeps it apart
@@ -39,6 +43,7 @@ impl fmt::Display for Sort {
             Sort::Int => f.write_str("Int"),
             Sort::Real => f.write_str("Real"),
             Sort::Uninterpreted(name) | Sort::Enum(name) => write!(f, "|{name}|"),
+            Sort::BitVec(machine) => write!(f, "(_ BitVec {})", machine.bits),
         }
     }
 }
@@ -53,6 +58,19 @@ pub enum Term {
     Var(String),
     /// An operator of SMT-LIB applied to arguments.
     App(&'static str, Vec<Term>),
+    /// A machine integer, by its value in range.
+    Bits(MachineType, BigInt),
+    /// An indexed operator of SMT-LIB applied to arguments:
+    /// `((_ extract 7 0) x)`.
+    Indexed(&'static str, Vec<u32>, Vec<Term>),
+    /// A conversion to a machine integer: written to the solver as `term`
+    /// (an `int2bv`, an `extract` or an extension of `from`), and to people
+    /// as `uint8 from`.
+    Converted {
+        to: MachineType,
+        from: Box<Term>,
+        term: Box<Term>,
+    },
 }
 
 impl Term {
@@ -75,6 +93,7 @@ impl Term {
             Value::Int(value) => Term::Int(value.clone()),
             Value::Real(value) => Term::Real(value.clone()),
             Value::Enum(name) => Term::var(variant_symbol(name)),
+            Value::Machine(machine, value) => Term::Bits(*machine, value.clone()),
             Value::Tuple(_) | Value::Nil => return None,
         })
     }
@@ -116,6 +135,25 @@ impl fmt::Display for Term {
             Term::Var(name) => write!(f, "|{name}|"),
             Term::App(op, args) => {
                 write!(f, "({op}")?;
+                for arg in args {
+                    write!(f, " {arg}")?;
+                }
+                f.write_str(")")
+            }
+            Term::Bits(machine, value) => {
+                let unsigned = MachineType {
+                    signed: false,
+                    bits: machine.bits,
+                };
+                write!(f, "(_ bv{} {})", wrap(unsigned, value), machine.bits)
+            }
+            Term::Converted { term, .. } => write!(f, "{term}"),
+            Term::Indexed(op, indices, args) => {
+                write!(f, "((_ {op}")?;
+                for index in indices {
+                    write!(f, " {index}")?;
+                }
+                f.write_str(")")?;
                 for arg in args {
                     write!(f, " {arg}")?;
                 }
@@ -369,8 +407,13 @@ impl Sexp {
 }
 
 /// Reads a model value: `true`, `5`, `(- 5)`, `1.5`, `(/ 1.0 3.0)`,
-/// `(- (/ 1.0 3.0))`, `|enum.red|`.
+/// `(- (/ 1.0 3.0))`, `|enum.red|`, or a bit vector `#x7f`, `#b0101`,
+/// `(_ bv5 8)`. A bit vector is read as unsigned; [`Value::as_type`] gives it
+/// its sign.
 fn value_of(sexp: &Sexp) -> Value {
+    if let Some(bits) = bits_of(sexp) {
+        return bits;
+    }
     match sexp {
         Sexp::Atom(atom) => match atom.as_str() {
             "true" => Value::Bool(true),
@@ -424,12 +467,17 @@ fn goal_of(reply: &str) -> Option<Term> {
 /// The operators that [`term_of`] reads.
 const OPERATORS: &[&str] = &[
     "and", "or", "not", "=>", "=", "<", "<=", ">", ">=", "+", "-", "*", "/", "div", "mod", "ite",
-    "xor", "to_real", "to_int",
+    "xor", "to_real", "to_int", "bvadd", "bvsub", "bvmul", "bvneg", "bvnot", "bvsdiv", "bvudiv",
+    "bvsrem", "bvurem", "bvshl", "bvashr", "bvlshr", "bvslt", "bvsle", "bvsgt", "bvsge", "bvult",
+    "bvule", "bvugt", "bvuge", "bv2nat",
 ];
 
 /// A formula in a solver's reply as a term; `None` for anything else, such
 /// as a quantifier that was not eliminated.
 fn term_of(sexp: &Sexp) -> Option<Term> {
+    if let Some(Value::Machine(machine, value)) = bits_of(sexp) {
+        return Some(Term::Bits(machine, value));
+    }
     match sexp {
         Sexp::Atom(atom) => Some(match atom.as_str() {
             "true" => Term::Bool(true),
@@ -442,6 +490,28 @@ fn term_of(sexp: &Sexp) -> Option<Term> {
             name => Term::var(name),
         }),
         Sexp::List(items) => {
+            // An indexed operator: `((_ int_to_bv 8) b)`.
+            if let Some((Sexp::List(head), args)) = items.split_first()
+                && let [Sexp::Atom(underscore), Sexp::Atom(name), indices @ ..] = head.as_slice()
+                && underscore == "_"
+            {
+                let op = match name.as_str() {
+                    "int2bv" | "int_to_bv" => "int2bv",
+                    "extract" => "extract",
+                    "zero_extend" => "zero_extend",
+                    "sign_extend" => "sign_extend",
+                    _ => return None,
+                };
+                let indices: Vec<u32> = indices
+                    .iter()
+                    .map(|index| match index {
+                        Sexp::Atom(index) => index.parse().ok(),
+                        Sexp::List(_) => None,
+                    })
+                    .collect::<Option<_>>()?;
+                let args: Vec<Term> = args.iter().map(term_of).collect::<Option<_>>()?;
+                return Some(Term::Indexed(op, indices, args));
+            }
             let (Sexp::Atom(op), args) = items.split_first()? else {
                 return None;
             };
@@ -454,6 +524,33 @@ fn term_of(sexp: &Sexp) -> Option<Term> {
             Some(Term::App(op, args))
         }
     }
+}
+
+/// A bit vector constant, as an unsigned machine integer of its width.
+fn bits_of(sexp: &Sexp) -> Option<Value> {
+    let (value, bits) = match sexp {
+        Sexp::Atom(atom) => {
+            if let Some(hex) = atom.strip_prefix("#x") {
+                (BigInt::parse_bytes(hex.as_bytes(), 16)?, 4 * hex.len())
+            } else {
+                let binary = atom.strip_prefix("#b")?;
+                (BigInt::parse_bytes(binary.as_bytes(), 2)?, binary.len())
+            }
+        }
+        Sexp::List(items) => match items.as_slice() {
+            [Sexp::Atom(underscore), Sexp::Atom(value), Sexp::Atom(width)]
+                if underscore == "_" && value.starts_with("bv") =>
+            {
+                (value[2..].parse().ok()?, width.parse().ok()?)
+            }
+            _ => return None,
+        },
+    };
+    let machine = MachineType {
+        signed: false,
+        bits: u32::try_from(bits).ok()?,
+    };
+    Some(Value::Machine(machine, value))
 }
 
 fn as_rational(value: &Value) -> Option<BigRational> {

@@ -7,7 +7,7 @@ error[E0201]: `+` cannot be applied to `real` and `int`
   |       | takes two `int` or two `real` operands
   |       `real`
   |
-help: write the literal as a `real`
+help: write the literal as `real`
   |
 3 |   a = r + 1.0;
   |            ++

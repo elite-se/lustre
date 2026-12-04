@@ -1,0 +1,69 @@
+error[E0201]: `+` cannot be applied to `int8` and `int`
+ --> E0201-machine-integers.lus:3:9
+  |
+3 |   a = x + 1;
+  |       - ^ - `int`
+  |       | |
+  |       | takes two numbers of the same type
+  |       `int8`
+  |
+help: write the literal as `int8`
+  |
+3 -   a = x + 1;
+3 +   a = x + (int8 1);
+  |
+
+error[E0201]: `+` cannot be applied to `int8` and `int16`
+ --> E0201-machine-integers.lus:4:9
+  |
+4 |   b = x + w;
+  |       - ^ - `int16`
+  |       | |
+  |       | takes two numbers of the same type
+  |       `int8`
+  |
+  = help: convert one operand, with `int` or `int8`
+
+error[E0201]: `/` cannot be applied to `int8`
+ --> E0201-machine-integers.lus:5:9
+  |
+5 |   c = x / (int8 2);
+  |         ^ not for machine integers
+  |
+  = note: Kind 2 3.0.0 fails on `/` with machine integers
+help: divide with `div`
+  |
+5 -   c = x / (int8 2);
+5 +   c = x div (int8 2);
+  |
+
+error[E0201]: `lsh` cannot be applied to `int8` and `int8`
+ --> E0201-machine-integers.lus:6:9
+  |
+6 |   d = x lsh (int8 1);
+  |       - ^^^  ------ `int8`
+  |       | |
+  |       | takes a machine integer, and an unsigned one of the same width
+  |       `int8`
+  |
+  = help: the amount must be a `uint8`
+
+error[E0201]: `int8` cannot be applied to `uint8`
+ --> E0201-machine-integers.lus:7:13
+  |
+7 |   e = int8 (uint8 u);
+  |       ----  ^^^^^^^ expected an `int` or a signed machine integer, found `uint8`
+  |       |
+  |       `int8` takes an `int` or a signed machine integer
+  |
+  = help: Kind 2 does not convert `uint8` to `int8` directly; go through `int`: `int8 (int x)`
+
+error[E0201]: `real` cannot be applied to `int8`
+ --> E0201-machine-integers.lus:8:24
+  |
+8 |   f = int8 (int (real (x)));
+  |                  ----  ^ expected an `int` or a `real`, found `int8`
+  |                  |
+  |                  `real` takes an `int` or a `real`
+  |
+  = help: convert it to `int` first: `real (int x)`

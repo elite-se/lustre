@@ -48,9 +48,10 @@ pub struct Symbols {
     pub variants: BTreeMap<String, Enum>,
 }
 
-pub(crate) fn check(program: &ast::Program, out: &mut Vec<Diagnostic>) -> Symbols {
+pub(crate) fn check(program: &ast::Program, source: &str, out: &mut Vec<Diagnostic>) -> Symbols {
     let mut checker = Checker {
         out,
+        source,
         types: BTreeMap::new(),
         constants: BTreeMap::new(),
         variants: BTreeMap::new(),
@@ -126,6 +127,8 @@ enum Context {
 
 struct Checker<'a> {
     out: &'a mut Vec<Diagnostic>,
+    /// The program's text, to tell where it has parentheses.
+    source: &'a str,
     types: BTreeMap<String, TypeDef>,
     constants: BTreeMap<String, Constant>,
     variants: BTreeMap<String, Variant>,
@@ -262,6 +265,7 @@ impl Checker<'_> {
                 ast::TypeKind::Bool => return Type::Bool,
                 ast::TypeKind::Int => return Type::Int,
                 ast::TypeKind::Real => return Type::Real,
+                ast::TypeKind::Machine(machine) => return Type::Machine(*machine),
                 // Only the definition of a named type, handled below.
                 ast::TypeKind::Enum(_) => return Type::Error,
                 ast::TypeKind::Named(name) => match self.types.get(name) {
@@ -574,7 +578,11 @@ impl Checker<'_> {
                 op_span,
                 operand,
             } => {
+                let reported = self.out.len();
                 let ty = self.infer(operand, scope, context);
+                if let UnaryOp::ToMachine(target) = op {
+                    self.explain_reach(*target, *op_span, operand, reported);
+                }
                 self.unary(*op, *op_span, operand, ty, context)
             }
             ExprKind::Binary {
@@ -735,6 +743,47 @@ impl Checker<'_> {
         fixed
     }
 
+    /// A conversion such as `uint16 e` reaches as far right as it can, as in
+    /// Kind 2: `uint16 a -> b` is `uint16 (a -> b)`. If that left a problem
+    /// in its operand, the first problem since `reported` says so.
+    fn explain_reach(
+        &mut self,
+        target: ast::MachineType,
+        op_span: Span,
+        operand: &ast::Expr,
+        reported: usize,
+    ) {
+        let (ExprKind::Binary { lhs: first, .. }
+        | ExprKind::If {
+            condition: first, ..
+        }) = &operand.kind
+        else {
+            return;
+        };
+        let between = self
+            .source
+            .get(op_span.end..operand.span.start)
+            .unwrap_or("");
+        if between.contains('(') || self.out.len() == reported {
+            return;
+        }
+        let first_text = self
+            .source
+            .get(first.span.start..first.span.end)
+            .unwrap_or("");
+        let whole = Span::new(op_span.start, first.span.end);
+        let problem = self.out[reported].clone();
+        self.out[reported] = problem
+            .note(format!(
+                "`{target}` converts all that follows it, not only `{first_text}`"
+            ))
+            .suggest(
+                format!("convert only `{first_text}`"),
+                whole,
+                format!("({target} {first_text})"),
+            );
+    }
+
     fn needs_memory(&mut self, context: Context, span: Span, what: &str) {
         if context != Context::Function {
             return;
@@ -776,22 +825,86 @@ impl Checker<'_> {
                 Type::Bool
             }
             UnaryOp::Neg => {
-                if !ty.is_numeric() {
+                if !ty.is_number() {
                     self.operand_kind(op_span, "-", "a number", operand, &ty);
                     return Type::Error;
                 }
                 ty
             }
-            // Kind 2 also accepts a conversion that changes nothing.
-            UnaryOp::ToInt | UnaryOp::ToReal => {
-                let (symbol, result) = match op {
-                    UnaryOp::ToInt => ("int", Type::Int),
-                    _ => ("real", Type::Real),
-                };
-                if !ty.is_numeric() {
-                    self.operand_kind(op_span, symbol, "a number", operand, &ty);
+            UnaryOp::BitNot => match ty {
+                Type::Machine(_) | Type::Error => ty,
+                // On a `bool`, `!` is the `not` of other languages.
+                Type::Bool => {
+                    self.out.push(
+                        Diagnostic::error(
+                            lustre_parser::codes::FOREIGN_OPERATOR,
+                            "`!` is not a Lustre operator on `bool`",
+                            op_span,
+                        )
+                        .label("Lustre writes `not`")
+                        .note("on machine integers, `!` flips every bit")
+                        .suggest("use `not`", op_span, "not "),
+                    );
+                    Type::Bool
                 }
-                result
+                _ => {
+                    self.operand_kind(op_span, "!", "a machine integer", operand, &ty);
+                    Type::Error
+                }
+            },
+            // Kind 2 also accepts a conversion that changes nothing.
+            UnaryOp::ToInt => {
+                if !ty.is_number() {
+                    self.operand_kind(op_span, "int", "a number", operand, &ty);
+                }
+                Type::Int
+            }
+            UnaryOp::ToReal => {
+                if let Type::Machine(_) = ty {
+                    self.operand_kind(op_span, "real", "an `int` or a `real`", operand, &ty);
+                    if let Some(last) = self.out.last_mut() {
+                        *last = last
+                            .clone()
+                            .help("convert it to `int` first: `real (int x)`");
+                    }
+                } else if !ty.is_numeric() {
+                    self.operand_kind(op_span, "real", "a number", operand, &ty);
+                }
+                Type::Real
+            }
+            UnaryOp::ToMachine(target) => {
+                match &ty {
+                    Type::Int | Type::Error => {}
+                    Type::Machine(from) if from.signed == target.signed => {}
+                    Type::Machine(from) => {
+                        let wanted = if target.signed {
+                            "a signed"
+                        } else {
+                            "an unsigned"
+                        };
+                        self.operand_kind(
+                            op_span,
+                            &target.to_string(),
+                            &format!("an `int` or {wanted} machine integer"),
+                            operand,
+                            &ty,
+                        );
+                        if let Some(last) = self.out.last_mut() {
+                            *last = last.clone().help(format!(
+                                "Kind 2 does not convert `{from}` to `{target}` directly; go \
+                                 through `int`: `{target} (int x)`"
+                            ));
+                        }
+                    }
+                    _ => self.operand_kind(
+                        op_span,
+                        &target.to_string(),
+                        "an `int` or a machine integer",
+                        operand,
+                        &ty,
+                    ),
+                }
+                Type::Machine(target)
             }
         }
     }
@@ -824,25 +937,53 @@ impl Checker<'_> {
     ) -> Type {
         use BinaryOp::*;
         let symbol = binary_symbol(op);
+        if matches!(op, Lsh | Rsh) {
+            return self.shift(symbol, op_span, (lhs, left), (rhs, right));
+        }
+        let machine = |ty: &Type| matches!(ty, Type::Machine(_));
+        let machines = machine(&left) || machine(&right);
         let (wanted, result) = match op {
+            Add | Sub | Mul | Lt | Le | Gt | Ge if machines => {
+                ("two numbers of the same type", None)
+            }
             Add | Sub | Mul | Div => ("two `int` or two `real` operands", None),
-            IntDiv | Mod => ("two `int` operands", Some(Type::Int)),
-            Lt | Le | Gt | Ge => ("two `int` or two `real` operands", Some(Type::Bool)),
+            IntDiv | Mod if machines => ("two machine integers of the same type", None),
+            IntDiv | Mod => ("two `int` operands", None),
+            Lt | Le | Gt | Ge => ("two `int` or two `real` operands", None),
             Eq | Ne => ("two operands of the same type", Some(Type::Bool)),
             And | Or | Xor | Implies => ("two `bool` operands", Some(Type::Bool)),
-            Arrow | Fby => ("two operands of the same type", None),
+            Arrow | Fby | Lsh | Rsh => ("two operands of the same type", None),
+        };
+        let result = match op {
+            Lt | Le | Gt | Ge => Some(Type::Bool),
+            _ => result,
         };
         let fits = |ty: &Type| match op {
-            Add | Sub | Mul | Div | Lt | Le | Gt | Ge => ty.is_numeric(),
-            IntDiv | Mod => Type::Int.accepts(ty),
+            Add | Sub | Mul | Lt | Le | Gt | Ge => ty.is_number(),
+            Div => ty.is_numeric(),
+            IntDiv | Mod => Type::Int.accepts(ty) || machine(ty),
             And | Or | Xor | Implies => Type::Bool.accepts(ty),
-            Eq | Ne | Arrow | Fby => true,
+            Eq | Ne | Arrow | Fby | Lsh | Rsh => true,
         };
 
         if fits(&left) && fits(&right) && left.accepts(&right) {
             // The type of the operands, where it is known.
             let operands = if left == Type::Error { right } else { left };
             return result.unwrap_or(operands);
+        }
+        // Kind 2 has no `/` for machine integers; it fails on one.
+        if op == Div && machine(&left) && left.accepts(&right) {
+            self.out.push(
+                Diagnostic::error(
+                    codes::MISMATCHED_TYPES,
+                    format!("`/` cannot be applied to `{left}`"),
+                    op_span,
+                )
+                .label("not for machine integers")
+                .note("Kind 2 3.0.0 fails on `/` with machine integers")
+                .suggest("divide with `div`", op_span, "div"),
+            );
+            return left;
         }
 
         let mut diagnostic = Diagnostic::error(
@@ -857,23 +998,79 @@ impl Checker<'_> {
         if matches!(op, Lt | Le | Gt | Ge) && (enumeration(&left) || enumeration(&right)) {
             diagnostic = diagnostic.note("the values of an enumeration have no order");
         }
-        // The usual cause is an `int` literal next to a `real`.
+        // The usual cause is an `int` literal next to a `real` or a machine
+        // integer.
         let literal_fix = match (&left, &right) {
-            (Type::Int, Type::Real) => literal_as(lhs, &Type::Real),
-            (Type::Real, Type::Int) => literal_as(rhs, &Type::Real),
+            (Type::Int, Type::Real | Type::Machine(_)) => {
+                literal_as(lhs, &right).map(|fix| (fix, right.clone()))
+            }
+            (Type::Real | Type::Machine(_), Type::Int) => {
+                literal_as(rhs, &left).map(|fix| (fix, left.clone()))
+            }
             _ => None,
         };
         diagnostic = match literal_fix {
-            Some((span, replacement)) => {
-                diagnostic.suggest("write the literal as a `real`", span, replacement)
+            Some(((span, replacement), ty)) => {
+                diagnostic.suggest(format!("write the literal as `{ty}`"), span, replacement)
             }
             None if left.is_numeric() && right.is_numeric() => {
                 diagnostic.help("convert one operand with `real` or `int`")
+            }
+            None if left.is_number() && right.is_number() => {
+                let target = if machine(&left) { &left } else { &right };
+                diagnostic.help(format!("convert one operand, with `int` or `{target}`"))
             }
             None => diagnostic,
         };
         self.out.push(diagnostic);
         result.unwrap_or(Type::Error)
+    }
+
+    /// `a lsh b` and `a rsh b`: `a` a machine integer, `b` an unsigned one
+    /// of the same width.
+    fn shift(
+        &mut self,
+        symbol: &str,
+        op_span: Span,
+        (lhs, left): (&ast::Expr, Type),
+        (rhs, right): (&ast::Expr, Type),
+    ) -> Type {
+        match (&left, &right) {
+            (Type::Machine(_), Type::Error) => return left,
+            (Type::Error, _) => return Type::Error,
+            (Type::Machine(value), Type::Machine(amount))
+                if !amount.signed && amount.bits == value.bits =>
+            {
+                return left;
+            }
+            _ => {}
+        }
+        let mut diagnostic = Diagnostic::error(
+            codes::MISMATCHED_TYPES,
+            format!("`{symbol}` cannot be applied to `{left}` and `{right}`"),
+            op_span,
+        )
+        .label("takes a machine integer, and an unsigned one of the same width")
+        .secondary(lhs.span, format!("`{left}`"))
+        .secondary(rhs.span, format!("`{right}`"));
+        if let Type::Machine(value) = left {
+            let amount = ast::MachineType {
+                signed: false,
+                bits: value.bits,
+            };
+            diagnostic = match literal_as(rhs, &Type::Machine(amount)) {
+                Some((span, replacement)) => {
+                    diagnostic.suggest(format!("write the amount as `{amount}`"), span, replacement)
+                }
+                None => diagnostic.help(format!("the amount must be a `{amount}`")),
+            };
+        }
+        self.out.push(diagnostic);
+        if matches!(left, Type::Machine(_)) {
+            left
+        } else {
+            Type::Error
+        }
     }
 
     fn call(
@@ -988,6 +1185,9 @@ fn unknown(what: &str, name: &str, span: Span, known: &[&str]) -> Diagnostic {
 fn literal_as(expr: &ast::Expr, wanted: &Type) -> Option<(Span, String)> {
     match (&expr.kind, wanted) {
         (ExprKind::Int(text), Type::Real) => Some((expr.span, format!("{text}.0"))),
+        (ExprKind::Int(text), Type::Machine(machine)) => {
+            Some((expr.span, format!("({machine} {text})")))
+        }
         (ExprKind::Real(text), Type::Int) => {
             let (whole, fraction) = text.split_once('.')?;
             let exact = !whole.is_empty() && fraction.chars().all(|c| c == '0');
@@ -1017,6 +1217,8 @@ fn binary_symbol(op: BinaryOp) -> &'static str {
         BinaryOp::Implies => "=>",
         BinaryOp::Arrow => "->",
         BinaryOp::Fby => "fby",
+        BinaryOp::Lsh => "lsh",
+        BinaryOp::Rsh => "rsh",
     }
 }
 

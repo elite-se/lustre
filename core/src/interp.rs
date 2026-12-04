@@ -29,9 +29,10 @@ use std::fmt;
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
 use num_bigint::BigInt;
 use num_rational::BigRational;
-use num_traits::{Signed, Zero};
+use num_traits::{One, Signed, ToPrimitive, Zero};
 
-use crate::value::{Value, parse_real};
+use crate::types::MachineType;
+use crate::value::{Value, parse_real, wrap};
 use crate::{Analysis, Span};
 
 /// Why a simulation cannot go on.
@@ -561,13 +562,70 @@ fn unary(op: UnaryOp, value: Value) -> Value {
         (UnaryOp::ToInt, value @ Value::Int(_)) => value,
         (UnaryOp::ToReal, Value::Int(value)) => Value::Real(BigRational::from_integer(value)),
         (UnaryOp::ToReal, value @ Value::Real(_)) => value,
+        (UnaryOp::Neg, Value::Machine(machine, value)) => {
+            Value::Machine(machine, wrap(machine, &-value))
+        }
+        // In two's complement, flipping every bit gives `-x - 1`.
+        (UnaryOp::BitNot, Value::Machine(machine, value)) => {
+            Value::Machine(machine, wrap(machine, &(-value - 1)))
+        }
+        (UnaryOp::ToInt, Value::Machine(_, value)) => Value::Int(value),
+        (UnaryOp::ToMachine(machine), Value::Int(value) | Value::Machine(_, value)) => {
+            Value::Machine(machine, wrap(machine, &value))
+        }
         _ => Value::Nil,
     }
+}
+
+/// `op` on two machine integers of type `machine`, as the bit vector
+/// operators of SMT-LIB compute it: the result wraps around, `div` and `mod`
+/// round towards zero, and a division by zero has the value SMT-LIB gives it,
+/// as the prover does.
+fn machine_binary(op: BinaryOp, machine: MachineType, a: BigInt, b: BigInt) -> Option<Value> {
+    use BinaryOp::*;
+    let word = |value: BigInt| Value::Machine(machine, wrap(machine, &value));
+    Some(match op {
+        Add => word(a + b),
+        Sub => word(a - b),
+        Mul => word(a * b),
+        IntDiv | Div if b.is_zero() => {
+            // All ones, read as the type reads it: -1, or the largest value.
+            // A negative dividend gives 1 for signed types.
+            if machine.signed && a.is_negative() {
+                word(BigInt::one())
+            } else {
+                word(-BigInt::one())
+            }
+        }
+        IntDiv | Div => word(&a / &b),
+        Mod if b.is_zero() => word(a),
+        Mod => word(&a % &b),
+        Lt => Value::Bool(a < b),
+        Le => Value::Bool(a <= b),
+        Gt => Value::Bool(a > b),
+        Ge => Value::Bool(a >= b),
+        Lsh if b >= BigInt::from(machine.bits) => word(BigInt::zero()),
+        Lsh => word(a << b.to_u32()?),
+        Rsh if b >= BigInt::from(machine.bits) => word(if a.is_negative() {
+            -BigInt::one()
+        } else {
+            BigInt::zero()
+        }),
+        // `>>` on a negative number rounds towards minus infinity, which
+        // keeps the sign as an arithmetic shift does.
+        Rsh => word(a >> b.to_u32()?),
+        _ => return None,
+    })
 }
 
 fn binary(op: BinaryOp, left: Value, right: Value) -> Result<Value, String> {
     use BinaryOp::*;
     use Value::{Bool, Int, Real};
+    if let (Value::Machine(machine, a), Value::Machine(_, b)) = (&left, &right)
+        && !matches!(op, Eq | Ne)
+    {
+        return Ok(machine_binary(op, *machine, a.clone(), b.clone()).unwrap_or(Value::Nil));
+    }
     Ok(match (op, left, right) {
         (Eq, Value::Nil, _) | (Eq, _, Value::Nil) | (Ne, Value::Nil, _) | (Ne, _, Value::Nil) => {
             Value::Nil

@@ -1,0 +1,16 @@
+-- An 8-bit checksum, in arithmetic that wraps around, next to the same sum
+-- in 16 bits. Kind 2's interpreter reads no machine integers, so the input
+-- is an `int`, converted to a byte.
+node checksum(b: int) returns (sum: uint8; wide: uint16; high: bool);
+var byte: uint8;
+let
+  byte = uint8 b;
+  sum = byte -> pre sum + byte;
+  wide = (uint16 byte) -> pre wide + uint16 byte;
+  -- The top bit, by shifting it down.
+  high = (sum rsh (uint8 7)) = (uint8 1);
+
+  check "the low byte of the 16-bit sum" sum = uint8 wide;
+  check "a byte is below 256" int byte < 256;
+  check "the top bit is the upper half" high = (int sum >= 128);
+tel

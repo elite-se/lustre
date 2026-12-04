@@ -22,12 +22,13 @@ help: use `=`
 3 +   same := a = b;
   |
 
-error[E0003]: `!` is not a Lustre operator
+error[E0003]: `!` is not a Lustre operator on `bool`
  --> E0003-foreign-operators.lus:4:11
   |
 4 |   other = !same && a != b || false;
   |           ^ Lustre writes `not`
   |
+  = note: on machine integers, `!` flips every bit
 help: use `not`
   |
 4 -   other = !same && a != b || false;

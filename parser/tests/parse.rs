@@ -1,5 +1,6 @@
 use lustre_parser::ast::{
-    Declaration, Expr, ExprKind, Item, Node, NodeKind, Program, TypeKind, VarDecl,
+    Declaration, Expr, ExprKind, Item, MachineType, Node, NodeKind, Program, TypeKind, UnaryOp,
+    VarDecl,
 };
 use lustre_parser::{Dialect, Parsed, parse};
 
@@ -29,6 +30,11 @@ fn sexp(expr: &Expr) -> String {
     match &expr.kind {
         ExprKind::Bool(value) => value.to_string(),
         ExprKind::Int(text) | ExprKind::Real(text) | ExprKind::Name(text) => text.clone(),
+        ExprKind::Unary {
+            op: UnaryOp::ToMachine(machine),
+            operand,
+            ..
+        } => format!("({machine} {})", sexp(operand)),
         ExprKind::Unary { op, operand, .. } => format!("({op:?} {})", sexp(operand)),
         ExprKind::Binary { op, lhs, rhs, .. } => format!("({op:?} {} {})", sexp(lhs), sexp(rhs)),
         ExprKind::If {
@@ -303,6 +309,45 @@ fn enumerations_define_named_types() {
     );
 }
 
+/// Checked against Kind 2 3.0.0: a conversion to a machine integer reaches
+/// as far right as it can, shifts bind tighter than `*`, and `!` tighter
+/// than a shift.
+#[test]
+fn machine_integers_take_the_precedence_of_kind2() {
+    assert_eq!(tree_of("int8 a + b"), "(int8 (Add a b))");
+    assert_eq!(
+        tree_of("(int8 a) + uint16 b * c"),
+        "(Add (int8 a) (uint16 (Mul b c)))"
+    );
+    assert_eq!(tree_of("int8 a -> b"), "(int8 (Arrow a b))");
+    assert_eq!(tree_of("a lsh b + c"), "(Add (Lsh a b) c)");
+    assert_eq!(tree_of("a * b rsh c"), "(Mul a (Rsh b c))");
+    assert_eq!(tree_of("!a lsh b"), "(Lsh (BitNot a) b)");
+    assert_eq!(
+        messages("node n(a: uint8) returns (x: uint8); let x = a lsh a lsh a; tel"),
+        ["shifts do not chain"]
+    );
+    let parsed = parse_ok("node n(a: int8; b: uint64) returns (x: bool); let x = true; tel");
+    let inputs: Vec<&TypeKind> = nodes(&parsed.program)[0]
+        .inputs
+        .iter()
+        .map(|decl| &decl.ty.kind)
+        .collect();
+    assert_eq!(
+        inputs,
+        [
+            &TypeKind::Machine(MachineType {
+                signed: true,
+                bits: 8
+            }),
+            &TypeKind::Machine(MachineType {
+                signed: false,
+                bits: 64
+            }),
+        ]
+    );
+}
+
 /// Kind 2 accepts a node without outputs; its properties are its purpose.
 #[test]
 fn a_node_may_have_no_outputs() {
@@ -393,11 +438,13 @@ fn operators_from_other_languages_are_reported_and_understood() {
             (":=", "="),
             ("==", "="),
             ("&&", "and"),
-            ("!", "not "),
             ("!=", "<>"),
             ("||", "or"),
         ]
     );
+
+    // `!` is not reported here: on machine integers it flips every bit, so
+    // only the typechecker can tell whether it is a mistake.
 
     // The tree is the one the Lustre operators would have produced.
     let Item::Equation(equation) = &nodes(&parsed.program)[0].body[0] else {
@@ -405,7 +452,7 @@ fn operators_from_other_languages_are_reported_and_understood() {
     };
     assert_eq!(
         sexp(&equation.rhs),
-        "(Or (And (Eq a b) (Not (Ne a b))) false)"
+        "(Or (And (Eq a b) (BitNot (Ne a b))) false)"
     );
 }
 

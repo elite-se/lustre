@@ -1,6 +1,6 @@
 # Lustre toolchain: plan
 
-Status: M0 to M4 done, M5 in progress (enums done). Last updated 2026-12-04.
+Status: M0 to M4 done, M5 in progress (enums and machine integers done). Last updated 2026-12-04.
 
 ## 1. Goal
 
@@ -824,6 +824,36 @@ empty (cleared with ×), which turns Prove and Show graph off. Selects open bene
 their field. The browser remembers the open tabs, the panel sizes, the sidebar and the
 graph's shape. The graph sits in a pane that fills the dialog, starts fitted, and zooms
 (wheel, pinch, buttons) and pans (drag); double-click or the fit button fits it again.
+
+### 7.10 M5 results so far: machine integers
+
+**`int8` to `int64` and `uint8` to `uint64` work end to end**, probed in Kind 2 3.0.0
+first (about 60 probes, kept with the scratch files):
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| A machine integer constant is a conversion: `int8 5`; a bare literal next to a machine integer is an error. | Same; the error offers `(int8 5)`. |
+| A conversion reaches as far right as it can: `int8 1 + x` is `int8 (1 + x)`. | Same. When an error comes out of such a conversion, a note says so and offers the parentheses. |
+| Arithmetic wraps around; `div` and `mod` round towards zero (`-7 div 2 = -3`, `-7 mod 2 = -1`), unlike `int`. | Same. |
+| `/` on machine integers makes Kind 2 fail. | An error that offers `div`. |
+| Conversions from `int` wrap; between machine integers of the same sign they cut or extend; signed to unsigned and machine integer to `real` are errors; `int x` works. | Same, with the way through `int` as help. |
+| `lsh` and `rsh` bind tighter than `*` and do not chain; the amount is unsigned and of the same width; `rsh` keeps the sign. | Same. |
+| `!` flips every bit; on a `bool` it is an error. `land`, `lor`, `&`, `|` do not exist. | Same; `!` is now judged by the typechecker, with its operand's type. |
+| A division by zero crashes Kind 2's solver call. | The value SMT-LIB gives it (`x div 0` is all ones), in the prover and in the interpreter alike. |
+
+- **Prover**: bit vectors (`bvadd`, `bvsdiv`, `bvashr`, `int2bv`, `extract`, `sign_extend`,
+  `bv2nat`); a literal conversion becomes a constant. Model values come back as bits and
+  take the sign of their type. Every verdict on the probes matches Kind 2, and every
+  counterexample replays in the interpreter.
+- **Interpreter**: a machine integer value keeps its type; every operation wraps.
+- **Corpus**: `checksum.lus`, an 8-bit sum against a 16-bit one; three properties
+  valid in both tools (0.06 s for us, 0.8 s for Kind 2); its 40-step trace agrees with
+  Kind 2's interpreter. Kind 2's interpreter reads no machine integer inputs at all, so
+  the input is an `int`, converted.
+- **Cost**: mixing bit vectors with mathematical integers (`int sum = total`) is hard
+  for Z3: 27 s for one such property, and 58 s in Kind 2.
+- **Views**: guards and formulas read as the program writes them: `step > (int8 0)`,
+  `(uint8 b) = (uint8 128)`, `wide + (uint16 byte)`.
 
 ## 8. Risks
 

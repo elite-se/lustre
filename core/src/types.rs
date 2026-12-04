@@ -1,5 +1,7 @@
 use std::fmt;
 
+pub use lustre_parser::ast::MachineType;
+
 /// The type of an expression.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Type {
@@ -10,6 +12,8 @@ pub enum Type {
     Abstract(String),
     /// `type color = enum { red, green };`.
     Enum(Enum),
+    /// `int8` to `int64`, `uint8` to `uint64`: wraps around.
+    Machine(MachineType),
     /// What a call to a node with several outputs yields.
     Tuple(Vec<Type>),
     /// The type of an expression that already has an error. It is compatible
@@ -31,6 +35,11 @@ impl Type {
         matches!(self, Type::Int | Type::Real | Type::Error)
     }
 
+    /// A number of any kind: `int`, `real` or a machine integer.
+    pub fn is_number(&self) -> bool {
+        self.is_numeric() || matches!(self, Type::Machine(_))
+    }
+
     /// Whether a value of type `other` may stand where `self` is expected.
     pub fn accepts(&self, other: &Type) -> bool {
         match (self, other) {
@@ -50,6 +59,7 @@ impl fmt::Display for Type {
             Type::Int => f.write_str("int"),
             Type::Real => f.write_str("real"),
             Type::Abstract(name) | Type::Enum(Enum { name, .. }) => f.write_str(name),
+            Type::Machine(machine) => write!(f, "{machine}"),
             Type::Tuple(elements) => {
                 f.write_str("(")?;
                 for (index, element) in elements.iter().enumerate() {

@@ -64,6 +64,7 @@ typeName
     : 'bool'
     | 'int'
     | 'real'
+    | MACHINE_TYPE
     | IDENT
     ;
 
@@ -93,6 +94,11 @@ assertion
 // tighter than the arithmetic operators, and unary minus binds looser than
 // `*`, so that `- a mod b` means `-(a mod b)`.
 //
+// The machine integers come from Kind 2 too. Its shifts bind tighter than
+// `*`, and a conversion such as `int8 e` reaches as far right as it can, like
+// `if`: `int8 1 + x` is `int8 (1 + x)`. Kind 2 rejects `a lsh b lsh c`; the
+// lowering code reports it.
+//
 // No two alternatives start with the same tokens. The parser then sees an
 // error at the token where it occurs, not at the end of a failed lookahead.
 //
@@ -106,6 +112,7 @@ expr
     | IDENT                                                            # name
     | op=('not' | '!' | 'pre' | 'int' | 'real') expr                   # unary
     | <assoc=right> expr op='fby' expr                                 # binary
+    | expr op=('lsh' | 'rsh') expr                                     # binary
     | expr op=('*' | '/' | 'div' | 'mod') expr                         # binary
     | op='-' expr                                                      # unary
     | expr op=('+' | '-') expr                                         # binary
@@ -115,9 +122,14 @@ expr
     | <assoc=right> expr op='=>' expr                                  # binary
     | <assoc=right> expr op='->' expr                                  # binary
     | 'if' expr 'then' expr 'else' expr                                # ite
+    | op=MACHINE_TYPE expr                                             # unary
     ;
 
 BOOL       : 'true' | 'false' ;
+MACHINE_TYPE
+           : 'int8' | 'int16' | 'int32' | 'int64'
+           | 'uint8' | 'uint16' | 'uint32' | 'uint64'
+           ;
 IDENT      : [a-zA-Z_] [a-zA-Z_0-9]* ;
 // As in Kind 2: `.5` and `1.e3` are reals, `1.` is not.
 REAL       : [0-9]* '.' [0-9]+ EXPONENT? | [0-9]+ '.'? EXPONENT ;
