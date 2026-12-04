@@ -243,7 +243,7 @@ pub struct AssertionReport {
 #[cfg_attr(feature = "typescript", derive(TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RunReport {
-    /// The inputs and the outputs of the node.
+    /// The inputs, the outputs and the local variables of the node.
     pub trace: TraceReport,
     pub properties: Vec<PropertyRunReport>,
     pub failed_assertions: Vec<AssertionReport>,

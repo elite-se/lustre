@@ -60,6 +60,24 @@ impl Options {
         }
     }
 
+    /// The feature flags that `dialect` defines, with their descriptions and
+    /// default settings.
+    pub fn features_of(dialect: Dialect) -> Vec<FeatureInfo> {
+        match dialect {
+            Dialect::Kind2 => {
+                let defaults = kind2::Features::default();
+                kind2::Feature::ALL
+                    .iter()
+                    .map(|feature| FeatureInfo {
+                        name: feature.name(),
+                        description: feature.description(),
+                        default: defaults.is_enabled(*feature),
+                    })
+                    .collect()
+            }
+        }
+    }
+
     /// The names of the feature flags that `dialect` defines.
     pub fn feature_names(dialect: Dialect) -> Vec<&'static str> {
         match dialect {
@@ -82,6 +100,15 @@ impl Options {
             },
         }
     }
+}
+
+/// A feature flag of a dialect, for people choosing settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FeatureInfo {
+    pub name: &'static str,
+    pub description: &'static str,
+    /// Whether it is on unless switched.
+    pub default: bool,
 }
 
 /// A feature name that the dialect does not define.

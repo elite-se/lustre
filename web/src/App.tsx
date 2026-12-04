@@ -1,300 +1,196 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { BookOpen, ChevronUp, FileCode, Plus, X } from "lucide-react";
+import { useEffect, useState } from "react";
 
-import { Loader2, Play } from "lucide-react";
-
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
-
-import { Editor, type EditorHandle } from "./Editor";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
-  check,
-  loadSolver,
-  loadToolchain,
-  prove,
-  simulate,
-  type CheckResult,
-  type Outcome,
-  type Place,
-  type Run,
-  type Settings,
-} from "./engine";
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupAction,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuAction,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarRail,
+  SidebarTrigger,
+} from "@/components/ui/sidebar";
+import { TooltipProvider } from "@/components/ui/tooltip";
+
+import { DialectMenu } from "./DialectMenu";
+import { dialects as listDialects, loadSolver, loadToolchain, type DialectInfo } from "./engine";
 import { examples } from "./examples";
-import { randomInputs } from "./inputs";
-import { Empty, ErrorMessage, ProblemsPanel, ProofPanel, SimulationPanel } from "./Panels";
+import { loadSessions, newSession, saveSessions, type Session, type Sessions } from "./sessions";
+import { Workspace, type SolverState } from "./Workspace";
 
-type Tab = "problems" | "proof" | "simulation";
-type SolverState =
-  | { status: "loading" }
-  | { status: "ready" }
-  | { status: "failed"; message: string };
+const starter = examples.find((example) => example.name === "counter") ?? examples[0];
 
-const firstExample = examples.find((example) => example.name === "counter") ?? examples[0];
+function initialSessions(): Sessions {
+  const stored = loadSessions();
+  if (stored) return stored;
+  const first = newSession(starter?.name ?? "Untitled", starter?.source ?? "", []);
+  return { sessions: [first], active: first.id };
+}
 
 export function App() {
-  const editor = useRef<EditorHandle>(null);
   const [ready, setReady] = useState(false);
   const [solver, setSolver] = useState<SolverState>({ status: "loading" });
-  const [source, setSource] = useState(firstExample?.source ?? "");
-  const [fby, setFby] = useState(false);
-  const [checked, setChecked] = useState<{ source: string; result: CheckResult } | null>(null);
-  const [tab, setTab] = useState<Tab>("problems");
-
-  const [proving, setProving] = useState(false);
-  const [outcomes, setOutcomes] = useState<Outcome[] | null>(null);
-  const [proofError, setProofError] = useState<string | null>(null);
-  const [maxDepth, setMaxDepth] = useState(20);
-
-  const [simNode, setSimNode] = useState("");
-  const [steps, setSteps] = useState(20);
-  const [inputs, setInputs] = useState("");
-  const [run, setRun] = useState<Run | null>(null);
-  const [simError, setSimError] = useState<string | null>(null);
-
-  const settings: Settings = useMemo(() => ({ features: { fby } }), [fby]);
+  const [dialects, setDialects] = useState<DialectInfo[]>([]);
+  const [state, setState] = useState<Sessions>(initialSessions);
 
   useEffect(() => {
-    loadToolchain().then(() => setReady(true));
+    loadToolchain().then(() => {
+      setDialects(listDialects());
+      setReady(true);
+    });
     loadSolver().then(
       () => setSolver({ status: "ready" }),
       (error: unknown) => setSolver({ status: "failed", message: String(error) }),
     );
   }, []);
 
-  // Check while the user types, a moment after the last key.
-  useEffect(() => {
-    if (!ready) return;
-    const timer = setTimeout(() => setChecked({ source, result: check(source, settings) }), 150);
-    return () => clearTimeout(timer);
-  }, [ready, source, settings]);
+  useEffect(() => saveSessions(state), [state]);
 
-  const result = checked?.result;
-  const errors =
-    result?.diagnostics.filter((diagnostic) => diagnostic.severity === "error").length ?? 0;
-  const usable = result !== undefined && errors === 0 && checked?.source === source;
+  const active = state.sessions.find((session) => session.id === state.active) ?? state.sessions[0];
 
-  // The chosen node, or a default while there is none or it no longer exists.
-  const node = result?.nodes.some((candidate) => candidate.name === simNode)
-    ? simNode
-    : (result?.rootNodes[0] ?? result?.nodes[0]?.name ?? "");
-
-  const reveal = (place: Place) => editor.current?.reveal(place.startUtf16, place.endUtf16);
-
-  async function runProof() {
-    setTab("proof");
-    setProving(true);
-    setProofError(null);
-    setOutcomes(null);
-    try {
-      const openSession = await loadSolver();
-      setOutcomes(await prove(source, openSession, { settings, maxDepth }));
-    } catch (error) {
-      setProofError(String(error));
-    } finally {
-      setProving(false);
-    }
+  function update(id: string, change: Partial<Session>) {
+    setState((current) => ({
+      ...current,
+      sessions: current.sessions.map((session) =>
+        session.id === id ? { ...session, ...change } : session,
+      ),
+    }));
   }
 
-  function generateInputs() {
-    const info = result?.nodes.find((candidate) => candidate.name === node);
-    if (info) setInputs(randomInputs(info, steps));
+  function add(name: string, source: string) {
+    setState((current) => {
+      const session = newSession(name, source, current.sessions);
+      return { sessions: [...current.sessions, session], active: session.id };
+    });
   }
 
-  function runSimulation() {
-    setSimError(null);
-    const info = result?.nodes.find((candidate) => candidate.name === node);
-    if (!info) return;
-    let table = inputs;
-    // Inputs that do not fit the node, or too few rows: start from random ones.
-    const header =
-      table
-        .split("\n")[0]
-        ?.split(",")
-        .map((cell) => cell.trim()) ?? [];
-    const rows = table.split("\n").filter((line) => line.trim()).length - 1;
-    const fits = info.inputs.every((input) => header.includes(input.name));
-    if (info.inputs.length > 0 && (!fits || rows < steps)) {
-      table = randomInputs(info, steps);
-      setInputs(table);
-    }
-    try {
-      setRun(simulate(source, node, table, { settings, steps }));
-    } catch (error) {
-      setRun(null);
-      setSimError(String(error));
-    }
+  function remove(id: string) {
+    setState((current) => {
+      const remaining = current.sessions.filter((session) => session.id !== id);
+      // There is always a session to show.
+      if (remaining.length === 0) {
+        const fresh = newSession("Untitled", "", []);
+        return { sessions: [fresh], active: fresh.id };
+      }
+      // Closing the open session opens the one before it.
+      const index = current.sessions.findIndex((session) => session.id === id);
+      const next = current.active === id ? remaining[Math.max(0, index - 1)].id : current.active;
+      return { sessions: remaining, active: next };
+    });
   }
-
-  const status = !ready ? "loading" : errors > 0 ? "errors" : "clean";
-  const canProve = usable && solver.status === "ready" && !proving;
 
   return (
     <TooltipProvider>
-      <div className="flex h-screen flex-col bg-background text-foreground">
-        <header className="flex flex-wrap items-center gap-4 border-b px-4 py-2">
-          <h1 className="text-base font-semibold">Lustre</h1>
-          <div className="flex items-center gap-2">
-            <Label htmlFor="example">Example</Label>
-            <Select
-              defaultValue={firstExample?.name}
-              onValueChange={(name) => {
-                const example = examples.find((candidate) => candidate.name === name);
-                if (example) editor.current?.load(example.source);
-              }}
-            >
-              <SelectTrigger id="example" size="sm" className="w-36">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {examples.map((example) => (
-                  <SelectItem key={example.name} value={example.name}>
-                    {example.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <div className="flex items-center gap-2">
-                <Switch id="fby" checked={fby} onCheckedChange={setFby} />
-                <Label htmlFor="fby">fby</Label>
-              </div>
-            </TooltipTrigger>
-            <TooltipContent>Kind 2 3.0.0 has no fby; its development version does</TooltipContent>
-          </Tooltip>
-          <div className="flex items-center gap-2">
-            <Label htmlFor="depth">Depth</Label>
-            <Input
-              id="depth"
-              type="number"
-              min={0}
-              max={200}
-              className="h-7 w-20"
-              value={maxDepth}
-              onChange={(event) => setMaxDepth(Math.max(0, Number(event.target.value)))}
+      <SidebarProvider>
+        {/* Collapses to a strip of icons, with the button above or ⌘B. */}
+        <Sidebar collapsible="icon">
+          <SidebarHeader>
+            <span className="truncate px-2 py-1 text-base font-semibold group-data-[collapsible=icon]:hidden">
+              Lustre
+            </span>
+          </SidebarHeader>
+          <SidebarContent>
+            <SidebarGroup>
+              <SidebarGroupLabel>Sessions</SidebarGroupLabel>
+              <SidebarGroupAction title="New session" onClick={() => add("Untitled", "")}>
+                <Plus />
+                <span className="sr-only">New session</span>
+              </SidebarGroupAction>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {state.sessions.map((session) => (
+                    <SidebarMenuItem key={session.id}>
+                      <SidebarMenuButton
+                        isActive={session.id === active.id}
+                        tooltip={session.name}
+                        onClick={() => setState((current) => ({ ...current, active: session.id }))}
+                      >
+                        <FileCode />
+                        <span className="truncate">{session.name}</span>
+                      </SidebarMenuButton>
+                      <SidebarMenuAction
+                        showOnHover
+                        title={`Close ${session.name}`}
+                        onClick={() => remove(session.id)}
+                      >
+                        <X />
+                        <span className="sr-only">Close {session.name}</span>
+                      </SidebarMenuAction>
+                    </SidebarMenuItem>
+                  ))}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          </SidebarContent>
+          <SidebarFooter>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <SidebarMenuButton data-action="examples" tooltip="Examples">
+                      <BookOpen />
+                      Examples
+                      <ChevronUp className="ml-auto" />
+                    </SidebarMenuButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    side="top"
+                    align="start"
+                    className="w-(--radix-dropdown-menu-trigger-width)"
+                  >
+                    <DropdownMenuLabel>Open in a new session</DropdownMenuLabel>
+                    {examples.map((example) => (
+                      <DropdownMenuItem
+                        key={example.name}
+                        onSelect={() => add(example.name, example.source)}
+                      >
+                        {example.name}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarFooter>
+          <SidebarRail />
+        </Sidebar>
+        <SidebarInset className="flex h-screen flex-col overflow-hidden">
+          <header className="flex items-center gap-2 border-b px-3 py-2">
+            <SidebarTrigger />
+            <h1 className="truncate text-sm font-medium">{active.name}</h1>
+            <span className="flex-1" />
+            <DialectMenu
+              dialects={dialects}
+              dialect={active.dialect}
+              features={active.features}
+              onChange={(dialect, features) => update(active.id, { dialect, features })}
             />
-          </div>
-          <div className="flex-1" />
-          <span
-            data-status={status}
-            className={cn(
-              "text-sm",
-              status === "errors" ? "text-destructive" : "text-muted-foreground",
-            )}
-          >
-            {status === "loading"
-              ? "Loading…"
-              : status === "errors"
-                ? `${errors} error${errors === 1 ? "" : "s"}`
-                : "No errors"}
-          </span>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              {/* A disabled button gets no pointer events; the wrapper keeps the tooltip. */}
-              <span>
-                <Button onClick={runProof} disabled={!canProve} data-action="prove">
-                  {solver.status === "loading" || proving ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    <Play />
-                  )}
-                  {solver.status === "loading" ? "Loading Z3" : proving ? "Proving" : "Prove"}
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>
-              {solver.status === "failed"
-                ? solver.message
-                : !usable
-                  ? "Fix the errors to prove"
-                  : "Prove every property with Z3, in this browser"}
-            </TooltipContent>
-          </Tooltip>
-        </header>
-        <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
-          <ResizablePanel defaultSize="55%" minSize="25%">
-            <Editor
-              ref={editor}
-              initial={source}
-              checked={
-                checked && { source: checked.source, diagnostics: checked.result.diagnostics }
-              }
-              onChange={setSource}
-            />
-          </ResizablePanel>
-          <ResizableHandle withHandle />
-          <ResizablePanel defaultSize="45%" minSize="25%">
-            <Tabs
-              value={tab}
-              onValueChange={(value) => setTab(value as Tab)}
-              className="flex h-full flex-col gap-0"
-            >
-              <TabsList variant="line" className="w-full justify-start border-b px-2">
-                <TabsTrigger value="problems">
-                  Problems
-                  <Badge variant="secondary" className="ml-1">
-                    {result?.diagnostics.length ?? 0}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger value="proof">Proof</TabsTrigger>
-                <TabsTrigger value="simulation">Simulation</TabsTrigger>
-              </TabsList>
-              <div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
-                <TabsContent value="problems">
-                  {result && <ProblemsPanel diagnostics={result.diagnostics} reveal={reveal} />}
-                </TabsContent>
-                <TabsContent value="proof">
-                  {solver.status === "failed" && <ErrorMessage>{solver.message}</ErrorMessage>}
-                  {proving && <Empty>Proving…</Empty>}
-                  {proofError && <ErrorMessage>{proofError}</ErrorMessage>}
-                  {outcomes && <ProofPanel outcomes={outcomes} reveal={reveal} />}
-                  {!proving && !outcomes && !proofError && (
-                    <Empty>Press Prove to check every property with Z3, in this browser.</Empty>
-                  )}
-                </TabsContent>
-                <TabsContent value="simulation">
-                  {result && usable ? (
-                    <SimulationPanel
-                      checked={result}
-                      node={node}
-                      setNode={(chosen) => {
-                        setSimNode(chosen);
-                        setInputs("");
-                        setRun(null);
-                      }}
-                      steps={steps}
-                      setSteps={setSteps}
-                      inputs={inputs}
-                      setInputs={setInputs}
-                      generate={generateInputs}
-                      run={runSimulation}
-                      result={run}
-                      error={simError}
-                      reveal={reveal}
-                    />
-                  ) : (
-                    <Empty>Fix the errors to simulate.</Empty>
-                  )}
-                </TabsContent>
-              </div>
-            </Tabs>
-          </ResizablePanel>
-        </ResizablePanelGroup>
-      </div>
+          </header>
+          <Workspace
+            key={active.id}
+            session={active}
+            ready={ready}
+            solver={solver}
+            onSourceChange={(source) => update(active.id, { source })}
+          />
+        </SidebarInset>
+      </SidebarProvider>
     </TooltipProvider>
   );
 }

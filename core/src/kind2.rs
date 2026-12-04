@@ -29,6 +29,15 @@ impl Feature {
         }
     }
 
+    /// What the feature allows, and why it can be switched, for people.
+    pub fn description(self) -> &'static str {
+        match self {
+            Feature::Fby => {
+                "The `fby` operator: `a fby b` is `a` in the first step and the previous value of `b` afterwards. Kind 2 3.0.0 does not have it; its development version does."
+            }
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Feature> {
         Self::ALL.iter().copied().find(|f| f.name() == name)
     }

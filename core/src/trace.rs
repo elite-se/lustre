@@ -74,7 +74,7 @@ pub struct PropertyResult {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
-    /// The inputs and the outputs of the node.
+    /// The inputs, the outputs and the local variables of the node.
     pub trace: Trace,
     pub properties: Vec<PropertyResult>,
     /// The assertions that were false, with the first step in which they were.
@@ -137,6 +137,28 @@ pub fn simulate(
     }
 
     let mut simulator = Simulator::new(analysis, node, constants)?;
+    // The local variables, in declaration order, with their types.
+    let declared = analysis
+        .program
+        .nodes()
+        .find(|candidate| candidate.name.name == node);
+    let types = analysis.symbols.variables.get(node);
+    let locals: Vec<(String, Type)> = declared
+        .map(|declared| {
+            declared
+                .locals
+                .iter()
+                .map(|local| {
+                    let name = local.name.name.clone();
+                    let ty = types
+                        .and_then(|types| types.get(&name))
+                        .cloned()
+                        .unwrap_or(Type::Error);
+                    (name, ty)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let column = |(name, ty): &(String, Type), role| Column {
         name: name.clone(),
         ty: ty.clone(),
@@ -153,6 +175,7 @@ pub fn simulate(
                     .iter()
                     .map(|output| column(output, Role::Output)),
             )
+            .chain(locals.iter().map(|local| column(local, Role::Local)))
             .collect(),
         steps: Vec::new(),
     };
@@ -187,9 +210,14 @@ pub fn simulate(
             error
         })?;
 
-        trace
-            .steps
-            .push(values.iter().cloned().chain(result.outputs).collect());
+        trace.steps.push(
+            values
+                .iter()
+                .cloned()
+                .chain(result.outputs)
+                .chain(result.locals)
+                .collect(),
+        );
         for (index, (span, value)) in result.properties.into_iter().enumerate() {
             if properties.len() <= index {
                 properties.push(PropertyResult {

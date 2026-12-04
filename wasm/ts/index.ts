@@ -8,6 +8,8 @@ import initWasm, * as raw from "../pkg/lustre_wasm.js";
 import type {
   CheckResult,
   DiagnosticReport,
+  DialectInfo,
+  FixReport,
   OutcomeReport,
   RunReport,
   Settings,
@@ -20,6 +22,7 @@ export type * from "./generated.ts";
 
 /** Shorter names for the types that the API returns. */
 export type Diagnostic = DiagnosticReport;
+export type Fix = FixReport;
 export type Run = RunReport;
 export type Outcome = OutcomeReport;
 export type Trace = TraceReport;
@@ -84,7 +87,7 @@ export function explain(code: string): string | undefined {
   return raw.explain(code) ?? undefined;
 }
 
-/** The names of the feature flags of a dialect. */
-export function features(dialect = "kind2"): string[] {
-  return raw.features(dialect);
+/** Every dialect, with its feature flags and their descriptions. */
+export function dialects(): DialectInfo[] {
+  return JSON.parse(raw.dialects());
 }

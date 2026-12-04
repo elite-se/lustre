@@ -1,0 +1,39 @@
+-- ABRO, the classic example of synchronous programming, from Esterel:
+-- emit `O` as soon as both `A` and `B` have occurred, and start over
+-- whenever `R` occurs.
+--
+-- As in Esterel, the step in which the program starts or `R` occurs does not
+-- count: `A` and `B` are waited for from the next step on.
+
+-- True in the steps in which `X` becomes true.
+node EDGE(X : bool) returns (Y : bool);
+let
+Y = false -> X and not pre(X);
+tel
+
+node ABRO(A, B, R : bool) returns (O : bool);
+var seenA, seenB : bool;
+let
+O = EDGE(seenA and seenB);
+seenA = false -> not R and (A or pre(seenA));
+seenB = false -> not R and (B or pre(seenB));
+tel
+
+node ABRO_observer(A, B, R : bool) returns (ok : bool);
+var
+  O, emitted : bool;
+let
+  O = ABRO(A, B, R);
+  -- Whether `O` has occurred since the start or the last `R`.
+  emitted = false -> if R then false else pre emitted or pre O;
+  ok = true;
+  check "O only when A or B occurs" O => A or B;
+  -- Valid, but not k-inductive for any k: from an unreachable state in which
+  -- `emitted` is already set, `A` and `B` can still arrive. Kind 2 proves it
+  -- with invariants it generates; this toolchain reports it as unknown until
+  -- it generates invariants too.
+  check "O at most once between resets" O => not emitted;
+  check "R restarts" R => not O;
+  -- False on purpose: `A` and `B` in the same step after a reset are enough.
+  check "O needs two steps after a reset" O => not (true -> pre R);
+tel

@@ -8,7 +8,7 @@
 //! moon runs this as `wasm:types`; the file is not checked in.
 
 use lustre_core::report::*;
-use lustre_wasm::{CheckResult, NodeInfo, Param, Settings};
+use lustre_wasm::{CheckResult, DialectInfo, FeatureInfo, NodeInfo, Param, Settings};
 use ts_rs::{Config, TS};
 
 fn main() {
@@ -39,6 +39,8 @@ fn main() {
         Param::decl(&config),
         NodeInfo::decl(&config),
         CheckResult::decl(&config),
+        FeatureInfo::decl(&config),
+        DialectInfo::decl(&config),
     ];
     let mut text = String::from(
         "// Generated from the Rust types by wasm/src/bin/typescript.rs. Do not edit.\n",

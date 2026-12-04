@@ -1,32 +1,51 @@
 import { expect, test } from "vitest";
 
-import { randomInputs, signals } from "./inputs";
+import type { NodeInfo } from "./engine";
+import { editKey, inputRows, signals, toCsv } from "./inputs";
 
-test("random inputs have one column per input and one row per step", () => {
-  let seed = 0;
-  const random = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
-  const csv = randomInputs(
-    {
-      name: "n",
-      inputs: [
-        { name: "b", type: "bool" },
-        { name: "i", type: "int" },
-        { name: "r", type: "real" },
-      ],
-      outputs: [],
-    },
-    5,
-    random,
-  );
-  const lines = csv.trim().split("\n");
-  expect(lines[0]).toBe("b,i,r");
-  expect(lines).toHaveLength(6);
-  for (const line of lines.slice(1)) {
-    const [b, i, r] = line.split(",");
-    expect(["true", "false"]).toContain(b);
+const node: NodeInfo = {
+  name: "n",
+  inputs: [
+    { name: "b", type: "bool", constant: false },
+    { name: "i", type: "int", constant: false },
+    { name: "r", type: "real", constant: false },
+    { name: "k", type: "int", constant: true },
+  ],
+  outputs: [],
+};
+
+test("generated inputs have the right types and stay the same", () => {
+  const rows = inputRows(node, 5, 0, {});
+  expect(rows).toHaveLength(5);
+  for (const [b, i, r] of rows) {
+    expect(typeof b).toBe("boolean");
     expect(Number.isInteger(Number(i))).toBe(true);
     expect(r).toMatch(/^-?\d+\.\d\d$/);
   }
+  expect(inputRows(node, 5, 0, {})).toEqual(rows);
+  // A longer run keeps the steps it had.
+  expect(inputRows(node, 8, 0, {}).slice(0, 5)).toEqual(rows);
+  // A new generation draws new values.
+  expect(inputRows(node, 5, 1, {})).not.toEqual(rows);
+});
+
+test("a constant input has one value in every step", () => {
+  const values = inputRows(node, 6, 0, {}).map((row) => row[3]);
+  expect(new Set(values).size).toBe(1);
+});
+
+test("edits replace generated values, in one step or, for a constant, in all", () => {
+  const edits = {
+    [editKey("n", node.inputs[0], 2)]: true,
+    [editKey("n", node.inputs[3], 4)]: "7",
+  };
+  const rows = inputRows(node, 5, 0, edits);
+  expect(rows[2][0]).toBe(true);
+  expect(rows.map((row) => row[3])).toEqual(["7", "7", "7", "7", "7"]);
+});
+
+test("inputs become CSV", () => {
+  expect(toCsv(node, [[true, "1", "0.50", "3"]])).toBe("b,i,r,k\ntrue,1,0.50,3\n");
 });
 
 test("signals turn a trace into one series per variable", () => {

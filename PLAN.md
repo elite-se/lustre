@@ -684,13 +684,28 @@ after the reply. With that, 16 proofs in a row succeeded in Chrome. The bug shou
 reported to the Z3 project.
 
 **Web app** (`web/`). React with shadcn/ui (Radix base, Nova style) and Tailwind 4;
-CodeMirror 6 for the editor. The editor has Lustre highlighting, live diagnostics as
-you type, and the fixes of a diagnostic as quick fixes. Beside it, in a resizable
-split, tabs for the problems (with the long explanation of each code), the proof
-results, and simulation with random or edited inputs. Runs are shown as waveforms with
-inputs, outputs and local variables; for a counterexample, the failing step is marked.
-The theme follows the system's light or dark setting. Examples come from the core
-corpus.
+CodeMirror 6 for the editor.
+
+- A sidebar, collapsible to icons, lists the sessions: the programs open in the app,
+  kept in the browser's local storage. Examples open in a new session from the
+  menu at its bottom.
+- Each session has a dialect, chosen at the top right together with that dialect's
+  feature flags and their explanations.
+- The editor has Lustre highlighting, diagnostics as you type, and fixes as quick
+  fixes. It is marked as code, so spell checkers, Grammarly, LanguageTool and page
+  translation leave it alone.
+- Below the editor, the problems: each one a tree of cards for its location, notes,
+  help, fixes (with an Apply button), the explanation of its code, and the related
+  places.
+- Beside them, two tabs. Simulation is a table that reads from top to bottom, one
+  row per step: inputs are editable (checkboxes for booleans), internal variables
+  and outputs are not, and the run follows every edit. Proof has the depth limit,
+  Prove, and the verdicts; a counterexample is the same kind of table with the
+  failing step marked.
+- Columns run input, internal, output, with an icon for each kind and a border
+  between the kinds. The simulation now includes the node's internal variables,
+  in the CLI too.
+- The theme follows the system's light or dark setting.
 
 There is no router: the app is one screen. The first need for one would be shareable
 URLs, such as a link to an example or to the explanation of a code; it would be

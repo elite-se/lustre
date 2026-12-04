@@ -1,76 +1,180 @@
+import { ArrowRightFromLine, ArrowRightToLine, MapPin } from "lucide-react";
+
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 
 import type { Trace } from "./engine";
-import { signals } from "./inputs";
+import type { Cell } from "./inputs";
 
 interface Props {
   trace: Trace;
   /** A step to mark, such as the one where a property fails. */
   highlight?: number;
+  /**
+   * Makes the input columns editable, and reports each change: the step, the
+   * index of the column, and its new value.
+   */
+  onEdit?(step: number, column: number, value: Cell): void;
 }
 
+type Role = "input" | "output" | "local";
+
+/** Inputs first, then the internal variables, then the outputs. */
+const rank: Record<Role, number> = { input: 0, local: 1, output: 2 };
+
+const roles: Record<Role, { icon: typeof ArrowRightToLine; label: string }> = {
+  input: { icon: ArrowRightToLine, label: "input" },
+  // Kind 2 marks local variables with a pin.
+  local: { icon: MapPin, label: "internal" },
+  output: { icon: ArrowRightFromLine, label: "output" },
+};
+
 /**
- * A run as a waveform: one row per variable, one column per step. Booleans are
- * drawn as high or low, numbers are written out. Inputs come first, in italics;
- * local variables are dimmed.
+ * A run as a table that reads from top to bottom: one row per step, one
+ * column per variable. An icon before each name says whether it is an input,
+ * an internal variable or an output. Booleans are checkboxes; only inputs can
+ * be changed, and only if `onEdit` is given.
  */
-export function TraceView({ trace, highlight }: Props) {
-  const rows = signals(trace);
+export function TraceView({ trace, highlight, onEdit }: Props) {
+  // The columns in display order, as indices into the trace, so that edits
+  // still name the column of the trace.
+  const order = trace.columns
+    .map((column, index) => ({ index, rank: rank[column.role] }))
+    .toSorted((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ index }) => index);
+  // The first column of each kind of variable gets a border on its left.
+  const startsGroup = (position: number) =>
+    position > 0 && trace.columns[order[position]].role !== trace.columns[order[position - 1]].role;
   return (
-    <div className="my-2 overflow-x-auto" role="region" aria-label="trace" tabIndex={0}>
-      <table className="border-collapse text-xs tabular-nums">
-        <thead>
+    <div
+      className="my-2 max-h-[60vh] overflow-auto rounded-md border"
+      role="region"
+      aria-label="trace"
+      tabIndex={0}
+    >
+      <table className="w-full border-collapse text-xs tabular-nums">
+        <thead className="sticky top-0 z-10 bg-background shadow-[0_1px_0_var(--border)]">
           <tr>
-            <th className="sticky left-0 bg-background px-2 text-right font-medium text-muted-foreground">
+            <th className="w-px border-r px-2 py-1.5 text-right font-medium whitespace-nowrap text-muted-foreground">
               step
             </th>
-            {trace.steps.map((_, step) => (
+            {order.map((index, position) => {
+              const column = trace.columns[index];
+              const { icon: Icon, label } = roles[column.role];
+              return (
+                <th
+                  key={column.name}
+                  data-role={column.role}
+                  title={`${label}, ${column.type}`}
+                  className={cn(
+                    "w-px px-3 py-1.5 text-center font-medium whitespace-nowrap",
+                    startsGroup(position) && "border-l",
+                  )}
+                >
+                  <span className="inline-flex items-center gap-1">
+                    <Icon aria-label={label} className="size-3.5 text-muted-foreground" />
+                    {column.name}
+                  </span>
+                </th>
+              );
+            })}
+            {/* Takes the width that the columns do not need. */}
+            <th aria-hidden />
+          </tr>
+        </thead>
+        <tbody>
+          {trace.steps.map((values, step) => (
+            <tr
+              key={step}
+              data-step={step}
+              className={cn(
+                "border-t",
+                step === highlight &&
+                  "bg-destructive/10 outline-2 -outline-offset-2 outline-destructive",
+              )}
+            >
               <th
-                key={step}
+                scope="row"
                 className={cn(
-                  "min-w-8 px-1 text-center font-medium text-muted-foreground",
-                  step === highlight && "rounded-t bg-destructive/15 text-destructive",
+                  "w-px border-r px-2 text-right font-medium whitespace-nowrap text-muted-foreground",
+                  step === highlight && "text-destructive",
                 )}
               >
                 {step}
               </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((signal) => (
-            <tr key={signal.name} data-role={signal.role}>
-              <th
-                scope="row"
-                title={`${signal.role}, ${signal.type}`}
-                className={cn(
-                  "sticky left-0 bg-background px-2 text-right font-medium",
-                  signal.role === "input" && "italic",
-                  signal.role === "local" && "font-normal text-muted-foreground",
-                )}
-              >
-                {signal.name}
-              </th>
-              {signal.values.map((value, step) => (
-                <td
-                  key={step}
-                  title={value === null ? "no value" : String(value)}
-                  data-value={value === null ? "nil" : String(value)}
-                  className={cn(
-                    "h-6 min-w-8 border-l border-border px-1 text-center",
-                    value === true && "bg-primary",
-                    value === false && "bg-muted",
-                    value === null && "text-muted-foreground",
-                    step === highlight && "outline outline-2 -outline-offset-2 outline-destructive",
-                  )}
-                >
-                  {typeof value === "string" ? value : value === null ? "–" : ""}
-                </td>
-              ))}
+              {order.map((column, position) => {
+                const value = values[column];
+                const { name, role } = trace.columns[column];
+                const editable = onEdit !== undefined && role === "input";
+                return (
+                  <td
+                    key={column}
+                    data-value={value === null ? "nil" : String(value)}
+                    className={cn(
+                      "h-7 w-px px-3 text-center whitespace-nowrap",
+                      startsGroup(position) && "border-l",
+                    )}
+                  >
+                    <Value
+                      value={value}
+                      label={`${name} in step ${step}`}
+                      onChange={editable ? (changed) => onEdit(step, column, changed) : undefined}
+                    />
+                  </td>
+                );
+              })}
+              <td aria-hidden />
             </tr>
           ))}
         </tbody>
       </table>
     </div>
+  );
+}
+
+function Value({
+  value,
+  label,
+  onChange,
+}: {
+  value: boolean | string | null;
+  label: string;
+  /** Without it, the value is shown but cannot be changed. */
+  onChange?(value: Cell): void;
+}) {
+  if (value === null) {
+    return (
+      <span className="text-muted-foreground" title="no value">
+        –
+      </span>
+    );
+  }
+  if (typeof value === "boolean") {
+    return (
+      <Checkbox
+        aria-label={label}
+        checked={value}
+        disabled={!onChange}
+        onCheckedChange={onChange ? (checked) => onChange(checked === true) : undefined}
+        className="mx-auto disabled:cursor-default disabled:border-transparent disabled:bg-muted disabled:opacity-100 data-checked:disabled:bg-muted-foreground data-checked:disabled:text-background"
+      />
+    );
+  }
+  return (
+    <input
+      aria-label={label}
+      value={value}
+      disabled={!onChange}
+      readOnly={!onChange}
+      inputMode="decimal"
+      spellCheck={false}
+      autoComplete="off"
+      translate="no"
+      data-gramm="false"
+      data-enable-grammarly="false"
+      data-lt-active="false"
+      onChange={onChange ? (event) => onChange(event.target.value) : undefined}
+      className="h-6 w-16 rounded border border-input bg-transparent px-1 text-center text-xs tabular-nums outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default disabled:border-transparent disabled:bg-muted disabled:opacity-100"
+    />
   );
 }

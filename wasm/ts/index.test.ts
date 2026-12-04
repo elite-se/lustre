@@ -51,7 +51,7 @@ test("check describes the nodes", () => {
   const result = check(counter);
   expect(result.diagnostics).toEqual([]);
   expect(result.rootNodes).toEqual(["counter"]);
-  expect(result.nodes[0].inputs).toEqual([{ name: "tick", type: "bool" }]);
+  expect(result.nodes[0].inputs).toEqual([{ name: "tick", type: "bool", constant: false }]);
 });
 
 test("simulate runs a node on a table of inputs", () => {

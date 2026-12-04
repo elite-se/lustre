@@ -59,6 +59,8 @@ impl std::error::Error for SimError {}
 pub struct Step {
     /// One value per output of the node, in declaration order.
     pub outputs: Vec<Value>,
+    /// One value per local variable of the node, in declaration order.
+    pub locals: Vec<Value>,
     /// The value of each property of the node, in source order, with the place
     /// of the property.
     pub properties: Vec<(Span, Value)>,
@@ -271,6 +273,11 @@ impl<'a> Instance<'a> {
             .iter()
             .map(|decl| self.variable(program, &frame, &decl.name.name, decl.name.span))
             .collect::<Result<_, _>>()?;
+        let locals = node
+            .locals
+            .iter()
+            .map(|decl| self.variable(program, &frame, &decl.name.name, decl.name.span))
+            .collect::<Result<_, _>>()?;
 
         // Phase 2: what `pre` and `fby` will read in the next step.
         let mut next_memory = HashMap::with_capacity(self.delayed.len());
@@ -283,6 +290,7 @@ impl<'a> Instance<'a> {
 
         Ok(Step {
             outputs,
+            locals,
             properties,
             failed_assertions,
         })

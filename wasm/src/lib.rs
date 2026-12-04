@@ -48,6 +48,8 @@ pub struct Param {
     #[serde(rename = "type")]
     #[cfg_attr(feature = "typescript", ts(rename = "type"))]
     pub ty: String,
+    /// An input declared `const`: its value is the same in every step.
+    pub constant: bool,
 }
 
 #[derive(Serialize)]
@@ -99,12 +101,14 @@ fn options(settings: &str) -> Result<Options, JsError> {
 pub fn check(source: &str, settings: &str) -> Result<String, JsError> {
     let analysis = analyze(source, &options(settings)?);
     let usable = !analysis.has_errors();
-    let params = |params: &[(String, lustre_core::Type)]| -> Vec<Param> {
+    let params = |params: &[(String, lustre_core::Type)], constant: &[bool]| -> Vec<Param> {
         params
             .iter()
-            .map(|(name, ty)| Param {
+            .enumerate()
+            .map(|(index, (name, ty))| Param {
                 name: name.clone(),
                 ty: ty.to_string(),
+                constant: constant.get(index).copied().unwrap_or(false),
             })
             .collect()
     };
@@ -117,8 +121,8 @@ pub fn check(source: &str, settings: &str) -> Result<String, JsError> {
                 .iter()
                 .map(|(name, signature)| NodeInfo {
                     name: name.clone(),
-                    inputs: params(&signature.inputs),
-                    outputs: params(&signature.outputs),
+                    inputs: params(&signature.inputs, &signature.constant_inputs),
+                    outputs: params(&signature.outputs, &[]),
                 })
                 .collect()
         } else {
@@ -204,15 +208,43 @@ pub fn explain(code: &str) -> Option<String> {
     lustre_core::explain(code).map(|explanation| explanation.text.to_owned())
 }
 
-/// The names of the features that the dialect defines.
+/// A dialect with its feature flags, for a settings menu.
+#[derive(Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+pub struct DialectInfo {
+    pub name: String,
+    pub description: String,
+    pub features: Vec<FeatureInfo>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+pub struct FeatureInfo {
+    pub name: String,
+    pub description: String,
+    /// Whether it is on unless switched.
+    pub default: bool,
+}
+
+/// Every dialect, with its feature flags. Returns a list of `DialectInfo`.
 #[wasm_bindgen]
-pub fn features(dialect: &str) -> Result<Vec<String>, JsError> {
-    let dialect = Dialect::from_name(dialect)
-        .ok_or_else(|| JsError::new(&format!("unknown dialect `{dialect}`")))?;
-    Ok(Options::feature_names(dialect)
-        .into_iter()
-        .map(str::to_owned)
-        .collect())
+pub fn dialects() -> String {
+    let dialects: Vec<DialectInfo> = Dialect::ALL
+        .iter()
+        .map(|dialect| DialectInfo {
+            name: dialect.name().to_owned(),
+            description: dialect.description().to_owned(),
+            features: Options::features_of(*dialect)
+                .into_iter()
+                .map(|feature| FeatureInfo {
+                    name: feature.name.to_owned(),
+                    description: feature.description.to_owned(),
+                    default: feature.default,
+                })
+                .collect(),
+        })
+        .collect();
+    serde_json::to_string(&dialects).expect("a report serializes")
 }
 
 fn usable(source: &str, settings: &str) -> Result<Analysis, JsError> {

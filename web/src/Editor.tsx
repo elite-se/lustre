@@ -5,7 +5,7 @@ import { EditorView } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { useEffect, useEffectEvent, useImperativeHandle, useRef, type Ref } from "react";
 
-import type { Diagnostic } from "./engine";
+import type { Diagnostic, Fix } from "./engine";
 import { lustre } from "./lustreLanguage";
 
 export interface EditorHandle {
@@ -13,6 +13,8 @@ export interface EditorHandle {
   reveal(from: number, to: number): void;
   /** Replaces the whole text. */
   load(source: string): void;
+  /** Applies a fix, whose places count UTF-16 offsets. */
+  apply(fix: Fix): void;
 }
 
 interface Props {
@@ -24,6 +26,26 @@ interface Props {
 }
 
 const theme = new Compartment();
+
+/**
+ * Marks the editor as code, so that spell checkers, grammar tools and page
+ * translation leave it alone. Grammarly and LanguageTool each honour their own
+ * attribute.
+ */
+const code = [
+  EditorView.contentAttributes.of({
+    spellcheck: "false",
+    autocorrect: "off",
+    autocapitalize: "off",
+    translate: "no",
+    "aria-label": "Lustre source",
+    "data-gramm": "false",
+    "data-gramm_editor": "false",
+    "data-enable-grammarly": "false",
+    "data-lt-active": "false",
+  }),
+  EditorView.editorAttributes.of({ translate: "no" }),
+];
 
 // Take the page's background, in both themes, rather than the editor theme's.
 const blend = EditorView.theme({
@@ -47,6 +69,7 @@ export function Editor({ initial, checked, onChange, ref }: Props) {
         extensions: [
           basicSetup,
           lustre,
+          code,
           theme.of(darkScheme().matches ? oneDark : []),
           // The first of two themes wins; this one must override the dark theme.
           Prec.highest(blend),
@@ -76,6 +99,9 @@ export function Editor({ initial, checked, onChange, ref }: Props) {
         effects: EditorView.scrollIntoView(from, { y: "center" }),
       });
       editor.focus();
+    },
+    apply(fix) {
+      view.current?.dispatch({ changes: changesOf(fix) });
     },
     load(source) {
       const editor = view.current;
@@ -114,14 +140,16 @@ function toEditor(diagnostic: Diagnostic): EditorDiagnostic {
     actions: diagnostic.fixes.map((fix) => ({
       name: fix.message,
       apply(view) {
-        view.dispatch({
-          changes: fix.edits.map((edit) => ({
-            from: edit.place.startUtf16,
-            to: edit.place.endUtf16,
-            insert: edit.replacement,
-          })),
-        });
+        view.dispatch({ changes: changesOf(fix) });
       },
     })),
   };
+}
+
+function changesOf(fix: Fix) {
+  return fix.edits.map((edit) => ({
+    from: edit.place.startUtf16,
+    to: edit.place.endUtf16,
+    insert: edit.replacement,
+  }));
 }

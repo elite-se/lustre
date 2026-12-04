@@ -62,6 +62,15 @@ impl Dialect {
         }
     }
 
+    /// One sentence for people choosing a dialect.
+    pub fn description(self) -> &'static str {
+        match self {
+            Dialect::Kind2 => {
+                "The Lustre of the Kind 2 model checker, version 3.0.0, and the subset of it that this toolchain supports."
+            }
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Dialect> {
         Self::ALL.iter().copied().find(|d| d.name() == name)
     }
