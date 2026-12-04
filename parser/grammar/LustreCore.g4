@@ -60,12 +60,21 @@ localDecl
     | 'const' (constDef ';')+                # localConsts
     ;
 
+// `int^3` is an array of three `int`; `int^2^3` an array of three `int^2`.
 typeName
     : 'bool'
     | 'int'
     | 'real'
     | MACHINE_TYPE
     | IDENT
+    | typeName '^' arraySize
+    ;
+
+// Not a whole expression, so that `int^2^3` is not `int^(2^3)`.
+arraySize
+    : INT
+    | IDENT
+    | '(' expr ')'
     ;
 
 // Extension point.
@@ -81,8 +90,13 @@ equation
     ;
 
 lhs
-    : IDENT (',' IDENT)*
-    | '(' IDENT (',' IDENT)* ')'
+    : target (',' target)*
+    | '(' target (',' target)* ')'
+    ;
+
+// `A[i] = e` defines every element of `A`, with `i` its index in `e`.
+target
+    : IDENT ('[' IDENT ']')*
     ;
 
 assertion
@@ -93,6 +107,9 @@ assertion
 // one of Kind 2, which differs from Lustre V4 in two places: `fby` binds
 // tighter than the arithmetic operators, and unary minus binds looser than
 // `*`, so that `- a mod b` means `-(a mod b)`.
+//
+// Indexing binds tightest, and `x^n` (`n` copies of `x`) tighter than `*`,
+// as in Kind 2.
 //
 // The machine integers come from Kind 2 too. Its shifts bind tighter than
 // `*`, and a conversion such as `int8 e` reaches as far right as it can, like
@@ -106,11 +123,14 @@ assertion
 // that the parser can name the Lustre operator and carry on; the lowering
 // code reports them as errors.
 expr
-    : callee=IDENT '(' (expr (',' expr)*)? ')'                         # call
+    : expr '[' index=expr ']'                                          # index
+    | callee=IDENT '(' (expr (',' expr)*)? ')'                         # call
     | '(' expr (',' expr)* ')'                                         # paren
+    | '[' expr (',' expr)* ']'                                         # array
     | value=(BOOL | INT | REAL)                                        # literal
     | IDENT                                                            # name
     | op=('not' | '!' | 'pre' | 'int' | 'real') expr                   # unary
+    | expr '^' count=expr                                              # repeat
     | <assoc=right> expr op='fby' expr                                 # binary
     | expr op=('lsh' | 'rsh') expr                                     # binary
     | expr op=('*' | '/' | 'div' | 'mod') expr                         # binary

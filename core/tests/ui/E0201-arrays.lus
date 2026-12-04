@@ -1,0 +1,9 @@
+node n(a: int^3; b: int^2; r: real; k: int) returns (x, y, z, w: int);
+var c: int^3;
+let
+  c = b;
+  x = a[r];
+  y = k[0];
+  z = [1, r][0];
+  w = a[0];
+tel

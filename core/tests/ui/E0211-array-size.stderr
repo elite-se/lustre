@@ -1,0 +1,15 @@
+error[E0211]: the size of an array cannot use `k`
+ --> E0211-array-size.lus:1:40
+  |
+1 | node n(k: int; x: int) returns (a: int^k; b: int^2);
+  |                                        ^ not a constant
+  |
+  = help: use a constant, or an input declared `const`
+
+error[E0211]: the number of copies must be constant
+ --> E0211-array-size.lus:3:9
+  |
+3 |   a = x^k;
+  |         ^ changes from step to step
+  |
+  = help: use a constant, or an input declared `const`

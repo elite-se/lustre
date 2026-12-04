@@ -1,6 +1,6 @@
 # Lustre toolchain: plan
 
-Status: M0 to M4 done, M5 in progress (enums and machine integers done). Last updated 2026-12-04.
+Status: M0 to M4 done, M5 in progress (enums, machine integers and arrays done). Last updated 2026-12-04.
 
 ## 1. Goal
 
@@ -545,7 +545,7 @@ milestones:
 | `BacteriaPopulation`, `ElevatorSpec`, `StopwatchSpec` | contracts (M6) |
 | ~~`RailroadController`~~ | accepted since M5 (enums, `returns ()`) |
 | `Thermostat` | contracts (M6); its enums are supported since M5 |
-| `Array` | arrays (M5) |
+| ~~`Array`~~ | accepted since M5 (arrays) |
 | `CruiseController` | imported nodes |
 | `Alur` | imported nodes; Kind 2 3.0.0 itself rejects this example |
 
@@ -854,6 +854,34 @@ first (about 60 probes, kept with the scratch files):
   for Z3: 27 s for one such property, and 58 s in Kind 2.
 - **Views**: guards and formulas read as the program writes them: `step > (int8 0)`,
   `(uint8 b) = (uint8 128)`, `wide + (uint16 byte)`.
+
+### 7.11 M5 results so far: arrays
+
+**Arrays work end to end**, probed in Kind 2 3.0.0 first (about 50 probes):
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| `T^n` with `n` a constant or an input declared `const`; `int^2^3` is three `int^2`. | Same; a size that uses a variable is an error (E0211). |
+| `[a, b, c]`, `x^n`, `a[i]` with an `int` index; indexing binds tightest, `^` tighter than `*`. | Same. |
+| `A[i] = e` defines every element, with `i` an `int` in `e`; it may shadow an input; `A[i][j]` too; it defines one array only; `a[i + 1]` in it is a cycle. | Same. An element may read the elements before it (`a[i - 1]`); anything else is a cycle (E0208). |
+| An element out of range has any value: `a[5] = a[2]` is falsified for `int^3`. | Same in the prover; a warning (W0202) for a constant index; no value in the interpreter. |
+| Slices, `|` and quantifiers are not supported. | Not supported either. |
+| Kind 2's interpreter prints arrays as lists, and reads no array inputs. | Arrays are written `[1, 2, 3]`, in traces and inputs. |
+
+- **Prover**: SMT arrays indexed by `Int`. Equality and indexed definitions hold within
+  the size only, so elements out of range stay free: element by element for known
+  sizes (up to 64 or 256 elements), one `forall` otherwise. A `pre` inside an indexed
+  definition has one unknown per element in the first step. Counterexamples read
+  arrays element by element.
+- **Interpreter**: array values; an indexed definition is computed element by element,
+  and its `pre` remembers each element.
+- **Web examples: 34 of 40 accepted.** `Array` (a sliding window of size `n`, a `const`
+  input) is proved valid as in Kind 2, and its 300-step trace agrees with Kind 2's
+  interpreter. Corpus: `window.lus`, three properties valid in both tools, trace
+  agreed.
+- **Graph**: an array of fixed size is one state value per element; `pre w[i - 1]`
+  keeps `w[0]`, and an element out of range keeps nothing. An array whose size depends
+  on an input cannot be drawn.
 
 ## 8. Risks
 

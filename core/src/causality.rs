@@ -64,10 +64,18 @@ impl Pass<'_> {
             let ast::Item::Equation(equation) = item else {
                 continue;
             };
-            let Some(needs) = self.needs(&equation.rhs) else {
+            let Some(mut needs) = self.needs(&equation.rhs) else {
                 recursive = true;
                 continue;
             };
+            // `A[i] = ... A[i - 1] ...` reads an element defined before.
+            if let ([target], false) = (equation.lhs.as_slice(), equation.indices.is_empty())
+                && earlier_only(&equation.rhs, &target.name, &equation.indices)
+            {
+                for component in &mut needs {
+                    component.remove(&target.name);
+                }
+            }
             for (index, target) in equation.lhs.iter().enumerate() {
                 // If the shapes do not match, the typechecker has complained;
                 // assume that every target needs everything.
@@ -120,6 +128,16 @@ impl Pass<'_> {
                     all.extend(self.needs(element)?);
                 }
                 all
+            }
+            ExprKind::Array(elements) => {
+                let mut parts = Vec::new();
+                for element in elements {
+                    parts.push(self.needs(element)?);
+                }
+                merged(parts)
+            }
+            ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
+                merged(vec![self.needs(a)?, self.needs(b)?])
             }
             // The value of the previous step is known already.
             ExprKind::Unary {
@@ -313,4 +331,103 @@ fn cycle_through(edges: &BTreeMap<String, BTreeSet<String>>, start: &str) -> Opt
         }
     }
     None
+}
+
+/// Whether `expr`, the definition of every element of `array` with the
+/// indices `indices`, reads `array` within the step only at elements that
+/// come before: `array[i - 1]`, or `array[i][j - 2]`.
+fn earlier_only(expr: &ast::Expr, array: &str, indices: &[ast::Ident]) -> bool {
+    match &expr.kind {
+        // The previous step is known already.
+        ExprKind::Unary {
+            op: UnaryOp::Pre, ..
+        } => true,
+        ExprKind::Binary {
+            op: BinaryOp::Fby,
+            lhs,
+            ..
+        } => earlier_only(lhs, array, indices),
+        ExprKind::Name(name) => name != array,
+        ExprKind::Index { .. } => {
+            // `array[e1][e2]...`: the chain of indices, outermost last.
+            let mut chain = Vec::new();
+            let mut current = expr;
+            while let ExprKind::Index {
+                array: inner,
+                index,
+            } = &current.kind
+            {
+                chain.push(index.as_ref());
+                current = inner;
+            }
+            chain.reverse();
+            match &current.kind {
+                ExprKind::Name(name) if name == array => {
+                    before(&chain, indices)
+                        && chain
+                            .iter()
+                            .all(|index| earlier_only(index, array, indices))
+                }
+                _ => {
+                    earlier_only(current, array, indices)
+                        && chain
+                            .iter()
+                            .all(|index| earlier_only(index, array, indices))
+                }
+            }
+        }
+        _ => children(expr)
+            .into_iter()
+            .all(|part| earlier_only(part, array, indices)),
+    }
+}
+
+/// Whether the element at `chain` comes before the element being defined:
+/// the same index up to one position, which is the index minus a positive
+/// number.
+fn before(chain: &[&ast::Expr], indices: &[ast::Ident]) -> bool {
+    for (at, index) in chain.iter().enumerate() {
+        let Some(own) = indices.get(at) else {
+            return false;
+        };
+        match &index.kind {
+            ExprKind::Name(name) if *name == own.name => continue,
+            ExprKind::Binary {
+                op: BinaryOp::Sub,
+                lhs,
+                rhs,
+                ..
+            } => {
+                let same = matches!(&lhs.kind, ExprKind::Name(name) if *name == own.name);
+                let positive = matches!(&rhs.kind, ExprKind::Int(text) if text.parse::<u64>().is_ok_and(|n| n > 0));
+                return same && positive;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// The direct parts of an expression.
+fn children(expr: &ast::Expr) -> Vec<&ast::Expr> {
+    match &expr.kind {
+        ExprKind::Unary { operand, .. } => vec![operand],
+        ExprKind::Binary { lhs, rhs, .. } => vec![lhs, rhs],
+        ExprKind::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => vec![condition, then_branch, else_branch],
+        ExprKind::Call { args: parts, .. } | ExprKind::Tuple(parts) | ExprKind::Array(parts) => {
+            parts.iter().collect()
+        }
+        ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
+            vec![a, b]
+        }
+        ExprKind::Bool(_)
+        | ExprKind::Int(_)
+        | ExprKind::Real(_)
+        | ExprKind::Name(_)
+        | ExprKind::Error => Vec::new(),
+    }
 }

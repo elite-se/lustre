@@ -1,0 +1,10 @@
+-- The last four inputs, newest first, and their sum.
+node window(x: int) returns (w: int^4; sum: int);
+let
+  w[i] = if i = 0 then x else (0 -> pre w[i - 1]);
+  sum = w[0] + w[1] + w[2] + w[3];
+
+  check "the newest is the input" w[0] = x;
+  check "the sum moves by the newest less the oldest" true -> sum = pre sum + x - pre w[3];
+  check "a window of zeros sums to zero" w = 0^4 => sum = 0;
+tel

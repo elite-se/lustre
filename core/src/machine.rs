@@ -297,6 +297,7 @@ fn sort_name(sort: &crate::smt::Sort) -> String {
         Sort::Real => "real".to_owned(),
         Sort::Uninterpreted(name) | Sort::Enum(name) => name.clone(),
         Sort::BitVec(machine) => machine.to_string(),
+        Sort::Array(element) => format!("{}^_", sort_name(element)),
     }
 }
 
@@ -335,13 +336,16 @@ pub(crate) fn lustre_text(term: &Term, names: &HashMap<String, String>) -> Strin
     names.render(&lustre_operators(term), 0, 0)
 }
 
-/// `term` with the bit vector operators of SMT-LIB written as Lustre's.
+/// `term` with the bit vector operators of SMT-LIB written as Lustre's, and
+/// what numbers alone decide worked out: an indexed definition spelled out
+/// element by element reads `w'[1] = w[0]`, not
+/// `if 1 = 0 then x' else w[1 - 1]`.
 fn lustre_operators(term: &Term) -> Term {
     match term {
-        Term::App(op, args) => Term::App(
+        Term::App(op, args) => fold(Term::App(
             lustre_operator(op).unwrap_or(op),
             args.iter().map(lustre_operators).collect(),
-        ),
+        )),
         Term::Indexed(op, indices, args) => Term::Indexed(
             op,
             indices.clone(),
@@ -353,6 +357,27 @@ fn lustre_operators(term: &Term) -> Term {
             term: term.clone(),
         },
         other => other.clone(),
+    }
+}
+
+/// An operator applied to numbers or truth values, worked out.
+fn fold(term: Term) -> Term {
+    let Term::App(op, args) = term else {
+        return term;
+    };
+    match (op, args.as_slice()) {
+        ("ite", [Term::Bool(condition), then, otherwise]) => {
+            if *condition {
+                then.clone()
+            } else {
+                otherwise.clone()
+            }
+        }
+        ("not", [Term::Bool(value)]) => Term::Bool(!value),
+        ("=", [Term::Int(a), Term::Int(b)]) => Term::Bool(a == b),
+        ("+", [Term::Int(a), Term::Int(b)]) => Term::Int(a + b),
+        ("-", [Term::Int(a), Term::Int(b)]) => Term::Int(a - b),
+        _ => Term::App(op, args),
     }
 }
 
@@ -410,7 +435,9 @@ impl Names {
     fn constraint(&self, term: &Term, now: usize) -> String {
         let term = &lustre_operators(term);
         match term {
-            Term::App("=", args) if args.len() == 2 && matches!(args[0], Term::Var(_)) => {
+            Term::App("=", args)
+                if args.len() == 2 && matches!(args[0], Term::Var(_) | Term::App("select", _)) =>
+            {
                 format!(
                     "{} = {}",
                     self.render(&args[0], now, 0),
@@ -442,6 +469,15 @@ impl Names {
             }
             Term::Bits(machine, value) => (format!("({machine} {value})"), ATOM),
             Term::Converted { to, from, .. } => (format!("({to} {})", render(from, 0)), ATOM),
+            Term::Forall(bound, body) => {
+                let names: Vec<String> =
+                    bound.iter().map(|(name, _)| self.name(name, now)).collect();
+                (
+                    format!("for all {}: {}", names.join(", "), render(body, 0)),
+                    0,
+                )
+            }
+            Term::ConstArray(_, value) => (format!("{}^_", render(value, ATOM)), ATOM),
             // A conversion from `int`, given its sign by `sign_bits`.
             Term::Indexed(sign @ ("int" | "uint"), indices, args)
                 if indices.len() == 1 && args.len() == 1 =>
@@ -471,6 +507,18 @@ impl Names {
             }
             Term::Var(name) => (self.name(name, now), ATOM),
             Term::App(op, args) => match (*op, args.as_slice()) {
+                ("select", [array, at]) => {
+                    (format!("{}[{}]", render(array, ATOM), render(at, 0)), ATOM)
+                }
+                ("store", [array, at, value]) => (
+                    format!(
+                        "({} with [{}] = {})",
+                        render(array, 0),
+                        render(at, 0),
+                        render(value, 0)
+                    ),
+                    ATOM,
+                ),
                 // Solvers write `x > 3` as `not (x <= 3)`.
                 ("not", [Term::App(comparison @ ("<" | "<=" | ">" | ">="), pair)])
                     if pair.len() == 2 =>

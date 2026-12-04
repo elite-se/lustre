@@ -1,0 +1,7 @@
+error[E0208]: `a` needs its own value in the same step
+ --> E0208-array-forward.lus:3:3
+  |
+3 |   a[i] = if i = 2 then x else a[i + 1];
+  |   ^ `a` needs `a`
+  |
+  = help: break the cycle with `pre`, which reads the value of the previous step

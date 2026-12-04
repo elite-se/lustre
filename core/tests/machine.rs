@@ -106,3 +106,16 @@ fn conversions_read_as_written() {
         machine.transition
     );
 }
+
+/// An indexed definition reads element by element, with what the numbers
+/// decide worked out.
+#[test]
+fn an_indexed_definition_reads_element_by_element() {
+    let source = include_str!("corpus/window.lus");
+    let machine = machine_of(source, "window");
+    assert_eq!(
+        machine.transition[..4],
+        ["w'[0] = x'", "w'[1] = w[0]", "w'[2] = w[1]", "w'[3] = w[2]"]
+    );
+    assert_eq!(machine.initial[1], "w[1] = 0");
+}

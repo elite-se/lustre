@@ -351,8 +351,8 @@ const GROUPS: &[Group] = &[
             "'('", "'-'", "'pre'", "'int'", "'real'", "'not'", "'if'", "BOOL", "IDENT", "REAL",
             "INT",
         ],
-        // A conversion to a machine integer: `int8 e`.
-        optional: &["MACHINE_TYPE"],
+        // A conversion to a machine integer, `int8 e`; an array, `[a, b]`.
+        optional: &["MACHINE_TYPE", "'['"],
     },
     Group {
         description: "a type",
@@ -365,7 +365,7 @@ const GROUPS: &[Group] = &[
             "'*'", "'/'", "'div'", "'mod'", "'+'", "'-'", "'='", "'<>'", "'<'", "'<='", "'>'",
             "'>='", "'and'", "'or'", "'xor'", "'=>'", "'->'", "'fby'",
         ],
-        optional: &["'lsh'", "'rsh'"],
+        optional: &["'lsh'", "'rsh'", "'^'", "'['"],
     },
     Group {
         description: "an equation",

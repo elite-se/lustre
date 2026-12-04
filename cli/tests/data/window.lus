@@ -1,0 +1,5 @@
+-- The last two inputs, newest first: only `w[0]` is remembered.
+node window(x: bool) returns (w: bool^2);
+let
+  w[i] = if i = 0 then x else (false -> pre w[i - 1]);
+tel

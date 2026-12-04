@@ -1,0 +1,4 @@
+node n(x: int) returns (a: int^3);
+let
+  a[i] = if i = 2 then x else a[i + 1];
+tel

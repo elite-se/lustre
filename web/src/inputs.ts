@@ -26,15 +26,36 @@ export function inputRows(
   generation: number,
   edits: Edits,
 ): Cell[][] {
-  return Array.from({ length: steps }, (_, step) =>
-    node.inputs.map((input) => {
+  // A constant input that sizes an array, `int^n`, is a small positive number.
+  const sizes = new Set(
+    [...node.inputs, ...node.outputs].flatMap((param) =>
+      [...param.type.matchAll(/\^(\w+)/g)].map((match) => match[1]),
+    ),
+  );
+  return Array.from({ length: steps }, (_, step) => {
+    const row: Cell[] = [];
+    node.inputs.forEach((input) => {
       const edited = edits[editKey(node.name, input, step)];
-      if (edited !== undefined) return edited;
+      if (edited !== undefined) {
+        row.push(edited);
+        return;
+      }
       // A constant input takes the value of the first step everywhere.
       const at = input.constant ? 0 : step;
-      return generated(input, `${node.name}/${input.name}/${generation}/${at}`);
-    }),
-  );
+      // An array may take its size from a constant input before it: `int^n`.
+      const sizeOf = (name: string) => {
+        const index = node.inputs.findIndex((other) => other.name === name && other.constant);
+        return index >= 0 && index < row.length ? Number(row[index]) : NaN;
+      };
+      const seed = `${node.name}/${input.name}/${generation}/${at}`;
+      if (input.constant && input.type === "int" && sizes.has(input.name)) {
+        row.push(String(1 + Math.floor(uniform(seed) * 8)));
+        return;
+      }
+      row.push(generated(input, seed, sizeOf));
+    });
+    return row;
+  });
 }
 
 /** The inputs as CSV, as `simulate` reads them. */
@@ -60,7 +81,22 @@ export interface Signal {
   values: (boolean | string | null)[];
 }
 
-function generated({ type, variants }: Param, seed: string): Cell {
+function generated(
+  { type, variants }: Param,
+  seed: string,
+  sizeOf: (name: string) => number,
+): Cell {
+  // `int^3`, `bool^n`, `int^2^3`: the last size is the outermost.
+  const array = /^(.*)\^(\w+|\(.*\))$/.exec(type);
+  if (array) {
+    const [, element, size] = array;
+    const count = /^\d+$/.test(size) ? Number(size) : sizeOf(size);
+    if (!Number.isInteger(count) || count < 0 || count > 1000) return "";
+    const elements = Array.from({ length: count }, (_, index) =>
+      String(generated({ name: "", type: element, constant: false }, `${seed}/${index}`, sizeOf)),
+    );
+    return `[${elements.join(", ")}]`;
+  }
   const random = uniform(seed);
   if (variants) return variants[Math.floor(random * variants.length)];
   if (type === "bool") return random < 0.5;

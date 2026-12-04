@@ -1,0 +1,40 @@
+warning[W0201]: local variable `c` is never read
+ --> E0201-arrays.lus:2:5
+  |
+2 | var c: int^3;
+  |     ^ no equation or property uses it
+  |
+  = help: remove it, or rename it to `_c` if it is unused on purpose
+
+error[E0201]: mismatched types
+ --> E0201-arrays.lus:4:7
+  |
+2 | var c: int^3;
+  |     - declared here
+3 | let
+4 |   c = b;
+  |       ^ expected `int^3`, found `int^2`
+
+error[E0201]: mismatched types
+ --> E0201-arrays.lus:5:9
+  |
+5 |   x = a[r];
+  |         ^ expected `int`, found `real`
+  |
+  = help: convert the value with `int ...`
+
+error[E0201]: `int` cannot be indexed
+ --> E0201-arrays.lus:6:7
+  |
+6 |   y = k[0];
+  |       ^ `int` is not an array
+
+error[E0201]: mismatched types
+ --> E0201-arrays.lus:7:11
+  |
+7 |   z = [1, r][0];
+  |        -  ^ expected `int`, found `real`
+  |        |
+  |        the first element has this type
+  |
+  = help: convert the value with `int ...`

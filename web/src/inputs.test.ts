@@ -58,6 +58,22 @@ test("a generated machine integer is in the range of its type", () => {
   }
 });
 
+test("a generated array has the size of its type, or of the constant input it names", () => {
+  const slide: NodeInfo = {
+    name: "slide",
+    inputs: [
+      { name: "n", type: "int", constant: true },
+      { name: "fixed", type: "bool^2", constant: false },
+      { name: "window", type: "int^n", constant: false },
+    ],
+    outputs: [],
+  };
+  for (const [n, fixed, window] of inputRows(slide, 5, 0, {})) {
+    expect(String(fixed)).toMatch(/^\[(true|false), (true|false)\]$/);
+    expect(String(window).split(",")).toHaveLength(Number(n));
+  }
+});
+
 test("a constant input has one value in every step", () => {
   const values = inputRows(node, 6, 0, {}).map((row) => row[3]);
   expect(new Set(values).size).toBe(1);

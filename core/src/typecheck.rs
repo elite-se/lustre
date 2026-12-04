@@ -7,11 +7,11 @@
 //! An expression with an error gets the type [`Type::Error`], which is
 //! compatible with everything. One mistake is therefore reported once.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
 
-use crate::types::{Enum, Type};
+use crate::types::{Enum, Size, Type};
 use crate::{Diagnostic, Span, codes};
 
 /// What later stages need to know about a node, beyond its syntax.
@@ -46,12 +46,16 @@ pub struct Symbols {
     pub variables: BTreeMap<String, BTreeMap<String, Type>>,
     /// Each value of an enumeration and the enumeration it belongs to.
     pub variants: BTreeMap<String, Enum>,
+    /// The type of every expression in a node, by its place.
+    pub expressions: HashMap<Span, Type>,
 }
 
 pub(crate) fn check(program: &ast::Program, source: &str, out: &mut Vec<Diagnostic>) -> Symbols {
     let mut checker = Checker {
         out,
         source,
+        constant_values: BTreeMap::new(),
+        expressions: HashMap::new(),
         types: BTreeMap::new(),
         constants: BTreeMap::new(),
         variants: BTreeMap::new(),
@@ -72,6 +76,7 @@ pub(crate) fn check(program: &ast::Program, source: &str, out: &mut Vec<Diagnost
             .into_iter()
             .map(|(name, variant)| (name, variant.ty))
             .collect(),
+        expressions: checker.expressions,
     }
 }
 
@@ -101,8 +106,11 @@ enum VarKind {
     Output,
     Local,
     Constant,
+    /// The index of an indexed definition, `i` in `A[i] = e`.
+    Index,
 }
 
+#[derive(Clone)]
 struct Var {
     ty: Type,
     kind: VarKind,
@@ -129,6 +137,10 @@ struct Checker<'a> {
     out: &'a mut Vec<Diagnostic>,
     /// The program's text, to tell where it has parentheses.
     source: &'a str,
+    /// The value of each global constant that has one, for array sizes.
+    constant_values: BTreeMap<String, ast::Expr>,
+    /// The type of every expression checked so far, by its place.
+    expressions: HashMap<Span, Type>,
     types: BTreeMap<String, TypeDef>,
     constants: BTreeMap<String, Constant>,
     variants: BTreeMap<String, Variant>,
@@ -139,6 +151,13 @@ impl Checker<'_> {
     // ---- declarations -----------------------------------------------------
 
     fn declare_globals(&mut self, program: &ast::Program) {
+        for constant in program.constants() {
+            if let Some(value) = &constant.value {
+                self.constant_values
+                    .entry(constant.name.name.clone())
+                    .or_insert_with(|| value.clone());
+            }
+        }
         for declaration in &program.declarations {
             match declaration {
                 ast::Declaration::Include(include) => self.out.push(
@@ -266,6 +285,11 @@ impl Checker<'_> {
                 ast::TypeKind::Int => return Type::Int,
                 ast::TypeKind::Real => return Type::Real,
                 ast::TypeKind::Machine(machine) => return Type::Machine(*machine),
+                ast::TypeKind::Array(element, size) => {
+                    let (element, size) = (element.clone(), size.clone());
+                    let element = self.resolve(&element);
+                    return Type::Array(Box::new(element), self.size_of(&size));
+                }
                 // Only the definition of a named type, handled below.
                 ast::TypeKind::Enum(_) => return Type::Error,
                 ast::TypeKind::Named(name) => match self.types.get(name) {
@@ -309,6 +333,86 @@ impl Checker<'_> {
             .label("the chain of aliases never reaches a type"),
         );
         Type::Error
+    }
+
+    /// The size that `expr` gives an array: a number if constants alone
+    /// decide it, its text otherwise.
+    fn size_of(&self, expr: &ast::Expr) -> Size {
+        match self.constant_int(expr, 0) {
+            Some(size) => Size::Known(size),
+            None => {
+                let text = self
+                    .source
+                    .get(expr.span.start..expr.span.end)
+                    .unwrap_or("?");
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                Size::Symbolic(text, Box::new(expr.clone()))
+            }
+        }
+    }
+
+    /// The value of an integer expression made of literals and global
+    /// constants, if it is one.
+    fn constant_int(&self, expr: &ast::Expr, depth: usize) -> Option<i64> {
+        // A constant defined in terms of itself has no value.
+        if depth > 32 {
+            return None;
+        }
+        Some(match &expr.kind {
+            ExprKind::Int(text) => text.parse().ok()?,
+            ExprKind::Name(name) => {
+                self.constant_int(self.constant_values.get(name)?, depth + 1)?
+            }
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                operand,
+                ..
+            } => self.constant_int(operand, depth + 1)?.checked_neg()?,
+            ExprKind::Binary { op, lhs, rhs, .. } => {
+                let (a, b) = (
+                    self.constant_int(lhs, depth + 1)?,
+                    self.constant_int(rhs, depth + 1)?,
+                );
+                match op {
+                    BinaryOp::Add => a.checked_add(b)?,
+                    BinaryOp::Sub => a.checked_sub(b)?,
+                    BinaryOp::Mul => a.checked_mul(b)?,
+                    BinaryOp::IntDiv | BinaryOp::Div if b != 0 => a.div_euclid(b),
+                    BinaryOp::Mod if b != 0 => a.rem_euclid(b),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// The sizes of the arrays in `ty` may use constants and the inputs of
+    /// `node` declared `const`, nothing else.
+    fn check_sizes(&mut self, ty: &ast::Type, node: &ast::Node) {
+        let ast::TypeKind::Array(element, size) = &ty.kind else {
+            return;
+        };
+        self.check_sizes(element, node);
+        size.walk(&mut |part| {
+            let ExprKind::Name(name) = &part.kind else {
+                return;
+            };
+            let constant_input = node
+                .inputs
+                .iter()
+                .any(|decl| decl.constant && decl.name.name == *name);
+            if constant_input || self.constants.contains_key(name) {
+                return;
+            }
+            let diagnostic = Diagnostic::error(
+                codes::NOT_CONSTANT,
+                format!("the size of an array cannot use `{name}`"),
+                part.span,
+            )
+            .label("not a constant")
+            .help("use a constant, or an input declared `const`");
+            self.out.push(diagnostic);
+        });
     }
 
     /// Checks a constant's value against its declared type and returns the
@@ -367,6 +471,7 @@ impl Checker<'_> {
         ];
         for (decls, kind) in groups {
             for decl in decls {
+                self.check_sizes(&decl.ty, node);
                 let ty = self.resolve(&decl.ty);
                 let kind = match kind {
                     VarKind::Input if decl.constant => VarKind::ConstantInput,
@@ -418,10 +523,30 @@ impl Checker<'_> {
         for item in &node.body {
             match item {
                 ast::Item::Equation(equation) => {
-                    let found = self.infer(&equation.rhs, Some(scope), context);
+                    // `A[i] = e`: `e` reads `i`, and gives one element.
+                    let indexed;
+                    let inner = if equation.indices.is_empty() {
+                        scope
+                    } else {
+                        let mut vars = scope.vars.clone();
+                        for index in &equation.indices {
+                            vars.insert(
+                                index.name.clone(),
+                                Var {
+                                    ty: Type::Int,
+                                    kind: VarKind::Index,
+                                    span: index.span,
+                                },
+                            );
+                        }
+                        indexed = Scope { node, vars };
+                        &indexed
+                    };
+                    let found = self.infer(&equation.rhs, Some(inner), context);
                     let mut targets = Vec::new();
                     for target in &equation.lhs {
-                        targets.push(self.target(scope, target, &mut defined));
+                        let ty = self.target(scope, target, &mut defined);
+                        targets.push(self.element_of(ty, target, &equation.indices));
                     }
                     let (expected, declared_at) =
                         match (targets.as_slice(), equation.lhs.as_slice()) {
@@ -493,6 +618,7 @@ impl Checker<'_> {
                 self.cannot_define(target, "an input", Some(var.span))
             }
             VarKind::Constant => self.cannot_define(target, "a constant", Some(var.span)),
+            VarKind::Index => self.cannot_define(target, "an index", Some(var.span)),
             VarKind::Output | VarKind::Local => {
                 if let Some(first) = defined.insert(target.name.as_str(), target.span) {
                     self.out.push(
@@ -511,6 +637,38 @@ impl Checker<'_> {
             }
         }
         var.ty.clone()
+    }
+
+    /// The type of `A[i][j]` for an array `A` of type `ty`.
+    fn element_of(&mut self, ty: Type, target: &ast::Ident, indices: &[ast::Ident]) -> Type {
+        let mut ty = ty;
+        for (depth, index) in indices.iter().enumerate() {
+            ty = match ty {
+                Type::Array(element, _) => *element,
+                Type::Error => Type::Error,
+                other => {
+                    self.out.push(
+                        Diagnostic::error(
+                            codes::MISMATCHED_TYPES,
+                            format!(
+                                "`{}` has {depth} {}, and is indexed with {}",
+                                target.name,
+                                if depth == 1 {
+                                    "dimension"
+                                } else {
+                                    "dimensions"
+                                },
+                                indices.len()
+                            ),
+                            index.span,
+                        )
+                        .label(format!("`{other}` has no elements")),
+                    );
+                    return Type::Error;
+                }
+            };
+        }
+        ty
     }
 
     fn cannot_define(&mut self, target: &ast::Ident, what: &str, declared: Option<Span>) {
@@ -561,6 +719,17 @@ impl Checker<'_> {
     // ---- expressions ------------------------------------------------------
 
     fn infer(&mut self, expr: &ast::Expr, scope: Option<&Scope<'_>>, context: Context) -> Type {
+        let ty = self.infer_kind(expr, scope, context);
+        self.expressions.insert(expr.span, ty.clone());
+        ty
+    }
+
+    fn infer_kind(
+        &mut self,
+        expr: &ast::Expr,
+        scope: Option<&Scope<'_>>,
+        context: Context,
+    ) -> Type {
         match &expr.kind {
             ExprKind::Bool(_) => Type::Bool,
             ExprKind::Int(_) => Type::Int,
@@ -623,6 +792,65 @@ impl Checker<'_> {
                 } else {
                     then_type
                 }
+            }
+            ExprKind::Index { array, index } => {
+                let array_type = self.infer(array, scope, context);
+                let index_type = self.infer(index, scope, context);
+                if !Type::Int.accepts(&index_type) {
+                    self.mismatch(&Type::Int, &index_type, index, None);
+                }
+                match array_type {
+                    Type::Array(element, size) => {
+                        self.check_bounds(&size, index);
+                        *element
+                    }
+                    Type::Error => Type::Error,
+                    other => {
+                        self.out.push(
+                            Diagnostic::error(
+                                codes::MISMATCHED_TYPES,
+                                format!("`{other}` cannot be indexed"),
+                                array.span,
+                            )
+                            .label(format!("`{other}` is not an array")),
+                        );
+                        Type::Error
+                    }
+                }
+            }
+            ExprKind::Array(elements) => {
+                let types: Vec<Type> = elements
+                    .iter()
+                    .map(|element| self.infer(element, scope, context))
+                    .collect();
+                let first = types.first().cloned().unwrap_or(Type::Error);
+                for (element, ty) in elements.iter().zip(&types).skip(1) {
+                    if !first.accepts(ty) {
+                        let reason = (elements[0].span, "the first element has this type");
+                        self.mismatch(&first, ty, element, Some(reason));
+                    }
+                }
+                let size = i64::try_from(elements.len()).unwrap_or(i64::MAX);
+                Type::Array(Box::new(first), Size::Known(size))
+            }
+            ExprKind::Repeat { value, count } => {
+                let element = self.infer(value, scope, context);
+                let count_type = self.infer(count, scope, context);
+                if !Type::Int.accepts(&count_type) {
+                    self.mismatch(&Type::Int, &count_type, count, None);
+                }
+                if !self.is_fixed(count, scope) {
+                    self.out.push(
+                        Diagnostic::error(
+                            codes::NOT_CONSTANT,
+                            "the number of copies must be constant",
+                            count.span,
+                        )
+                        .label("changes from step to step")
+                        .help("use a constant, or an input declared `const`"),
+                    );
+                }
+                Type::Array(Box::new(element), self.size_of(count))
             }
             ExprKind::Call { callee, args } => {
                 let found: Vec<Type> = args
@@ -782,6 +1010,26 @@ impl Checker<'_> {
                 whole,
                 format!("({target} {first_text})"),
             );
+    }
+
+    /// Warns about a constant index outside an array of known size: Kind 2
+    /// gives the element any value.
+    fn check_bounds(&mut self, size: &Size, index: &ast::Expr) {
+        let (Size::Known(size), Some(at)) = (size, self.constant_int(index, 0)) else {
+            return;
+        };
+        if (0..*size).contains(&at) {
+            return;
+        }
+        self.out.push(
+            Diagnostic::warning(
+                codes::OUT_OF_BOUNDS,
+                format!("index {at} is outside an array of {size}"),
+                index.span,
+            )
+            .label(format!("the indices are 0 to {}", size - 1))
+            .note("the element there can have any value, as in Kind 2"),
+        );
     }
 
     fn needs_memory(&mut self, context: Context, span: Span, what: &str) {

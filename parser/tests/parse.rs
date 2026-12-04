@@ -55,6 +55,12 @@ fn sexp(expr: &Expr) -> String {
             let elements: Vec<String> = elements.iter().map(sexp).collect();
             format!("(Tuple {})", elements.join(" "))
         }
+        ExprKind::Array(elements) => {
+            let elements: Vec<String> = elements.iter().map(sexp).collect();
+            format!("[{}]", elements.join(" "))
+        }
+        ExprKind::Index { array, index } => format!("(Index {} {})", sexp(array), sexp(index)),
+        ExprKind::Repeat { value, count } => format!("(Repeat {} {})", sexp(value), sexp(count)),
         ExprKind::Error => "<error>".to_owned(),
     }
 }
@@ -348,6 +354,40 @@ fn machine_integers_take_the_precedence_of_kind2() {
     );
 }
 
+/// Checked against Kind 2 3.0.0: indexing binds tightest, `^` tighter than
+/// `*`, and `int^2^3` is an array of three `int^2`.
+#[test]
+fn arrays_take_the_precedence_of_kind2() {
+    assert_eq!(tree_of("pre a[1]"), "(Pre (Index a 1))");
+    assert_eq!(tree_of("a * b^2"), "(Mul a (Repeat b 2))");
+    assert_eq!(tree_of("[a, b][c - 1]"), "(Index [a b] (Sub c 1))");
+    assert_eq!(tree_of("f(a)[0]"), "(Index (f a) 0)");
+    let parsed =
+        parse_ok("node n(const k: int; a: int^2^3) returns (b: int^k); let b[i] = a[i][0]; tel");
+    let node = nodes(&parsed.program)[0];
+    let TypeKind::Array(inner, outer) = &node.inputs[1].ty.kind else {
+        panic!("expected an array type");
+    };
+    assert_eq!(sexp(outer), "3");
+    assert!(matches!(&inner.kind, TypeKind::Array(_, size) if sexp(size) == "2"));
+    let Item::Equation(equation) = &node.body[0] else {
+        panic!("expected an equation");
+    };
+    assert_eq!(names_of(&equation.lhs), ["b"]);
+    assert_eq!(names_of(&equation.indices), ["i"]);
+    assert_eq!(
+        messages("node n(x: int) returns (a, b: int^2); let a[i], b[i] = (x, x); tel"),
+        [
+            "an indexed definition defines one array only",
+            "an indexed definition defines one array only"
+        ]
+    );
+}
+
+fn names_of(idents: &[lustre_parser::ast::Ident]) -> Vec<&str> {
+    idents.iter().map(|ident| ident.name.as_str()).collect()
+}
+
 /// Kind 2 accepts a node without outputs; its properties are its purpose.
 #[test]
 fn a_node_may_have_no_outputs() {
@@ -512,7 +552,7 @@ fn parsing_resumes_after_the_semicolon_of_a_broken_statement() {
     assert_eq!(
         found,
         [
-            (3, "expected `,` or `=`, found `+`"),
+            (3, "expected one of `,`, `=`, or `[`, found `+`"),
             (5, "expected an expression, found `;`"),
         ]
     );

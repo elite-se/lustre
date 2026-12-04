@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
 
 use crate::smt::{Sort, Term, variant_symbol};
-use crate::types::{Enum, MachineType, Type};
+use crate::types::{Enum, MachineType, Size, Type};
 use crate::value::parse_real;
 use crate::{Analysis, Span};
 use num_bigint::BigInt;
@@ -55,6 +55,9 @@ pub(crate) struct Delayed<'a> {
     pub instance: usize,
     pub expr: &'a ast::Expr,
     pub operand: &'a ast::Expr,
+    /// The indexed definition it is part of, if any: then it keeps a value
+    /// per element.
+    pub owner: Option<&'a ast::Equation>,
 }
 
 /// Names in the program paired with their names in the solver.
@@ -159,33 +162,38 @@ impl<'a> System<'a> {
     pub(crate) fn delayed(&self) -> Vec<Delayed<'a>> {
         let mut delayed = Vec::new();
         for (instance, each) in self.instances.iter().enumerate() {
-            let mut collect = |expr: &'a ast::Expr| match &expr.kind {
-                ExprKind::Unary {
-                    op: UnaryOp::Pre,
-                    operand,
-                    ..
-                } => delayed.push(Delayed {
-                    instance,
-                    expr,
-                    operand,
-                }),
-                ExprKind::Binary {
-                    op: BinaryOp::Fby,
-                    rhs,
-                    ..
-                } => delayed.push(Delayed {
-                    instance,
-                    expr,
-                    operand: rhs,
-                }),
-                _ => {}
-            };
             for item in &each.node.body {
-                match item {
-                    ast::Item::Equation(equation) => equation.rhs.walk(&mut collect),
-                    ast::Item::Assert(assert) => assert.expr.walk(&mut collect),
-                    ast::Item::Property(_) => {}
-                }
+                let (expr, owner) = match item {
+                    ast::Item::Equation(equation) => (
+                        &equation.rhs,
+                        (!equation.indices.is_empty()).then_some(equation),
+                    ),
+                    ast::Item::Assert(assert) => (&assert.expr, None),
+                    ast::Item::Property(_) => continue,
+                };
+                expr.walk(&mut |expr: &'a ast::Expr| match &expr.kind {
+                    ExprKind::Unary {
+                        op: UnaryOp::Pre,
+                        operand,
+                        ..
+                    } => delayed.push(Delayed {
+                        instance,
+                        expr,
+                        operand,
+                        owner,
+                    }),
+                    ExprKind::Binary {
+                        op: BinaryOp::Fby,
+                        rhs,
+                        ..
+                    } => delayed.push(Delayed {
+                        instance,
+                        expr,
+                        operand: rhs,
+                        owner,
+                    }),
+                    _ => {}
+                });
             }
         }
         delayed
@@ -367,6 +375,7 @@ pub(crate) fn sort_of(ty: &Type) -> Option<Sort> {
         Type::Abstract(name) => Sort::Uninterpreted(name.clone()),
         Type::Enum(enumeration) => Sort::Enum(enumeration.name.clone()),
         Type::Machine(machine) => Sort::BitVec(*machine),
+        Type::Array(element, _) => Sort::Array(Box::new(sort_of(element)?)),
         Type::Tuple(_) | Type::Error => return None,
     })
 }
@@ -379,6 +388,11 @@ pub(crate) struct Unrolling<'a> {
     /// with the next position.
     pending: Vec<(String, Sort)>,
     declared: HashSet<String>,
+    /// The index variables of the indexed definition being encoded, with the
+    /// terms that stand for them: numbers, or the variables of a `forall`.
+    bound: Vec<(String, Term)>,
+    /// A counter for the names of the variables of `forall`.
+    fresh: usize,
 }
 
 impl<'a> Unrolling<'a> {
@@ -388,7 +402,15 @@ impl<'a> Unrolling<'a> {
             mode,
             pending: Vec::new(),
             declared: HashSet::new(),
+            bound: Vec::new(),
+            fresh: 0,
         }
+    }
+
+    /// Gives the index variables of an indexed definition these terms, for
+    /// the terms that follow; an empty list unbinds them.
+    pub(crate) fn bind(&mut self, bound: Vec<(String, Term)>) {
+        self.bound = bound;
     }
 
     /// The declarations and constraints of position `k`. Positions must be
@@ -412,6 +434,11 @@ impl<'a> Unrolling<'a> {
 
             for item in &node.body {
                 match item {
+                    ast::Item::Equation(equation) if !equation.indices.is_empty() => {
+                        position
+                            .constraints
+                            .extend(self.indexed(index, equation, k)?);
+                    }
                     ast::Item::Equation(equation) => {
                         let values = self.term(index, &equation.rhs, k)?;
                         if values.len() != equation.lhs.len() {
@@ -462,6 +489,166 @@ impl<'a> Unrolling<'a> {
         Ok(position)
     }
 
+    /// `A[i][j] = e` at position `k`: one constraint per element if the sizes
+    /// are known and small, one `forall` otherwise. Elements outside the
+    /// sizes stay free, as in Kind 2.
+    fn indexed(
+        &mut self,
+        index: usize,
+        equation: &'a ast::Equation,
+        k: usize,
+    ) -> Result<Vec<Term>, String> {
+        const MOST: i64 = 256;
+        let system = self.system;
+        let instance = &system.instances[index];
+        let target = &equation.lhs[0];
+        let array = Term::var(format!("{}.{}@{k}", instance.path, target.name));
+        let mut ty: &'a Type = system
+            .variable_type(instance, &target.name)
+            .ok_or_else(|| format!("`{}` has no type", target.name))?;
+        let mut sizes = Vec::new();
+        for _ in &equation.indices {
+            let Type::Array(element, size) = ty else {
+                return Err(format!(
+                    "`{}` has fewer dimensions than indices",
+                    target.name
+                ));
+            };
+            sizes.push(self.size_term(index, size, k)?);
+            ty = element;
+        }
+        let known: Option<Vec<i64>> = sizes
+            .iter()
+            .map(|size| match size {
+                Term::Int(size) => i64::try_from(size).ok(),
+                _ => None,
+            })
+            .collect();
+        let element = |indices: &[Term]| {
+            indices.iter().fold(array.clone(), |array, index| {
+                Term::App("select", vec![array, index.clone()])
+            })
+        };
+
+        let small = known.as_ref().filter(|known| {
+            known
+                .iter()
+                .try_fold(1i64, |all, size| all.checked_mul((*size).max(0)))
+                .is_some_and(|count| count <= MOST)
+        });
+        let mut constraints = Vec::new();
+        if let Some(known) = small {
+            let sizes: Vec<usize> = known.iter().map(|size| (*size).max(0) as usize).collect();
+            for path in index_paths(&sizes) {
+                let indices: Vec<Term> =
+                    path.iter().map(|at| Term::Int(BigInt::from(*at))).collect();
+                self.bound = equation
+                    .indices
+                    .iter()
+                    .zip(&indices)
+                    .map(|(name, term)| (name.name.clone(), term.clone()))
+                    .collect();
+                let value = self.term(index, &equation.rhs, k);
+                self.bound.clear();
+                let value = value?.into_iter().next().ok_or("an element has no value")?;
+                constraints.push(element(&indices).eq(value));
+            }
+            return Ok(constraints);
+        }
+
+        let names: Vec<String> = equation
+            .indices
+            .iter()
+            .map(|_| {
+                self.fresh += 1;
+                format!("index!{}", self.fresh)
+            })
+            .collect();
+        let indices: Vec<Term> = names.iter().map(|name| Term::var(name.clone())).collect();
+        self.bound = equation
+            .indices
+            .iter()
+            .zip(&indices)
+            .map(|(name, term)| (name.name.clone(), term.clone()))
+            .collect();
+        let value = self.term(index, &equation.rhs, k);
+        self.bound.clear();
+        let value = value?.into_iter().next().ok_or("an element has no value")?;
+        let in_range = indices
+            .iter()
+            .zip(&sizes)
+            .flat_map(|(index, size)| {
+                [
+                    Term::App("<=", vec![Term::Int(BigInt::from(0)), index.clone()]),
+                    Term::App("<", vec![index.clone(), size.clone()]),
+                ]
+            })
+            .collect();
+        let body = Term::App("=>", vec![Term::and(in_range), element(&indices).eq(value)]);
+        let bound = names.into_iter().map(|name| (name, Sort::Int)).collect();
+        constraints.push(Term::Forall(bound, Box::new(body)));
+        Ok(constraints)
+    }
+
+    /// The number of elements of an array type, as a term.
+    fn size_term(&mut self, index: usize, size: &'a Size, k: usize) -> Result<Term, String> {
+        match size {
+            Size::Known(size) => Ok(Term::Int(BigInt::from(*size))),
+            Size::Symbolic(_, expr) => self
+                .term(index, expr, k)?
+                .into_iter()
+                .next()
+                .ok_or_else(|| "an array size has no value".to_owned()),
+        }
+    }
+
+    /// `a = b` for values of type `ty`: arrays element by element within
+    /// their size, everything else as the solver compares it.
+    fn equal(
+        &mut self,
+        index: usize,
+        ty: &'a Type,
+        a: Term,
+        b: Term,
+        k: usize,
+    ) -> Result<Term, String> {
+        const MOST: i64 = 64;
+        let Type::Array(element, size) = ty else {
+            return Ok(a.eq(b));
+        };
+        let size = self.size_term(index, size, k)?;
+        let select = |array: &Term, at: Term| Term::App("select", vec![array.clone(), at]);
+        if let Term::Int(known) = &size
+            && let Ok(known) = i64::try_from(known)
+            && known <= MOST
+        {
+            let mut equal = Vec::new();
+            for at in 0..known.max(0) {
+                let at = Term::Int(BigInt::from(at));
+                equal.push(self.equal(
+                    index,
+                    element,
+                    select(&a, at.clone()),
+                    select(&b, at),
+                    k,
+                )?);
+            }
+            return Ok(Term::and(equal));
+        }
+        self.fresh += 1;
+        let name = format!("index!{}", self.fresh);
+        let at = Term::var(name.clone());
+        let in_range = Term::and(vec![
+            Term::App("<=", vec![Term::Int(BigInt::from(0)), at.clone()]),
+            Term::App("<", vec![at.clone(), size]),
+        ]);
+        let same = self.equal(index, element, select(&a, at.clone()), select(&b, at), k)?;
+        Ok(Term::Forall(
+            vec![(name, Sort::Int)],
+            Box::new(Term::App("=>", vec![in_range, same])),
+        ))
+    }
+
     /// Property `index` of the system at position `k`.
     pub(crate) fn property(&mut self, index: usize, k: usize) -> Result<Term, String> {
         let expr = self.system.properties[index].expr;
@@ -486,18 +673,40 @@ impl<'a> Unrolling<'a> {
     ) -> Result<Vec<Term>, String> {
         let path = &self.system.instances[instance].path;
         let sorts = self.sorts(instance, operand)?;
+        // Inside an indexed definition, `pre a[i - 1]` has a value of its own
+        // for every index: an array of them, one dimension per index.
+        let mut used: Vec<Term> = Vec::new();
+        operand.walk(&mut |part| {
+            if let ExprKind::Name(name) = &part.kind
+                && let Some((_, term)) = self.bound.iter().find(|(bound, _)| bound == name)
+                && !used.contains(term)
+            {
+                used.push(term.clone());
+            }
+        });
+        let used: Vec<Term> = self
+            .bound
+            .iter()
+            .filter(|(_, term)| used.contains(term))
+            .map(|(_, term)| term.clone())
+            .collect();
         let mut terms = Vec::new();
         for (component, sort) in sorts.into_iter().enumerate() {
             let name = format!("{path}.pre@{}#{component}", place.start);
+            let sort = used
+                .iter()
+                .fold(sort, |sort, _| Sort::Array(Box::new(sort)));
             if self.declared.insert(name.clone()) {
                 self.pending.push((name.clone(), sort));
             }
-            terms.push(Term::Var(name));
+            let term = used.iter().fold(Term::Var(name), |array, index| {
+                Term::App("select", vec![array, index.clone()])
+            });
+            terms.push(term);
         }
         Ok(terms)
     }
 
-    /// The value of `expr` at position `k`, one term per component.
     /// The value of `expr` in instance `index` at position `k`: one term per
     /// component.
     pub(crate) fn term(
@@ -514,6 +723,38 @@ impl<'a> Unrolling<'a> {
             ExprKind::Int(text) => one(Term::Int(text.parse().map_err(|_| "not an integer")?)),
             ExprKind::Real(text) => one(Term::Real(parse_real(text).ok_or("not a real number")?)),
             ExprKind::Error => Err("the program has errors".to_owned()),
+            ExprKind::Name(name) if self.bound.iter().any(|(bound, _)| bound == name) => {
+                let (_, term) = self
+                    .bound
+                    .iter()
+                    .find(|(bound, _)| bound == name)
+                    .expect("found above");
+                one(term.clone())
+            }
+            ExprKind::Index { array, index: at } => {
+                let array = self.term(index, array, k)?.remove(0);
+                let at = self.term(index, at, k)?.remove(0);
+                one(Term::App("select", vec![array, at]))
+            }
+            ExprKind::Array(elements) => {
+                // Out of range, a literal array holds anything, as in Kind 2.
+                let sort = self.sorts(index, expr)?.remove(0);
+                let name = format!("{}.array@{}@{k}", instance.path, expr.span.start);
+                if self.declared.insert(name.clone()) {
+                    self.pending.push((name.clone(), sort));
+                }
+                let mut array = Term::var(name);
+                for (at, element) in elements.iter().enumerate() {
+                    let value = self.term(index, element, k)?.remove(0);
+                    array = Term::App("store", vec![array, Term::Int(BigInt::from(at)), value]);
+                }
+                one(array)
+            }
+            ExprKind::Repeat { value, .. } => {
+                let sort = self.sorts(index, expr)?.remove(0);
+                let value = self.term(index, value, k)?.remove(0);
+                one(Term::ConstArray(sort, Box::new(value)))
+            }
             ExprKind::Name(name) => {
                 let node = instance.node;
                 let is_variable = node
@@ -605,8 +846,21 @@ impl<'a> Unrolling<'a> {
                 let left = self.term(index, lhs, k)?;
                 let right = self.term(index, rhs, k)?;
                 if matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
-                    let equal =
-                        Term::and(left.into_iter().zip(right).map(|(a, b)| a.eq(b)).collect());
+                    // The types of the components, for arrays.
+                    let types: Vec<&'a Type> =
+                        match system.analysis.symbols.expressions.get(&lhs.span) {
+                            Some(Type::Tuple(types)) => types.iter().collect(),
+                            Some(ty) => vec![ty],
+                            None => Vec::new(),
+                        };
+                    let mut parts = Vec::new();
+                    for (component, (a, b)) in left.into_iter().zip(right).enumerate() {
+                        parts.push(match types.get(component) {
+                            Some(ty) => self.equal(index, ty, a, b, k)?,
+                            None => a.eq(b),
+                        });
+                    }
+                    let equal = Term::and(parts);
                     return one(if *op == BinaryOp::Eq {
                         equal
                     } else {
@@ -690,6 +944,9 @@ impl<'a> Unrolling<'a> {
             ExprKind::Int(_) => vec![Sort::Int],
             ExprKind::Real(_) => vec![Sort::Real],
             ExprKind::Error => return Err("the program has errors".to_owned()),
+            ExprKind::Name(name) if self.bound.iter().any(|(bound, _)| bound == name) => {
+                vec![Sort::Int]
+            }
             ExprKind::Name(name) => {
                 let variant = system.analysis.symbols.variants.get(name);
                 let sort = system
@@ -708,6 +965,17 @@ impl<'a> Unrolling<'a> {
                     sorts.extend(self.sorts(index, element)?);
                 }
                 sorts
+            }
+            ExprKind::Index { array, .. } => match self.sorts(index, array)?.remove(0) {
+                Sort::Array(element) => vec![*element],
+                _ => return Err("an index into something not an array".to_owned()),
+            },
+            ExprKind::Array(elements) => {
+                let element = elements.first().ok_or("an empty array")?;
+                vec![Sort::Array(Box::new(self.sorts(index, element)?.remove(0)))]
+            }
+            ExprKind::Repeat { value, .. } => {
+                vec![Sort::Array(Box::new(self.sorts(index, value)?.remove(0)))]
             }
             ExprKind::Unary { op, operand, .. } => match op {
                 UnaryOp::Not => vec![Sort::Bool],
@@ -749,4 +1017,23 @@ impl<'a> Unrolling<'a> {
             }
         })
     }
+}
+
+/// Every index of an array of the given sizes, outermost first, the last
+/// index running fastest.
+pub(crate) fn index_paths(sizes: &[usize]) -> Vec<Vec<usize>> {
+    let mut paths = vec![Vec::new()];
+    for size in sizes {
+        paths = paths
+            .into_iter()
+            .flat_map(|path| {
+                (0..*size).map(move |at| {
+                    let mut longer = path.clone();
+                    longer.push(at);
+                    longer
+                })
+            })
+            .collect();
+    }
+    paths
 }

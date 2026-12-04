@@ -9,7 +9,7 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{One, Signed, Zero};
 
-use crate::types::{MachineType, Type};
+use crate::types::{MachineType, Size, Type};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
@@ -20,6 +20,8 @@ pub enum Value {
     Enum(String),
     /// A machine integer: its type, and its value as a number, in range.
     Machine(MachineType, BigInt),
+    /// The elements of an array, from index 0.
+    Array(Vec<Value>),
     Tuple(Vec<Value>),
     /// No value: `pre` in the first step, or anything computed from it.
     Nil,
@@ -38,6 +40,13 @@ impl Value {
             | (Value::Real(_), Type::Real) => true,
             (Value::Enum(name), Type::Enum(ty)) => ty.variants.contains(name),
             (Value::Machine(machine, _), Type::Machine(ty)) => machine == ty,
+            (Value::Array(values), Type::Array(element, size)) => {
+                let length = match size {
+                    Size::Known(size) => usize::try_from(*size).ok() == Some(values.len()),
+                    Size::Symbolic(..) => true,
+                };
+                length && values.iter().all(|value| value.fits(element))
+            }
             (Value::Tuple(values), Type::Tuple(types)) => {
                 values.len() == types.len()
                     && values.iter().zip(types).all(|(value, ty)| value.fits(ty))
@@ -71,6 +80,30 @@ impl Value {
             },
             Type::Int => text.parse().map(Value::Int).map_err(|_| invalid()),
             Type::Real => parse_real(text).map(Value::Real).ok_or_else(invalid),
+            Type::Array(element, size) => {
+                let inner = text
+                    .strip_prefix('[')
+                    .and_then(|rest| rest.strip_suffix(']'))
+                    .ok_or_else(|| format!("{}; an array is written `[1, 2, 3]`", invalid()))?;
+                let values = if inner.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    split_top_level(inner)
+                        .iter()
+                        .map(|part| Value::parse(part, element))
+                        .collect::<Result<Vec<_>, _>>()?
+                };
+                if let Size::Known(size) = size
+                    && usize::try_from(*size).ok() != Some(values.len())
+                {
+                    return Err(format!(
+                        "{}: it has {} elements, and `{ty}` has {size}",
+                        invalid(),
+                        values.len()
+                    ));
+                }
+                Ok(Value::Array(values))
+            }
             Type::Machine(machine) => {
                 let value: BigInt = text.parse().map_err(|_| invalid())?;
                 let (low, high) = range(*machine);
@@ -96,6 +129,26 @@ impl Value {
             )),
         }
     }
+}
+
+/// `text` cut at its commas, except those inside brackets: `1, [2, 3]` is
+/// `1` and `[2, 3]`.
+pub(crate) fn split_top_level(text: &str) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    let mut depth = 0usize;
+    for c in text.chars() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        parts.last_mut().expect("never empty").push(c);
+    }
+    parts.iter().map(|part| part.trim().to_owned()).collect()
 }
 
 /// The smallest and the largest value of a machine integer type.
@@ -174,6 +227,16 @@ impl fmt::Display for Value {
             Value::Real(value) => f.write_str(&format_real(value)),
             Value::Enum(name) => f.write_str(name),
             Value::Machine(_, value) => write!(f, "{value}"),
+            Value::Array(elements) => {
+                f.write_str("[")?;
+                for (index, element) in elements.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{element}")?;
+                }
+                f.write_str("]")
+            }
             Value::Tuple(elements) => {
                 f.write_str("(")?;
                 for (index, element) in elements.iter().enumerate() {

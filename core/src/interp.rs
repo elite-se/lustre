@@ -31,6 +31,7 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
+use crate::encode::index_paths;
 use crate::types::MachineType;
 use crate::value::{Value, parse_real, wrap};
 use crate::{Analysis, Span};
@@ -109,6 +110,17 @@ impl<'a> Simulator<'a> {
         let mut program = Program {
             nodes,
             global_constants: HashMap::new(),
+            types: analysis
+                .program
+                .declarations
+                .iter()
+                .filter_map(|declaration| match declaration {
+                    ast::Declaration::Type(ty) => {
+                        Some((ty.name.name.as_str(), ty.definition.as_ref()?))
+                    }
+                    _ => None,
+                })
+                .collect(),
         };
         // A constant's value may name a value of an enumeration.
         for variant in analysis.symbols.variants.keys() {
@@ -156,6 +168,8 @@ impl<'a> Simulator<'a> {
 struct Program<'a> {
     nodes: HashMap<&'a str, &'a ast::Node>,
     global_constants: HashMap<&'a str, Value>,
+    /// The definition of each named type, for the sizes of arrays.
+    types: HashMap<&'a str, &'a ast::Type>,
 }
 
 /// One copy of a node, with its memory: the root, or the target of one call.
@@ -166,9 +180,10 @@ struct Instance<'a> {
     caller: Option<(usize, &'a [ast::Expr])>,
     /// The instance behind each call, by the place of the call.
     calls: HashMap<Span, usize>,
-    /// For each `pre` and `fby`, by its place in the source: the value of
-    /// each component of its operand in the previous step.
-    memory: HashMap<Span, Vec<Value>>,
+    /// For each `pre` and `fby`, by its place in the source and, inside an
+    /// indexed definition, the index of the element: the value of each
+    /// component of its operand in the previous step.
+    memory: HashMap<(Span, Vec<usize>), Vec<Value>>,
     /// The values of the node's own constants, once computed. They never
     /// change.
     constants: HashMap<&'a str, Value>,
@@ -177,7 +192,7 @@ struct Instance<'a> {
     equations: HashMap<&'a str, (&'a ast::Equation, usize)>,
     /// The operand of every `pre` and the right-hand side of every `fby`, with
     /// the place of the operator: what phase 2 has to store.
-    delayed: Vec<(Span, &'a ast::Expr)>,
+    delayed: Vec<(Span, &'a ast::Expr, Option<&'a ast::Equation>)>,
     /// The inputs and variables computed so far in this step.
     values: HashMap<&'a str, Value>,
 }
@@ -188,6 +203,9 @@ struct Machine<'a> {
     /// The root comes first.
     instances: Vec<Instance<'a>>,
     steps_done: u64,
+    /// The index variables of the indexed definition being computed, in
+    /// order, and its instance: `i` in `A[i] = e`.
+    bound: Option<(usize, Vec<(&'a str, usize)>)>,
     /// The variables being computed, by instance, to report a cycle instead
     /// of overflowing the stack.
     computing: HashSet<(usize, &'a str)>,
@@ -213,6 +231,7 @@ impl<'a> Machine<'a> {
             program,
             instances: Vec::new(),
             steps_done: 0,
+            bound: None,
             computing: HashSet::new(),
         };
         machine.instantiate(root, exprs, None);
@@ -235,6 +254,17 @@ impl<'a> Machine<'a> {
                 }
             }
         }
+        // A `pre` inside an indexed definition remembers each element.
+        let mut owners: HashMap<Span, &'a ast::Equation> = HashMap::new();
+        for item in node.map_or(&[][..], |node| &node.body) {
+            if let ast::Item::Equation(equation) = item
+                && !equation.indices.is_empty()
+            {
+                equation.rhs.walk(&mut |part: &'a ast::Expr| {
+                    owners.insert(part.span, equation);
+                });
+            }
+        }
         let mut delayed = Vec::new();
         let mut calls = Vec::new();
         for expr in &exprs {
@@ -243,12 +273,12 @@ impl<'a> Machine<'a> {
                     op: UnaryOp::Pre,
                     operand,
                     ..
-                } => delayed.push((expr.span, operand.as_ref())),
+                } => delayed.push((expr.span, operand.as_ref(), owners.get(&expr.span).copied())),
                 ExprKind::Binary {
                     op: BinaryOp::Fby,
                     rhs,
                     ..
-                } => delayed.push((expr.span, rhs.as_ref())),
+                } => delayed.push((expr.span, rhs.as_ref(), owners.get(&expr.span).copied())),
                 ExprKind::Call { callee, args } => {
                     calls.push((expr.span, callee.name.as_str(), args.as_slice()));
                 }
@@ -334,11 +364,27 @@ impl<'a> Machine<'a> {
         for index in 0..self.instances.len() {
             let mut memory = HashMap::with_capacity(self.instances[index].delayed.len());
             for delayed in 0..self.instances[index].delayed.len() {
-                let (place, operand) = self.instances[index].delayed[delayed];
-                let components = (0..self.width(operand))
-                    .map(|component| self.component(index, operand, component))
-                    .collect::<Result<_, _>>()?;
-                memory.insert(place, components);
+                let (place, operand, owner) = self.instances[index].delayed[delayed];
+                let paths = match (owner, self.instances[index].node) {
+                    (Some(equation), Some(node)) => {
+                        let sizes = self.equation_sizes(index, node, equation)?;
+                        index_paths(&sizes)
+                            .into_iter()
+                            .map(|path| (path, Some(equation)))
+                            .collect()
+                    }
+                    _ => vec![(Vec::new(), None)],
+                };
+                for (path, owner) in paths {
+                    if let Some(equation) = owner {
+                        self.bound = Some((index, bind(equation, &path)));
+                    }
+                    let components = (0..self.width(operand))
+                        .map(|component| self.component(index, operand, component))
+                        .collect::<Result<_, _>>();
+                    self.bound = None;
+                    memory.insert((place, path), components?);
+                }
             }
             next_memory.push(memory);
         }
@@ -408,11 +454,107 @@ impl<'a> Machine<'a> {
                 span,
             ));
         }
-        let value = self.component(index, &equation.rhs, position);
+        // The index variables of a definition belong to its right-hand side,
+        // not to the equations that it reads.
+        let bound = self.bound.take();
+        let value = if equation.indices.is_empty() {
+            self.component(index, &equation.rhs, position)
+        } else {
+            self.indexed(index, node, equation)
+        };
+        self.bound = bound;
         self.computing.remove(&(index, key));
         let value = value?;
         self.instances[index].values.insert(key, value.clone());
         Ok(value)
+    }
+
+    /// `A[i][j] = e`: every element, in order, so that `e` can read the
+    /// elements before it.
+    fn indexed(
+        &mut self,
+        index: usize,
+        node: &'a ast::Node,
+        equation: &'a ast::Equation,
+    ) -> Result<Value, SimError> {
+        let target = &equation.lhs[0];
+        let sizes = self.equation_sizes(index, node, equation)?;
+        let key = target.name.as_str();
+        let mut array = empty_array(&sizes);
+        let mut path = vec![0usize; sizes.len()];
+        let count: usize = sizes.iter().product();
+        for _ in 0..count {
+            // What is known so far, for `e` to read.
+            self.instances[index].values.insert(key, array.clone());
+            self.bound = Some((index, bind(equation, &path)));
+            let element = self.component(index, &equation.rhs, 0);
+            self.bound = None;
+            set_element(&mut array, &path, element?);
+            // The next index, the last one fastest.
+            for position in (0..path.len()).rev() {
+                path[position] += 1;
+                if path[position] < sizes[position] {
+                    break;
+                }
+                path[position] = 0;
+            }
+        }
+        Ok(array)
+    }
+
+    /// The sizes of the array that `equation` defines element by element.
+    fn equation_sizes(
+        &mut self,
+        index: usize,
+        node: &'a ast::Node,
+        equation: &'a ast::Equation,
+    ) -> Result<Vec<usize>, SimError> {
+        let target = &equation.lhs[0];
+        let declared = node
+            .outputs
+            .iter()
+            .chain(&node.locals)
+            .find(|decl| decl.name.name == target.name)
+            .ok_or_else(|| SimError::at("an indexed definition of no array", target.span))?;
+        let mut sizes = Vec::new();
+        for size in self.array_sizes(&declared.ty, equation.indices.len()) {
+            let bound = self.bound.take();
+            let value = self.eval(index, size);
+            self.bound = bound;
+            sizes.push(match value? {
+                Value::Int(size) => size.to_usize().unwrap_or(0),
+                _ => return Err(SimError::at("an array size has no value", size.span)),
+            });
+        }
+        if sizes.len() != equation.indices.len() {
+            return Err(SimError::at("indexed beyond the dimensions", target.span));
+        }
+        Ok(sizes)
+    }
+
+    /// The sizes of the first `depth` dimensions of an array type, outermost
+    /// first, through named types.
+    fn array_sizes(&self, ty: &'a ast::Type, depth: usize) -> Vec<&'a ast::Expr> {
+        let mut sizes = Vec::new();
+        let mut current = ty;
+        // A chain of named types ends; a circular one was reported.
+        for _ in 0..64 {
+            if sizes.len() == depth {
+                break;
+            }
+            match &current.kind {
+                ast::TypeKind::Array(element, size) => {
+                    sizes.push(size.as_ref());
+                    current = element;
+                }
+                ast::TypeKind::Named(name) => match self.program.types.get(name.as_str()) {
+                    Some(definition) => current = definition,
+                    None => break,
+                },
+                _ => break,
+            }
+        }
+        sizes
     }
 
     fn global(&self, name: &str, span: Span) -> Result<Value, SimError> {
@@ -470,9 +612,16 @@ impl<'a> Machine<'a> {
     ) -> Result<Value, SimError> {
         let first_step = self.steps_done == 0;
         let remembered = |machine: &Self| {
+            // Inside an indexed definition, the element being computed.
+            let path: Vec<usize> = match &machine.bound {
+                Some((instance, names)) if *instance == index => {
+                    names.iter().map(|(_, at)| *at).collect()
+                }
+                _ => Vec::new(),
+            };
             machine.instances[index]
                 .memory
-                .get(&expr.span)
+                .get(&(expr.span, path))
                 .and_then(|values| values.get(component))
                 .cloned()
                 .unwrap_or(Value::Nil)
@@ -482,7 +631,45 @@ impl<'a> Machine<'a> {
             ExprKind::Int(text) => Value::Int(text.parse().map_err(|_| bad_literal(expr))?),
             ExprKind::Real(text) => Value::Real(parse_real(text).ok_or_else(|| bad_literal(expr))?),
             ExprKind::Error => Value::Nil,
-            ExprKind::Name(name) => self.variable(index, name, expr.span)?,
+            ExprKind::Name(name) => {
+                let bound = match &self.bound {
+                    Some((instance, names)) if *instance == index => names
+                        .iter()
+                        .find(|(bound, _)| *bound == name.as_str())
+                        .map(|(_, at)| Value::Int(BigInt::from(*at))),
+                    _ => None,
+                };
+                match bound {
+                    Some(value) => value,
+                    None => self.variable(index, name, expr.span)?,
+                }
+            }
+            ExprKind::Index { array, index: at } => {
+                let array = self.eval(index, array)?;
+                let at = self.eval(index, at)?;
+                match (array, at) {
+                    // Outside the array, the element has no value; the prover
+                    // lets it be anything.
+                    (Value::Array(elements), Value::Int(at)) => at
+                        .to_usize()
+                        .and_then(|at| elements.get(at).cloned())
+                        .unwrap_or(Value::Nil),
+                    _ => Value::Nil,
+                }
+            }
+            ExprKind::Array(elements) => Value::Array(
+                elements
+                    .iter()
+                    .map(|element| self.eval(index, element))
+                    .collect::<Result<_, _>>()?,
+            ),
+            ExprKind::Repeat { value, count } => {
+                let value = self.eval(index, value)?;
+                match self.eval(index, count)? {
+                    Value::Int(count) => Value::Array(vec![value; count.to_usize().unwrap_or(0)]),
+                    _ => Value::Nil,
+                }
+            }
             ExprKind::Tuple(elements) => {
                 let mut offset = 0;
                 for element in elements {
@@ -574,6 +761,37 @@ fn unary(op: UnaryOp, value: Value) -> Value {
             Value::Machine(machine, wrap(machine, &value))
         }
         _ => Value::Nil,
+    }
+}
+
+/// The index variables of `equation` at the element `path`.
+fn bind<'a>(equation: &'a ast::Equation, path: &[usize]) -> Vec<(&'a str, usize)> {
+    equation
+        .indices
+        .iter()
+        .zip(path)
+        .map(|(name, at)| (name.name.as_str(), *at))
+        .collect()
+}
+
+/// An array of the given sizes, outermost first, with no values yet.
+fn empty_array(sizes: &[usize]) -> Value {
+    match sizes.split_first() {
+        None => Value::Nil,
+        Some((size, rest)) => Value::Array(vec![empty_array(rest); *size]),
+    }
+}
+
+fn set_element(array: &mut Value, path: &[usize], element: Value) {
+    match path.split_first() {
+        None => *array = element,
+        Some((at, rest)) => {
+            if let Value::Array(elements) = array
+                && let Some(inner) = elements.get_mut(*at)
+            {
+                set_element(inner, rest, element);
+            }
+        }
     }
 }
 

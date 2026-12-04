@@ -14,11 +14,48 @@ pub enum Type {
     Enum(Enum),
     /// `int8` to `int64`, `uint8` to `uint64`: wraps around.
     Machine(MachineType),
+    /// `T^n`: `n` elements of type `T`, indexed from 0.
+    Array(Box<Type>, Size),
     /// What a call to a node with several outputs yields.
     Tuple(Vec<Type>),
     /// The type of an expression that already has an error. It is compatible
     /// with every type, so that one mistake is reported once.
     Error,
+}
+
+/// The number of elements of an array type.
+#[derive(Clone, Debug)]
+pub enum Size {
+    /// Known from the program alone: literals and constants.
+    Known(i64),
+    /// Depends on an input declared `const`: the size as written, such as
+    /// `n` or `n + 1`, and the expression. Two such sizes are the same if
+    /// they are written the same.
+    Symbolic(String, Box<lustre_parser::ast::Expr>),
+}
+
+impl PartialEq for Size {
+    fn eq(&self, other: &Size) -> bool {
+        match (self, other) {
+            (Size::Known(a), Size::Known(b)) => a == b,
+            (Size::Symbolic(a, _), Size::Symbolic(b, _)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Size {}
+
+impl fmt::Display for Size {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Size::Known(size) => write!(f, "{size}"),
+            Size::Symbolic(text, _) if text.chars().all(|c| c.is_alphanumeric() || c == '_') => {
+                f.write_str(text)
+            }
+            Size::Symbolic(text, _) => write!(f, "({text})"),
+        }
+    }
 }
 
 /// An enumeration type. Two enumerations are the same type only if they have
@@ -47,6 +84,7 @@ impl Type {
             (Type::Tuple(a), Type::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.accepts(b))
             }
+            (Type::Array(a, m), Type::Array(b, n)) => m == n && a.accepts(b),
             _ => self == other,
         }
     }
@@ -60,6 +98,7 @@ impl fmt::Display for Type {
             Type::Real => f.write_str("real"),
             Type::Abstract(name) | Type::Enum(Enum { name, .. }) => f.write_str(name),
             Type::Machine(machine) => write!(f, "{machine}"),
+            Type::Array(element, size) => write!(f, "{element}^{size}"),
             Type::Tuple(elements) => {
                 f.write_str("(")?;
                 for (index, element) in elements.iter().enumerate() {

@@ -202,6 +202,8 @@ function Value({
       data-lt-active="false"
       onChange={onChange ? (event) => onChange(event.target.value) : undefined}
       className={cn(field, "w-16")}
+      // An array, `[1, 2, 3]`, gets the room its text needs.
+      style={value.startsWith("[") ? { width: `${value.length + 2}ch` } : undefined}
     />
   );
 }

@@ -19,12 +19,16 @@
 
 use std::collections::BTreeMap;
 
-use crate::encode::{Mode, Position, System, Unrolling};
+use crate::encode::{Mode, Position, System, Unrolling, index_paths};
+use crate::smt::Term;
 use crate::smt::{Satisfiability, Solver, SolverError, SolverSession};
 use crate::trace::{Column, Role, Trace, simulate};
+use crate::types::Size;
 use crate::types::Type;
 use crate::value::Value;
 use crate::{Analysis, Span};
+use num_bigint::BigInt;
+use num_traits::ToPrimitive;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProveOptions {
@@ -282,6 +286,67 @@ async fn declare_pending<S: SolverSession>(
     Ok(())
 }
 
+/// The elements of `array`, of type `ty`, in the last model: the sizes first,
+/// then every element at once.
+async fn array_value<'a, S: SolverSession>(
+    solver: &mut Solver<S>,
+    system: &'a System<'a>,
+    array: Term,
+    ty: &'a Type,
+    step: usize,
+) -> Result<Value, ProveError> {
+    const MOST: usize = 10_000;
+    let mut unrolling = Unrolling::new(system, Mode::Initial);
+    let mut size_terms = Vec::new();
+    let mut element = ty;
+    while let Type::Array(inner, size) = element {
+        size_terms.push(match size {
+            Size::Known(size) => Term::Int(BigInt::from(*size)),
+            Size::Symbolic(_, expr) => unrolling.term(0, expr, step)?.remove(0),
+        });
+        element = inner;
+    }
+    let sizes: Vec<usize> = solver
+        .evaluate(&size_terms)
+        .await?
+        .into_iter()
+        .map(|size| match size {
+            Value::Int(size) => size.to_usize().unwrap_or(0),
+            _ => 0,
+        })
+        .collect();
+    if sizes
+        .iter()
+        .try_fold(1usize, |all, size| all.checked_mul(*size))
+        .is_none_or(|count| count > MOST)
+    {
+        return Ok(Value::Nil);
+    }
+    let paths = index_paths(&sizes);
+    let leaves: Vec<Term> = paths
+        .iter()
+        .map(|path| {
+            path.iter().fold(array.clone(), |array, at| {
+                Term::App("select", vec![array, Term::Int(BigInt::from(*at))])
+            })
+        })
+        .collect();
+    let mut values = solver.evaluate(&leaves).await?.into_iter();
+    Ok(assemble(&sizes, &mut || {
+        values
+            .next()
+            .map_or(Value::Nil, |value| value.as_type(element))
+    }))
+}
+
+/// An array of the given sizes, filled in order from `next`.
+fn assemble(sizes: &[usize], next: &mut dyn FnMut() -> Value) -> Value {
+    match sizes.split_first() {
+        None => next(),
+        Some((size, rest)) => Value::Array((0..*size).map(|_| assemble(rest, next)).collect()),
+    }
+}
+
 /// Reads the run that the solver found and checks it with the interpreter.
 async fn counterexample<S: SolverSession>(
     analysis: &Analysis,
@@ -332,13 +397,21 @@ async fn counterexample<S: SolverSession>(
             .collect();
         // A machine integer comes back as bits; its column gives its sign.
         let values = solver.values(&names).await?;
-        trace.steps.push(
-            values
-                .into_iter()
-                .zip(&trace.columns)
-                .map(|(value, column)| value.as_type(&column.ty))
-                .collect(),
-        );
+        let mut row: Vec<Value> = values
+            .into_iter()
+            .zip(&trace.columns)
+            .map(|(value, column)| value.as_type(&column.ty))
+            .collect();
+        // An array comes back as a solver's array; its elements are read
+        // one by one.
+        for (at, column) in trace.columns.iter().enumerate() {
+            let ty = types.and_then(|types| types.get(&column.name));
+            if let Some(ty @ Type::Array(..)) = ty {
+                let array = Term::var(names[at].clone());
+                row[at] = array_value(solver, system, array, ty, step).await?;
+            }
+        }
+        trace.steps.push(row);
     }
 
     let free = system.free_constants();
@@ -381,7 +454,9 @@ async fn counterexample<S: SolverSession>(
                 Replay::Confirmed
             } else if undefined.is_some_and(|step| step <= k) {
                 Replay::Undetermined(
-                    "the property reads a `pre` that has no value yet; the solver may give it any value".to_owned(),
+                    "the property reads a value that the program leaves open: a `pre` in the first step, \
+                     or an element outside an array; the solver may give it any value"
+                        .to_owned(),
                 )
             } else {
                 Replay::Contradicted

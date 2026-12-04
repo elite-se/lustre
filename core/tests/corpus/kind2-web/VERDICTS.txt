@@ -37,6 +37,8 @@
   node `NegBefore` has no properties
 Abs
   valid      property at Abs.lus:6:4 (0-inductive)
+Array
+  valid      property at Array.lus:4:5 (1-inductive)
 Car
   node `check_CruiseController2` has no properties
   stderr: warning[W0006]: this contract is ignored

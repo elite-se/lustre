@@ -1,0 +1,5 @@
+node last(a: int^3) returns (x, y: int);
+let
+  x = a[3];
+  y = a[-1];
+tel

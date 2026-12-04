@@ -1,0 +1,5 @@
+node n(k: int; x: int) returns (a: int^k; b: int^2);
+let
+  a = x^k;
+  b = x^2;
+tel

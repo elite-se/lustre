@@ -32,11 +32,11 @@ use lustre_parser::ast;
 use num_bigint::BigInt;
 
 use crate::Analysis;
-use crate::encode::{Mode, System, Unrolling, sort_of};
+use crate::encode::{Mode, System, Unrolling, index_paths, sort_of};
 use crate::machine::{instance_names, lustre_text, shorten};
 use crate::prove::ProveError;
 use crate::smt::{Satisfiability, Solver, SolverSession, Sort, Term, variant_symbol};
-use crate::types::{MachineType, Type};
+use crate::types::{MachineType, Size, Type};
 use crate::value::Value;
 
 /// How far the exploration goes.
@@ -178,39 +178,116 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
     let step_position = step.position(0)?;
     let mut components: Vec<Component> = Vec::new();
     for delayed in system.delayed() {
-        let first_after = first.term(delayed.instance, delayed.operand, 0)?;
-        let before = step.term(delayed.instance, delayed.expr, 0)?;
-        let after = step.term(delayed.instance, delayed.operand, 0)?;
-        let sorts = step.sorts(delayed.instance, delayed.operand)?;
-        let span = delayed.operand.span;
-        let text = shorten(&source[span.start..span.end]);
-        let width = after.len();
-        for (component, (((first_after, before), after), sort)) in first_after
-            .into_iter()
-            .zip(before)
-            .zip(after)
-            .zip(sorts)
-            .enumerate()
-        {
-            let local = if width > 1 {
-                format!("{text}[{component}]")
+        // Inside an indexed definition, one value per element.
+        let elements_of_owner = match delayed.owner {
+            None => vec![Vec::new()],
+            Some(equation) => {
+                let node = instances[delayed.instance].1;
+                let ty = analysis
+                    .symbols
+                    .variables
+                    .get(&node.name.name)
+                    .and_then(|types| types.get(&equation.lhs[0].name));
+                let mut sizes = Vec::new();
+                let mut ty = ty;
+                for _ in &equation.indices {
+                    match ty {
+                        Some(Type::Array(element, Size::Known(size))) => {
+                            sizes.push(usize::try_from(*size).unwrap_or(0));
+                            ty = Some(element);
+                        }
+                        _ => {
+                            return Err(ProveError(
+                                "the state includes an array whose size depends on an input; \
+                                 the graph can show arrays of a fixed size only"
+                                    .to_owned(),
+                            ));
+                        }
+                    }
+                }
+                index_paths(&sizes)
+                    .into_iter()
+                    .map(|path| {
+                        equation
+                            .indices
+                            .iter()
+                            .zip(path)
+                            .map(|(name, at)| (name.name.clone(), at))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect()
+            }
+        };
+        for bound in elements_of_owner {
+            let terms: Vec<(String, Term)> = bound
+                .iter()
+                .map(|(name, at)| (name.clone(), Term::Int(BigInt::from(*at))))
+                .collect();
+            first.bind(terms.clone());
+            step.bind(terms);
+            let first_after = first.term(delayed.instance, delayed.operand, 0);
+            let before = step.term(delayed.instance, delayed.expr, 0);
+            let after = step.term(delayed.instance, delayed.operand, 0);
+            let sorts = step.sorts(delayed.instance, delayed.operand);
+            first.bind(Vec::new());
+            step.bind(Vec::new());
+            let (first_after, before, after, sorts) = (first_after?, before?, after?, sorts?);
+            let at: Vec<String> = bound
+                .iter()
+                .map(|(name, at)| format!("{name} = {at}"))
+                .collect();
+            let at = if at.is_empty() {
+                String::new()
             } else {
-                text.clone()
+                format!(" ({})", at.join(", "))
             };
-            let part = &part_names[delayed.instance];
-            components.push(Component {
-                name: if part.is_empty() {
-                    local.clone()
+            let span = delayed.operand.span;
+            // `pre w[i - 1]` keeps an element of `w`: `w[0]` for `i = 1`. Out
+            // of range, it keeps nothing that a run can see.
+            let node = instances[delayed.instance].1;
+            let text = match element_of(delayed.operand, &bound, analysis, node) {
+                Some(Some(element)) => element,
+                Some(None) => continue,
+                None => format!("{}{at}", shorten(&source[span.start..span.end])),
+            };
+            let width = after.len();
+            let types: Vec<Option<&Type>> = match analysis.symbols.expressions.get(&span) {
+                Some(Type::Tuple(types)) => types.iter().map(Some).collect(),
+                ty => vec![ty; width],
+            };
+            for (component, ((((first_after, before), after), sort), ty)) in first_after
+                .into_iter()
+                .zip(before)
+                .zip(after)
+                .zip(sorts)
+                .zip(types)
+                .enumerate()
+            {
+                let local = if width > 1 {
+                    format!("{text}[{component}]")
                 } else {
-                    format!("{part}.{local}")
-                },
-                local,
-                part: Some(delayed.instance),
-                sort: Some(sort),
-                first_after,
-                before,
-                after,
-            });
+                    text.clone()
+                };
+                // An array is one value per element.
+                for (suffix, sort, terms) in elements(ty, sort, [first_after, before, after])? {
+                    let local = format!("{local}{suffix}");
+                    let part = &part_names[delayed.instance];
+                    let [first_after, before, after] = terms;
+                    components.push(Component {
+                        name: if part.is_empty() {
+                            local.clone()
+                        } else {
+                            format!("{part}.{local}")
+                        },
+                        local,
+                        part: Some(delayed.instance),
+                        sort: Some(sort),
+                        first_after,
+                        before,
+                        after,
+                    });
+                }
+            }
         }
     }
     let root_path = instances[0].0;
@@ -539,6 +616,88 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
         incomplete,
         parts,
     })
+}
+
+/// For `A[e]` with `A` an array of known size and `e` a number once the
+/// index variables have their values: `Some(Some("A[2]"))` in range,
+/// `Some(None)` out of range, and `None` for any other operand.
+fn element_of(
+    operand: &ast::Expr,
+    bound: &[(String, usize)],
+    analysis: &Analysis,
+    node: &ast::Node,
+) -> Option<Option<String>> {
+    let ast::ExprKind::Index { array, index } = &operand.kind else {
+        return None;
+    };
+    let ast::ExprKind::Name(name) = &array.kind else {
+        return None;
+    };
+    let ty = analysis.symbols.variables.get(&node.name.name)?.get(name)?;
+    let Type::Array(_, Size::Known(size)) = ty else {
+        return None;
+    };
+    let at = fold(index, bound)?;
+    Some((0..*size).contains(&at).then(|| format!("{name}[{at}]")))
+}
+
+/// The value of an index made of numbers, index variables, `+` and `-`.
+fn fold(expr: &ast::Expr, bound: &[(String, usize)]) -> Option<i64> {
+    match &expr.kind {
+        ast::ExprKind::Int(text) => text.parse().ok(),
+        ast::ExprKind::Name(name) => bound
+            .iter()
+            .find(|(bound, _)| bound == name)
+            .and_then(|(_, at)| i64::try_from(*at).ok()),
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::Add,
+            lhs,
+            rhs,
+            ..
+        } => fold(lhs, bound)?.checked_add(fold(rhs, bound)?),
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::Sub,
+            lhs,
+            rhs,
+            ..
+        } => fold(lhs, bound)?.checked_sub(fold(rhs, bound)?),
+        _ => None,
+    }
+}
+
+/// The elements of a remembered value of type `ty`: itself if it is not an
+/// array, else one entry per element, with its index (`[2]`), its sort and
+/// its terms. An array whose size depends on an input has no fixed number of
+/// elements, and cannot be drawn.
+type Element = (String, Sort, [Term; 3]);
+
+fn elements(ty: Option<&Type>, sort: Sort, terms: [Term; 3]) -> Result<Vec<Element>, ProveError> {
+    const MOST: i64 = 32;
+    let (Some(Type::Array(element, size)), Sort::Array(element_sort)) = (ty, &sort) else {
+        return Ok(vec![(String::new(), sort, terms)]);
+    };
+    let Size::Known(size) = size else {
+        return Err(ProveError(format!(
+            "the state includes an array of size `{size}`, which depends on an input; \
+             the graph can show arrays of a fixed size only"
+        )));
+    };
+    if *size > MOST {
+        return Err(ProveError(format!(
+            "the state includes an array of {size} elements; the graph shows arrays of \
+             at most {MOST}"
+        )));
+    }
+    let mut found = Vec::new();
+    for at in 0..(*size).max(0) {
+        let select =
+            |term: &Term| Term::App("select", vec![term.clone(), Term::Int(BigInt::from(at))]);
+        let inner = [select(&terms[0]), select(&terms[1]), select(&terms[2])];
+        for (suffix, sort, terms) in elements(Some(element), (**element_sort).clone(), inner)? {
+            found.push((format!("[{at}]{suffix}"), sort, terms));
+        }
+    }
+    Ok(found)
 }
 
 /// The index of the part that makes the call of part `part`: the instance

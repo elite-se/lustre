@@ -262,12 +262,37 @@ impl Lowerer<'_> {
     fn item(&mut self, ctx: &BodyItemContextAll<'_>) -> Option<ast::Item> {
         if let Some(equation) = ctx.equation() {
             let span = ctx_span(&*equation);
-            let lhs = idents(&equation.lhs()?.IDENT_all());
+            let mut lhs = Vec::new();
+            let mut indices = Vec::new();
+            let targets = equation.lhs()?.target_all();
+            for target in &targets {
+                let mut names = idents(&target.IDENT_all()).into_iter();
+                lhs.extend(names.next());
+                let own: Vec<ast::Ident> = names.collect();
+                // As in Kind 2, an indexed definition defines one array.
+                if !own.is_empty() && targets.len() > 1 {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            codes::SYNTAX_ERROR,
+                            "an indexed definition defines one array only",
+                            ctx_span(&**target),
+                        )
+                        .label("indexed, next to other variables")
+                        .help("give this array an equation of its own"),
+                    );
+                }
+                indices.extend(own);
+            }
             if let Some(op) = equation.op.as_deref().and_then(real_token) {
                 self.check_operator(op, "=");
             }
             let rhs = self.operand(equation.expr(), span);
-            return Some(ast::Item::Equation(ast::Equation { lhs, rhs, span }));
+            return Some(ast::Item::Equation(ast::Equation {
+                lhs,
+                indices,
+                rhs,
+                span,
+            }));
         }
         if let Some(assertion) = ctx.assertion() {
             let span = ctx_span(&*assertion);
@@ -355,6 +380,17 @@ impl Lowerer<'_> {
                     None => ExprKind::Error,
                 }
             }
+            ExprContextAll::IndexContext(index) => ExprKind::Index {
+                array: Box::new(self.operand(index.expr(0), span)),
+                index: Box::new(self.operand(index.expr(1), span)),
+            },
+            ExprContextAll::ArrayContext(array) => {
+                ExprKind::Array(array.expr_all().iter().map(|e| self.expr(e)).collect())
+            }
+            ExprContextAll::RepeatContext(repeat) => ExprKind::Repeat {
+                value: Box::new(self.operand(repeat.expr(0), span)),
+                count: Box::new(self.operand(repeat.expr(1), span)),
+            },
             ExprContextAll::IteContext(ite) => ExprKind::If {
                 condition: Box::new(self.operand(ite.expr(0), span)),
                 then_branch: Box::new(self.operand(ite.expr(1), span)),
@@ -473,6 +509,33 @@ fn var_decls(groups: &[Rc<ParamGroupContextAll<'_>>]) -> Vec<ast::VarDecl> {
 }
 
 fn type_name(ctx: &TypeNameContextAll<'_>) -> Option<ast::Type> {
+    // `T^n`: the element type, and the size.
+    if let (Some(element), Some(size)) = (ctx.typeName(), ctx.arraySize()) {
+        let element = type_name(&element)?;
+        let size = match (size.INT(), size.IDENT(), size.expr()) {
+            (Some(int), _, _) => ast::Expr {
+                kind: ast::ExprKind::Int(real_token(&*int.symbol)?.get_text().to_owned()),
+                span: token_span(&*int.symbol),
+            },
+            (_, Some(name), _) => ast::Expr {
+                kind: ast::ExprKind::Name(real_token(&*name.symbol)?.get_text().to_owned()),
+                span: token_span(&*name.symbol),
+            },
+            (_, _, Some(expr)) => {
+                // Lowering needs no diagnostics here: the parser reported any.
+                let mut ignored = Vec::new();
+                Lowerer {
+                    diagnostics: &mut ignored,
+                }
+                .expr(&expr)
+            }
+            _ => return None,
+        };
+        return Some(ast::Type {
+            kind: ast::TypeKind::Array(Box::new(element), Box::new(size)),
+            span: ctx_span(ctx),
+        });
+    }
     let start = ctx.start();
     let token = real_token(&*start)?;
     let kind = match token.get_text() {
@@ -496,6 +559,9 @@ fn expr_span(ctx: &ExprContextAll<'_>) -> Span {
         ExprContextAll::NameContext(c) => ctx_span(c),
         ExprContextAll::UnaryContext(c) => ctx_span(c),
         ExprContextAll::IteContext(c) => ctx_span(c),
+        ExprContextAll::IndexContext(c) => ctx_span(c),
+        ExprContextAll::ArrayContext(c) => ctx_span(c),
+        ExprContextAll::RepeatContext(c) => ctx_span(c),
         ExprContextAll::LiteralContext(c) => ctx_span(c),
         ExprContextAll::Error(c) => ctx_span(c),
     }

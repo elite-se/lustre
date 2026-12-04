@@ -149,3 +149,28 @@ fn machine_integer_guards_keep_their_sign() {
     assert!(graph.contains("S1 -> S2 [step > (int8 0)]\n"), "{graph}");
     assert!(graph.contains("S4: n = 3\n"), "{graph}");
 }
+
+/// An array of fixed size is one state value per element; `pre w[i - 1]`
+/// keeps `w[0]`, and the element out of range keeps nothing.
+#[test]
+fn an_array_is_remembered_element_by_element() {
+    assert_eq!(
+        graph(&["tests/data/window.lus"]),
+        "\
+S1: w[0] = false
+S2: w[0] = true
+start -> S1 [not x]
+start -> S2 [x]
+S1 -> S1 [not x]
+S1 -> S2 [x]
+S2 -> S2 [x]
+S2 -> S1 [not x]
+"
+    );
+    let output = lustre(&["graph", "../core/tests/corpus/kind2-web/Array.lus"]);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("depends on an input"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

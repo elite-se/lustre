@@ -28,6 +28,9 @@ pub enum Sort {
     /// A machine integer: a bit vector. The solver does not know the sign;
     /// the operators and the reading of values do.
     BitVec(MachineType),
+    /// An array, indexed by `Int`. Only the indices below its size have a
+    /// meaning; the others can hold anything.
+    Array(Box<Sort>),
 }
 
 /// The solver's name for a value of an enumeration. The prefix keeps it apart
@@ -44,6 +47,7 @@ impl fmt::Display for Sort {
             Sort::Real => f.write_str("Real"),
             Sort::Uninterpreted(name) | Sort::Enum(name) => write!(f, "|{name}|"),
             Sort::BitVec(machine) => write!(f, "(_ BitVec {})", machine.bits),
+            Sort::Array(element) => write!(f, "(Array Int {element})"),
         }
     }
 }
@@ -63,6 +67,10 @@ pub enum Term {
     /// An indexed operator of SMT-LIB applied to arguments:
     /// `((_ extract 7 0) x)`.
     Indexed(&'static str, Vec<u32>, Vec<Term>),
+    /// `(forall ((|i| Int)) body)`.
+    Forall(Vec<(String, Sort)>, Box<Term>),
+    /// An array with `value` at every index: `((as const (Array Int Int)) 0)`.
+    ConstArray(Sort, Box<Term>),
     /// A conversion to a machine integer: written to the solver as `term`
     /// (an `int2bv`, an `extract` or an extension of `from`), and to people
     /// as `uint8 from`.
@@ -94,6 +102,7 @@ impl Term {
             Value::Real(value) => Term::Real(value.clone()),
             Value::Enum(name) => Term::var(variant_symbol(name)),
             Value::Machine(machine, value) => Term::Bits(*machine, value.clone()),
+            Value::Array(_) => return None,
             Value::Tuple(_) | Value::Nil => return None,
         })
     }
@@ -148,6 +157,17 @@ impl fmt::Display for Term {
                 write!(f, "(_ bv{} {})", wrap(unsigned, value), machine.bits)
             }
             Term::Converted { term, .. } => write!(f, "{term}"),
+            Term::Forall(bound, body) => {
+                f.write_str("(forall (")?;
+                for (index, (name, sort)) in bound.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(" ")?;
+                    }
+                    write!(f, "(|{name}| {sort})")?;
+                }
+                write!(f, ") {body})")
+            }
+            Term::ConstArray(sort, value) => write!(f, "((as const {sort}) {value})"),
             Term::Indexed(op, indices, args) => {
                 write!(f, "((_ {op}")?;
                 for index in indices {

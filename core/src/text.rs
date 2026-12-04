@@ -3,7 +3,8 @@
 //!
 //! A CSV table has a header with one name per column and one row per step.
 //! Empty lines and lines that start with `#` are skipped. Values are written
-//! as [`Value`]'s `Display` writes them, and read by [`Value::parse`].
+//! as [`Value`]'s `Display` writes them, and read by [`Value::parse`]; the
+//! commas inside an array, `[1, 2]`, do not separate cells.
 
 use std::collections::BTreeMap;
 
@@ -84,9 +85,8 @@ fn read_table(csv: &str) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
         .lines()
         .enumerate()
         .filter(|(_, line)| !line.trim().is_empty() && !line.trim_start().starts_with('#'));
-    let cells = |line: &str| -> Vec<String> {
-        line.split(',').map(|cell| cell.trim().to_owned()).collect()
-    };
+    // An array, `[1, 2]`, is one cell.
+    let cells = |line: &str| -> Vec<String> { crate::value::split_top_level(line) };
 
     let Some((_, header)) = lines.next() else {
         return Ok((Vec::new(), Vec::new()));

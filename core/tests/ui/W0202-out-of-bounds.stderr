@@ -1,0 +1,15 @@
+warning[W0202]: index 3 is outside an array of 3
+ --> W0202-out-of-bounds.lus:3:9
+  |
+3 |   x = a[3];
+  |         ^ the indices are 0 to 2
+  |
+  = note: the element there can have any value, as in Kind 2
+
+warning[W0202]: index -1 is outside an array of 3
+ --> W0202-out-of-bounds.lus:4:9
+  |
+4 |   y = a[-1];
+  |         ^^ the indices are 0 to 2
+  |
+  = note: the element there can have any value, as in Kind 2

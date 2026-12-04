@@ -134,6 +134,8 @@ pub enum TypeKind {
     Real,
     /// `int8` to `int64`, `uint8` to `uint64`.
     Machine(MachineType),
+    /// `T^n`: `n` elements of type `T`. The size is a constant expression.
+    Array(Box<Type>, Box<Expr>),
     /// A type declared with `type`.
     Named(String),
     /// `enum { red, green }`: only the definition of a named type.
@@ -150,6 +152,9 @@ pub enum Item {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Equation {
     pub lhs: Vec<Ident>,
+    /// `A[i][j] = e`: the index variables, which `e` may read. Only with a
+    /// single variable on the left.
+    pub indices: Vec<Ident>,
     pub rhs: Expr,
     pub span: Span,
 }
@@ -195,8 +200,14 @@ impl Expr {
                 then_branch.walk(visit);
                 else_branch.walk(visit);
             }
-            ExprKind::Call { args: elements, .. } | ExprKind::Tuple(elements) => {
+            ExprKind::Call { args: elements, .. }
+            | ExprKind::Tuple(elements)
+            | ExprKind::Array(elements) => {
                 elements.iter().for_each(|element| element.walk(visit));
+            }
+            ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
+                a.walk(visit);
+                b.walk(visit);
             }
             ExprKind::Bool(_)
             | ExprKind::Int(_)
@@ -239,6 +250,18 @@ pub enum ExprKind {
     },
     /// `(a, b)`: at least two elements.
     Tuple(Vec<Expr>),
+    /// `a[i]`.
+    Index {
+        array: Box<Expr>,
+        index: Box<Expr>,
+    },
+    /// `[a, b, c]`.
+    Array(Vec<Expr>),
+    /// `x^n`: an array of `n` copies of `x`.
+    Repeat {
+        value: Box<Expr>,
+        count: Box<Expr>,
+    },
     /// Stands in for an expression that could not be parsed. A diagnostic has
     /// already been reported for it.
     Error,
