@@ -1,0 +1,42 @@
+-- A robot on a grid of 3 by 3 cells. A command turns it to the right, moves
+-- it one cell ahead, or both; it does not move out of the grid.
+type direction = enum { north, east, south, west };
+type position = struct { x, y: int };
+type command = struct { turn: bool; move: bool };
+
+function right(d: direction) returns (r: direction);
+let
+  r = if d = north then east
+      else if d = east then south
+      else if d = south then west
+      else north;
+tel
+
+function ahead(p: position; d: direction) returns (q: position);
+let
+  q = if d = north then position { x = p.x; y = p.y + 1 }
+      else if d = east then position { x = p.x + 1; y = p.y }
+      else if d = south then position { x = p.x; y = p.y - 1 }
+      else position { x = p.x - 1; y = p.y };
+tel
+
+function inside(p: position) returns (ok: bool);
+let
+  ok = 0 <= p.x and p.x <= 2 and 0 <= p.y and p.y <= 2;
+tel
+
+node robot(c: command) returns (p: position; facing: direction; blocked: bool);
+var
+  was: position;
+  next: position;
+let
+  was = position { x = 0; y = 0 } -> pre p;
+  facing = if c.turn then right(north -> pre facing) else (north -> pre facing);
+  next = ahead(was, facing);
+  blocked = c.move and not inside(next);
+  p = if c.move and not blocked then next else was;
+
+  check "the robot stays on the grid" inside(p);
+  check "it moves one cell ahead or not at all" p = was or p = ahead(was, facing);
+  check "it stops only at the edge" blocked => not inside(ahead(p, facing));
+tel

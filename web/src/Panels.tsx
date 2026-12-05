@@ -372,13 +372,13 @@ export function SimulationPanel({
           ...info.inputs.map((input) => ({
             name: input.name,
             type: input.type,
-            variants: input.variants,
+            shape: input.shape,
             role: "input" as const,
           })),
           ...info.outputs.map((output) => ({
             name: output.name,
             type: output.type,
-            variants: output.variants,
+            shape: output.shape,
             role: "output" as const,
           })),
         ],

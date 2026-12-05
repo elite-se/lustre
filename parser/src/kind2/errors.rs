@@ -233,6 +233,24 @@ fn syntax_error(
     };
     let expected = describe_expected(expected_names);
 
+    // `1.`: Kind 2 wants a digit after the point. The lexer reads a number
+    // and a `.` that starts a field.
+    let before = source[..found_span.start].trim_end();
+    if let Some(number) = before.strip_suffix('.')
+        && number.ends_with(|c: char| c.is_ascii_digit())
+        && expected == "an identifier"
+    {
+        let point = Span::new(before.len() - 1, before.len());
+        let after_point = Span::new(before.len(), before.len());
+        return Diagnostic::error(
+            codes::SYNTAX_ERROR,
+            "a real number needs a digit after the point",
+            point,
+        )
+        .label("nothing follows the point")
+        .suggest("add a zero", after_point, "0");
+    }
+
     match kind {
         Kind::Missing => {
             let Some(insert_at) = tokens.last_before(found_span.start) else {
@@ -274,6 +292,11 @@ fn syntax_error(
                 return diagnostic
                     .note("an enumeration can only be the definition of a named type")
                     .help("declare it with `type name = enum { ... };`, and write `name` here");
+            }
+            if ["struct", "{"].contains(&found_span.text(source)) && expected == "a type" {
+                return diagnostic
+                    .note("a record type can only be the definition of a named type")
+                    .help("declare it with `type name = struct { ... };`, and write `name` here");
             }
             match misspelled_keyword(found_span.text(source), expected_names) {
                 Some(keyword) => diagnostic.suggest(
@@ -351,8 +374,9 @@ const GROUPS: &[Group] = &[
             "'('", "'-'", "'pre'", "'int'", "'real'", "'not'", "'if'", "BOOL", "IDENT", "REAL",
             "INT",
         ],
-        // A conversion to a machine integer, `int8 e`; an array, `[a, b]`.
-        optional: &["MACHINE_TYPE", "'['"],
+        // A conversion to a machine integer, `int8 e`; an array, `[a, b]`;
+        // a record without its type's name, which is reported.
+        optional: &["MACHINE_TYPE", "'['", "'{'"],
     },
     Group {
         description: "a type",
@@ -392,7 +416,7 @@ pub(super) fn is_weak_resume_point(display_name: &str) -> bool {
 
 /// Operators that the grammar accepts only to report them (see `lower.rs`).
 /// They must never be offered as something the parser expected.
-const FOREIGN: &[&str] = &["'=='", "'!='", "'!'", "'&&'", "'||'", "':='"];
+const FOREIGN: &[&str] = &["'=='", "'!='", "'!'", "'&&'", "'||'", "':='", "'with'"];
 
 /// Words a set of expected tokens: "`;`", "`,` or `:`", "one of `)`, `;`, or
 /// an operator".

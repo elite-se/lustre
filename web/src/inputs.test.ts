@@ -6,10 +6,10 @@ import { editKey, inputRows, signals, toCsv } from "./inputs";
 const node: NodeInfo = {
   name: "n",
   inputs: [
-    { name: "b", type: "bool", constant: false },
-    { name: "i", type: "int", constant: false },
-    { name: "r", type: "real", constant: false },
-    { name: "k", type: "int", constant: true },
+    { name: "b", type: "bool", shape: { kind: "bool" }, constant: false },
+    { name: "i", type: "int", shape: { kind: "int" }, constant: false },
+    { name: "r", type: "real", shape: { kind: "real" }, constant: false },
+    { name: "k", type: "int", shape: { kind: "int" }, constant: true },
   ],
   outputs: [],
 };
@@ -33,7 +33,9 @@ test("a generated value of an enumeration is one of its values", () => {
   const colors = ["red", "amber", "green"];
   const lamp: NodeInfo = {
     name: "lamp",
-    inputs: [{ name: "c", type: "color", variants: colors, constant: false }],
+    inputs: [
+      { name: "c", type: "color", shape: { kind: "enum", variants: colors }, constant: false },
+    ],
     outputs: [],
   };
   const values = inputRows(lamp, 40, 0, {}).map((row) => row[0]);
@@ -46,8 +48,18 @@ test("a generated machine integer is in the range of its type", () => {
   const bytes: NodeInfo = {
     name: "bytes",
     inputs: [
-      { name: "s", type: "int8", constant: false },
-      { name: "u", type: "uint16", constant: false },
+      {
+        name: "s",
+        type: "int8",
+        shape: { kind: "machine", signed: true, bits: 8 },
+        constant: false,
+      },
+      {
+        name: "u",
+        type: "uint16",
+        shape: { kind: "machine", signed: false, bits: 16 },
+        constant: false,
+      },
     ],
     outputs: [],
   };
@@ -62,9 +74,19 @@ test("a generated array has the size of its type, or of the constant input it na
   const slide: NodeInfo = {
     name: "slide",
     inputs: [
-      { name: "n", type: "int", constant: true },
-      { name: "fixed", type: "bool^2", constant: false },
-      { name: "window", type: "int^n", constant: false },
+      { name: "n", type: "int", shape: { kind: "int" }, constant: true },
+      {
+        name: "fixed",
+        type: "bool^2",
+        shape: { kind: "array", element: { kind: "bool" }, size: "2" },
+        constant: false,
+      },
+      {
+        name: "window",
+        type: "int^n",
+        shape: { kind: "array", element: { kind: "int" }, size: "n" },
+        constant: false,
+      },
     ],
     outputs: [],
   };
@@ -72,6 +94,40 @@ test("a generated array has the size of its type, or of the constant input it na
     expect(String(fixed)).toMatch(/^\[(true|false), (true|false)\]$/);
     expect(String(window).split(",")).toHaveLength(Number(n));
   }
+});
+
+test("a generated record has every field, with values of its type", () => {
+  const robot: NodeInfo = {
+    name: "robot",
+    inputs: [
+      {
+        name: "c",
+        type: "command",
+        shape: {
+          kind: "record",
+          fields: [
+            { name: "turn", shape: { kind: "bool" } },
+            { name: "to", shape: { kind: "enum", variants: ["north", "south"] } },
+            { name: "steps", shape: { kind: "array", element: { kind: "int" }, size: "2" } },
+          ],
+        },
+        constant: false,
+      },
+    ],
+    outputs: [],
+  };
+  for (const [c] of inputRows(robot, 10, 0, {})) {
+    expect(c).toMatch(/^\{turn = (true|false); to = (north|south); steps = \[-?\d+, -?\d+\]\}$/);
+  }
+});
+
+test("an input of an abstract type gets no generated value", () => {
+  const opaque: NodeInfo = {
+    name: "opaque",
+    inputs: [{ name: "h", type: "handle", shape: { kind: "other" }, constant: false }],
+    outputs: [],
+  };
+  expect(inputRows(opaque, 2, 0, {})).toEqual([[""], [""]]);
 });
 
 test("a constant input has one value in every step", () => {
@@ -97,8 +153,8 @@ test("signals turn a trace into one series per variable", () => {
   expect(
     signals({
       columns: [
-        { name: "tick", type: "bool", role: "input" },
-        { name: "n", type: "int", role: "output" },
+        { name: "tick", type: "bool", shape: { kind: "bool" }, role: "input" },
+        { name: "n", type: "int", shape: { kind: "int" }, role: "output" },
       ],
       steps: [
         [true, "0"],
@@ -106,7 +162,7 @@ test("signals turn a trace into one series per variable", () => {
       ],
     }),
   ).toEqual([
-    { name: "tick", type: "bool", role: "input", values: [true, false] },
-    { name: "n", type: "int", role: "output", values: ["0", null] },
+    { name: "tick", type: "bool", shape: { kind: "bool" }, role: "input", values: [true, false] },
+    { name: "n", type: "int", shape: { kind: "int" }, role: "output", values: ["0", null] },
   ]);
 });

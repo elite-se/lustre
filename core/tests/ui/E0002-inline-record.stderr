@@ -1,0 +1,8 @@
+error[E0002]: expected a type, found `struct`
+ --> E0002-inline-record.lus:1:11
+  |
+1 | node n(p: struct { x: int }) returns (i: int);
+  |           ^^^^^^ expected a type
+  |
+  = note: a record type can only be the definition of a named type
+  = help: declare it with `type name = struct { ... };`, and write `name` here

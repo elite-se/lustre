@@ -22,6 +22,8 @@ pub enum Value {
     Machine(MachineType, BigInt),
     /// The elements of an array, from index 0.
     Array(Vec<Value>),
+    /// The fields of a record, in declaration order.
+    Record(Vec<(String, Value)>),
     Tuple(Vec<Value>),
     /// No value: `pre` in the first step, or anything computed from it.
     Nil,
@@ -40,6 +42,13 @@ impl Value {
             | (Value::Real(_), Type::Real) => true,
             (Value::Enum(name), Type::Enum(ty)) => ty.variants.contains(name),
             (Value::Machine(machine, _), Type::Machine(ty)) => machine == ty,
+            (Value::Record(values), Type::Record(record)) => {
+                values.len() == record.fields.len()
+                    && values
+                        .iter()
+                        .zip(&record.fields)
+                        .all(|((name, value), (field, ty))| name == field && value.fits(ty))
+            }
             (Value::Array(values), Type::Array(element, size)) => {
                 let length = match size {
                     Size::Known(size) => usize::try_from(*size).ok() == Some(values.len()),
@@ -104,6 +113,39 @@ impl Value {
                 }
                 Ok(Value::Array(values))
             }
+            Type::Record(record) => {
+                let inner = text
+                    .strip_prefix('{')
+                    .and_then(|rest| rest.strip_suffix('}'))
+                    .ok_or_else(|| {
+                        format!("{}; a record is written `{{x = 1; y = true}}`", invalid())
+                    })?;
+                let mut given: Vec<(String, Value)> = Vec::new();
+                for part in split_top_level_by(inner, ';') {
+                    if part.is_empty() {
+                        continue;
+                    }
+                    let (name, value) = part
+                        .split_once('=')
+                        .ok_or_else(|| format!("{}: `{part}` is not `field = value`", invalid()))?;
+                    let name = name.trim();
+                    let ty = record
+                        .field(name)
+                        .ok_or_else(|| format!("{}: `{ty}` has no field `{name}`", invalid()))?;
+                    given.push((name.to_owned(), Value::parse(value, ty)?));
+                }
+                // In declaration order, every field once.
+                let mut fields = Vec::new();
+                for (field, _) in &record.fields {
+                    let value = given
+                        .iter()
+                        .find(|(name, _)| name == field)
+                        .map(|(_, value)| value.clone())
+                        .ok_or_else(|| format!("{}: no value for field `{field}`", invalid()))?;
+                    fields.push((field.clone(), value));
+                }
+                Ok(Value::Record(fields))
+            }
             Type::Machine(machine) => {
                 let value: BigInt = text.parse().map_err(|_| invalid())?;
                 let (low, high) = range(*machine);
@@ -131,16 +173,21 @@ impl Value {
     }
 }
 
-/// `text` cut at its commas, except those inside brackets: `1, [2, 3]` is
-/// `1` and `[2, 3]`.
+/// `text` cut at its commas, except those inside brackets and braces:
+/// `1, [2, 3]` is `1` and `[2, 3]`.
 pub(crate) fn split_top_level(text: &str) -> Vec<String> {
+    split_top_level_by(text, ',')
+}
+
+/// `text` cut at `separator` outside brackets and braces.
+pub(crate) fn split_top_level_by(text: &str, separator: char) -> Vec<String> {
     let mut parts = vec![String::new()];
     let mut depth = 0usize;
     for c in text.chars() {
         match c {
-            '[' => depth += 1,
-            ']' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
+            '[' | '{' => depth += 1,
+            ']' | '}' => depth = depth.saturating_sub(1),
+            c if c == separator && depth == 0 => {
                 parts.push(String::new());
                 continue;
             }
@@ -227,6 +274,16 @@ impl fmt::Display for Value {
             Value::Real(value) => f.write_str(&format_real(value)),
             Value::Enum(name) => f.write_str(name),
             Value::Machine(_, value) => write!(f, "{value}"),
+            Value::Record(fields) => {
+                f.write_str("{")?;
+                for (index, (name, value)) in fields.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str("; ")?;
+                    }
+                    write!(f, "{name} = {value}")?;
+                }
+                f.write_str("}")
+            }
             Value::Array(elements) => {
                 f.write_str("[")?;
                 for (index, element) in elements.iter().enumerate() {

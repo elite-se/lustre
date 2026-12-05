@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
 
-use crate::smt::{Sort, Term, variant_symbol};
+use crate::smt::{Sort, Term, field_symbol, record_symbol, variant_symbol};
 use crate::types::{Enum, MachineType, Size, Type};
 use crate::value::parse_real;
 use crate::{Analysis, Span};
@@ -229,6 +229,43 @@ impl<'a> System<'a> {
         enums
     }
 
+    /// The record types of the program, each after the records its fields
+    /// use: each is a solver datatype.
+    pub(crate) fn records(&self) -> Vec<(String, Vec<(String, Sort)>)> {
+        fn visit(ty: &Type, done: &mut Vec<String>, out: &mut Vec<(String, Vec<(String, Sort)>)>) {
+            match ty {
+                Type::Array(element, _) => visit(element, done, out),
+                Type::Tuple(elements) => elements.iter().for_each(|ty| visit(ty, done, out)),
+                Type::Record(record) if !done.contains(&record.name) => {
+                    done.push(record.name.clone());
+                    for (_, field) in &record.fields {
+                        visit(field, done, out);
+                    }
+                    let fields = record
+                        .fields
+                        .iter()
+                        .filter_map(|(name, ty)| Some((name.clone(), sort_of(ty)?)))
+                        .collect();
+                    out.push((record.name.clone(), fields));
+                }
+                _ => {}
+            }
+        }
+        let symbols = &self.analysis.symbols;
+        let mut done = Vec::new();
+        let mut records = Vec::new();
+        let types = symbols
+            .variables
+            .values()
+            .flat_map(|variables| variables.values())
+            .chain(symbols.constants.values())
+            .chain(symbols.expressions.values());
+        for ty in types {
+            visit(ty, &mut done, &mut records);
+        }
+        records
+    }
+
     /// The global constants without a value: one solver constant each, the
     /// same at every position.
     pub(crate) fn free_constants(&self) -> Vec<(String, String, Sort)> {
@@ -376,6 +413,7 @@ pub(crate) fn sort_of(ty: &Type) -> Option<Sort> {
         Type::Enum(enumeration) => Sort::Enum(enumeration.name.clone()),
         Type::Machine(machine) => Sort::BitVec(*machine),
         Type::Array(element, _) => Sort::Array(Box::new(sort_of(element)?)),
+        Type::Record(record) => Sort::Record(record.name.clone()),
         Type::Tuple(_) | Type::Error => return None,
     })
 }
@@ -613,6 +651,18 @@ impl<'a> Unrolling<'a> {
         k: usize,
     ) -> Result<Term, String> {
         const MOST: i64 = 64;
+        if let Type::Record(record) = ty {
+            let mut equal = Vec::new();
+            for (field, field_type) in &record.fields {
+                let accessor = field_symbol(&record.name, field);
+                let (x, y) = (
+                    Term::Call(accessor.clone(), vec![a.clone()]),
+                    Term::Call(accessor, vec![b.clone()]),
+                );
+                equal.push(self.equal(index, field_type, x, y, k)?);
+            }
+            return Ok(Term::and(equal));
+        }
         let Type::Array(element, size) = ty else {
             return Ok(a.eq(b));
         };
@@ -749,6 +799,34 @@ impl<'a> Unrolling<'a> {
                     array = Term::App("store", vec![array, Term::Int(BigInt::from(at)), value]);
                 }
                 one(array)
+            }
+            ExprKind::Field { record, field } => {
+                let Some(Type::Record(declared)) =
+                    system.analysis.symbols.expressions.get(&record.span)
+                else {
+                    return Err("a field of something not a record".to_owned());
+                };
+                let value = self.term(index, record, k)?.remove(0);
+                one(Term::Call(
+                    field_symbol(&declared.name, &field.name),
+                    vec![value],
+                ))
+            }
+            ExprKind::Record { fields, .. } => {
+                let Some(Type::Record(declared)) =
+                    system.analysis.symbols.expressions.get(&expr.span)
+                else {
+                    return Err("a record of no known type".to_owned());
+                };
+                let mut values = Vec::new();
+                for (field, _) in &declared.fields {
+                    let (_, given) = fields
+                        .iter()
+                        .find(|(name, _)| name.name == *field)
+                        .ok_or_else(|| format!("no value for field `{field}`"))?;
+                    values.push(self.term(index, given, k)?.remove(0));
+                }
+                one(Term::Call(record_symbol(&declared.name), values))
             }
             ExprKind::Repeat { value, .. } => {
                 let sort = self.sorts(index, expr)?.remove(0);
@@ -976,6 +1054,15 @@ impl<'a> Unrolling<'a> {
             }
             ExprKind::Repeat { value, .. } => {
                 vec![Sort::Array(Box::new(self.sorts(index, value)?.remove(0)))]
+            }
+            ExprKind::Field { .. } | ExprKind::Record { .. } => {
+                let ty = system
+                    .analysis
+                    .symbols
+                    .expressions
+                    .get(&expr.span)
+                    .ok_or("an expression of no known type")?;
+                vec![sort_of(ty).ok_or("a type the prover cannot handle")?]
             }
             ExprKind::Unary { op, operand, .. } => match op {
                 UnaryOp::Not => vec![Sort::Bool],

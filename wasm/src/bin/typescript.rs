@@ -31,6 +31,8 @@ fn main() {
         DiagnosticReport::decl(&config),
         ValueReport::decl(&config),
         RoleReport::decl(&config),
+        ShapeReport::decl(&config),
+        FieldShape::decl(&config),
         ColumnReport::decl(&config),
         TraceReport::decl(&config),
         PropertyRunReport::decl(&config),

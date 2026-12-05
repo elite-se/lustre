@@ -1,0 +1,7 @@
+type point = struct { x, y: int };
+
+node n(p: point) returns (a: int; b: point);
+let
+  a = p.z;
+  b = point { x = 1; y = 2; w = 3 };
+tel

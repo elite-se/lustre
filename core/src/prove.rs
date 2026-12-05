@@ -19,16 +19,18 @@
 
 use std::collections::BTreeMap;
 
-use crate::encode::{Mode, Position, System, Unrolling, index_paths};
-use crate::smt::Term;
+use crate::encode::{Mode, Position, System, Unrolling};
 use crate::smt::{Satisfiability, Solver, SolverError, SolverSession};
+use crate::smt::{Term, field_symbol};
 use crate::trace::{Column, Role, Trace, simulate};
 use crate::types::Size;
 use crate::types::Type;
 use crate::value::Value;
 use crate::{Analysis, Span};
+use lustre_parser::ast;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProveOptions {
@@ -149,6 +151,10 @@ pub async fn prove<B: SolverSession, S: SolverSession>(
             .await?;
         step.declare_enum(&enumeration.name, &enumeration.variants)
             .await?;
+    }
+    for (record, fields) in system.records() {
+        base.declare_record(&record, &fields).await?;
+        step.declare_record(&record, &fields).await?;
     }
     for (_, solver_name, sort) in system.free_constants() {
         base.declare(&solver_name, &sort).await?;
@@ -286,64 +292,130 @@ async fn declare_pending<S: SolverSession>(
     Ok(())
 }
 
-/// The elements of `array`, of type `ty`, in the last model: the sizes first,
-/// then every element at once.
-async fn array_value<'a, S: SolverSession>(
+/// The value of `term`, an array or a record of type `ty`, in the last model:
+/// the sizes of the arrays first, then every scalar inside at once.
+async fn structured_value<'a, S: SolverSession>(
     solver: &mut Solver<S>,
     system: &'a System<'a>,
-    array: Term,
+    term: Term,
     ty: &'a Type,
     step: usize,
 ) -> Result<Value, ProveError> {
     const MOST: usize = 10_000;
+    // The sizes that depend on an input, by their text.
+    let mut symbolic: Vec<(&'a str, &'a ast::Expr)> = Vec::new();
+    collect_sizes(ty, &mut symbolic);
     let mut unrolling = Unrolling::new(system, Mode::Initial);
     let mut size_terms = Vec::new();
-    let mut element = ty;
-    while let Type::Array(inner, size) = element {
-        size_terms.push(match size {
-            Size::Known(size) => Term::Int(BigInt::from(*size)),
-            Size::Symbolic(_, expr) => unrolling.term(0, expr, step)?.remove(0),
-        });
-        element = inner;
+    for (_, expr) in &symbolic {
+        size_terms.push(unrolling.term(0, expr, step)?.remove(0));
     }
-    let sizes: Vec<usize> = solver
-        .evaluate(&size_terms)
-        .await?
-        .into_iter()
-        .map(|size| match size {
-            Value::Int(size) => size.to_usize().unwrap_or(0),
-            _ => 0,
+    let values = solver.evaluate(&size_terms).await?;
+    let sizes: HashMap<&str, usize> = symbolic
+        .iter()
+        .zip(values)
+        .map(|((text, _), value)| match value {
+            Value::Int(size) => (*text, size.to_usize().unwrap_or(0)),
+            _ => (*text, 0),
         })
         .collect();
-    if sizes
-        .iter()
-        .try_fold(1usize, |all, size| all.checked_mul(*size))
-        .is_none_or(|count| count > MOST)
-    {
+
+    let mut leaves = Vec::new();
+    let shape = plan(term, ty, &sizes, &mut leaves);
+    if leaves.len() > MOST {
         return Ok(Value::Nil);
     }
-    let paths = index_paths(&sizes);
-    let leaves: Vec<Term> = paths
-        .iter()
-        .map(|path| {
-            path.iter().fold(array.clone(), |array, at| {
-                Term::App("select", vec![array, Term::Int(BigInt::from(*at))])
-            })
-        })
-        .collect();
-    let mut values = solver.evaluate(&leaves).await?.into_iter();
-    Ok(assemble(&sizes, &mut || {
-        values
-            .next()
-            .map_or(Value::Nil, |value| value.as_type(element))
-    }))
+    let terms: Vec<Term> = leaves.iter().map(|(term, _)| term.clone()).collect();
+    let mut values = solver
+        .evaluate(&terms)
+        .await?
+        .into_iter()
+        .zip(leaves.iter().map(|(_, ty)| *ty))
+        .map(|(value, ty)| value.as_type(ty));
+    Ok(assemble(&shape, &mut values))
 }
 
-/// An array of the given sizes, filled in order from `next`.
-fn assemble(sizes: &[usize], next: &mut dyn FnMut() -> Value) -> Value {
-    match sizes.split_first() {
-        None => next(),
-        Some((size, rest)) => Value::Array((0..*size).map(|_| assemble(rest, next)).collect()),
+/// What a value is made of: scalars, arrays and records.
+enum Shape {
+    Scalar,
+    Array(Vec<Shape>),
+    Record(Vec<(String, Shape)>),
+}
+
+fn collect_sizes<'a>(ty: &'a Type, out: &mut Vec<(&'a str, &'a ast::Expr)>) {
+    match ty {
+        Type::Array(element, size) => {
+            if let Size::Symbolic(text, expr) = size
+                && !out.iter().any(|(known, _)| known == text)
+            {
+                out.push((text, expr));
+            }
+            collect_sizes(element, out);
+        }
+        Type::Record(record) => record
+            .fields
+            .iter()
+            .for_each(|(_, field)| collect_sizes(field, out)),
+        _ => {}
+    }
+}
+
+/// The shape of `term` of type `ty`, with its scalars in `leaves`, in order.
+fn plan<'a>(
+    term: Term,
+    ty: &'a Type,
+    sizes: &HashMap<&str, usize>,
+    leaves: &mut Vec<(Term, &'a Type)>,
+) -> Shape {
+    match ty {
+        Type::Array(element, size) => {
+            let count = match size {
+                Size::Known(size) => usize::try_from(*size).unwrap_or(0),
+                Size::Symbolic(text, _) => sizes.get(text.as_str()).copied().unwrap_or(0),
+            };
+            Shape::Array(
+                (0..count)
+                    .map(|at| {
+                        let element_term =
+                            Term::App("select", vec![term.clone(), Term::Int(BigInt::from(at))]);
+                        plan(element_term, element, sizes, leaves)
+                    })
+                    .collect(),
+            )
+        }
+        Type::Record(record) => Shape::Record(
+            record
+                .fields
+                .iter()
+                .map(|(field, field_type)| {
+                    let accessor = field_symbol(&record.name, field);
+                    let field_term = Term::Call(accessor, vec![term.clone()]);
+                    (field.clone(), plan(field_term, field_type, sizes, leaves))
+                })
+                .collect(),
+        ),
+        _ => {
+            leaves.push((term, ty));
+            Shape::Scalar
+        }
+    }
+}
+
+fn assemble(shape: &Shape, values: &mut dyn Iterator<Item = Value>) -> Value {
+    match shape {
+        Shape::Scalar => values.next().unwrap_or(Value::Nil),
+        Shape::Array(elements) => Value::Array(
+            elements
+                .iter()
+                .map(|element| assemble(element, values))
+                .collect(),
+        ),
+        Shape::Record(fields) => Value::Record(
+            fields
+                .iter()
+                .map(|(name, field)| (name.clone(), assemble(field, values)))
+                .collect(),
+        ),
     }
 }
 
@@ -402,13 +474,13 @@ async fn counterexample<S: SolverSession>(
             .zip(&trace.columns)
             .map(|(value, column)| value.as_type(&column.ty))
             .collect();
-        // An array comes back as a solver's array; its elements are read
-        // one by one.
+        // An array or a record comes back in the solver's terms; its
+        // scalars are read one by one.
         for (at, column) in trace.columns.iter().enumerate() {
             let ty = types.and_then(|types| types.get(&column.name));
-            if let Some(ty @ Type::Array(..)) = ty {
-                let array = Term::var(names[at].clone());
-                row[at] = array_value(solver, system, array, ty, step).await?;
+            if let Some(ty @ (Type::Array(..) | Type::Record(_))) = ty {
+                let term = Term::var(names[at].clone());
+                row[at] = structured_value(solver, system, term, ty, step).await?;
             }
         }
         trace.steps.push(row);

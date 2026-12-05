@@ -7,11 +7,11 @@
 //! An expression with an error gets the type [`Type::Error`], which is
 //! compatible with everything. One mistake is therefore reported once.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
 
-use crate::types::{Enum, Size, Type};
+use crate::types::{Enum, Record, Size, Type};
 use crate::{Diagnostic, Span, codes};
 
 /// What later stages need to know about a node, beyond its syntax.
@@ -56,6 +56,8 @@ pub(crate) fn check(program: &ast::Program, source: &str, out: &mut Vec<Diagnost
         source,
         constant_values: BTreeMap::new(),
         expressions: HashMap::new(),
+        resolving: Vec::new(),
+        cyclic: BTreeSet::new(),
         types: BTreeMap::new(),
         constants: BTreeMap::new(),
         variants: BTreeMap::new(),
@@ -141,6 +143,10 @@ struct Checker<'a> {
     constant_values: BTreeMap<String, ast::Expr>,
     /// The type of every expression checked so far, by its place.
     expressions: HashMap<Span, Type>,
+    /// The record types being resolved, to stop at one that contains itself.
+    resolving: Vec<String>,
+    /// The record types on a cycle that is reported already.
+    cyclic: BTreeSet<String>,
     types: BTreeMap<String, TypeDef>,
     constants: BTreeMap<String, Constant>,
     variants: BTreeMap<String, Variant>,
@@ -174,6 +180,7 @@ impl Checker<'_> {
                         self.already_declared("type", &ty.name, first.span);
                     } else {
                         self.declare_variants(ty);
+                        self.check_fields(ty);
                         self.types.insert(
                             ty.name.name.clone(),
                             TypeDef {
@@ -185,6 +192,24 @@ impl Checker<'_> {
                 }
                 ast::Declaration::Const(_) | ast::Declaration::Node(_) => {}
             }
+        }
+        // Every record type, used or not, must not contain itself.
+        let records: Vec<(String, Span)> = self
+            .types
+            .iter()
+            .filter(|(_, def)| {
+                matches!(
+                    def.definition,
+                    Some(ast::Type {
+                        kind: ast::TypeKind::Record(_),
+                        ..
+                    })
+                )
+            })
+            .map(|(name, def)| (name.clone(), def.span))
+            .collect();
+        for (name, span) in records {
+            self.record(&name, span);
         }
 
         // Constants and signatures need the types, so they come second.
@@ -226,6 +251,25 @@ impl Checker<'_> {
                 span: node.name.span,
             };
             self.nodes.insert(node.name.name.clone(), signature);
+        }
+    }
+
+    /// The fields of a record have different names.
+    fn check_fields(&mut self, ty: &ast::TypeDecl) {
+        let Some(ast::Type {
+            kind: ast::TypeKind::Record(fields),
+            ..
+        }) = &ty.definition
+        else {
+            return;
+        };
+        for (at, (field, _)) in fields.iter().enumerate() {
+            if let Some((first, _)) = fields[..at]
+                .iter()
+                .find(|(other, _)| other.name == field.name)
+            {
+                self.already_declared("field", field, first.span);
+            }
         }
     }
 
@@ -291,7 +335,22 @@ impl Checker<'_> {
                     return Type::Array(Box::new(element), self.size_of(&size));
                 }
                 // Only the definition of a named type, handled below.
-                ast::TypeKind::Enum(_) => return Type::Error,
+                ast::TypeKind::Enum(_) | ast::TypeKind::Record(_) => return Type::Error,
+                ast::TypeKind::Named(name)
+                    if matches!(
+                        self.types.get(name),
+                        Some(TypeDef {
+                            definition: Some(ast::Type {
+                                kind: ast::TypeKind::Record(_),
+                                ..
+                            }),
+                            ..
+                        })
+                    ) =>
+                {
+                    let name = name.clone();
+                    return self.record(&name, current.span);
+                }
                 ast::TypeKind::Named(name) => match self.types.get(name) {
                     Some(TypeDef {
                         definition:
@@ -333,6 +392,64 @@ impl Checker<'_> {
             .label("the chain of aliases never reaches a type"),
         );
         Type::Error
+    }
+
+    /// The record type declared as `name`, with its fields resolved.
+    fn record(&mut self, name: &str, used_at: Span) -> Type {
+        if let Some(start) = self
+            .resolving
+            .iter()
+            .position(|resolving| resolving == name)
+        {
+            // One report per cycle, however often its types are used.
+            let cycle = self.resolving[start..].to_vec();
+            if cycle.iter().any(|member| self.cyclic.contains(member)) {
+                return Type::Error;
+            }
+            let diagnostic = if let [_] = cycle.as_slice() {
+                Diagnostic::error(
+                    codes::MISMATCHED_TYPES,
+                    format!("the record `{name}` contains itself"),
+                    used_at,
+                )
+                .label("a value of it would never end")
+            } else {
+                let names: Vec<String> = cycle.iter().map(|name| format!("`{name}`")).collect();
+                let last = cycle.last().map_or("", String::as_str);
+                Diagnostic::error(
+                    codes::MISMATCHED_TYPES,
+                    format!("the records {} contain each other", list(&names)),
+                    used_at,
+                )
+                .label(format!("`{last}` contains `{name}` here"))
+                .note("a value of them would never end")
+            };
+            self.cyclic.extend(cycle);
+            self.out.push(diagnostic);
+            return Type::Error;
+        }
+        let Some(TypeDef {
+            definition:
+                Some(ast::Type {
+                    kind: ast::TypeKind::Record(fields),
+                    ..
+                }),
+            ..
+        }) = self.types.get(name)
+        else {
+            return Type::Error;
+        };
+        let fields = fields.clone();
+        self.resolving.push(name.to_owned());
+        let fields = fields
+            .iter()
+            .map(|(field, ty)| (field.name.clone(), self.resolve(ty)))
+            .collect();
+        self.resolving.pop();
+        Type::Record(Record {
+            name: name.to_owned(),
+            fields,
+        })
     }
 
     /// The size that `expr` gives an array: a number if constants alone
@@ -832,6 +949,155 @@ impl Checker<'_> {
                 }
                 let size = i64::try_from(elements.len()).unwrap_or(i64::MAX);
                 Type::Array(Box::new(first), Size::Known(size))
+            }
+            ExprKind::Field { record, field } => match self.infer(record, scope, context) {
+                Type::Record(declared) => match declared.field(&field.name) {
+                    Some(ty) => ty.clone(),
+                    None => {
+                        let known: Vec<&str> = declared
+                            .fields
+                            .iter()
+                            .map(|(name, _)| name.as_str())
+                            .collect();
+                        let mut diagnostic = Diagnostic::error(
+                            codes::UNKNOWN_NAME,
+                            format!("`{}` has no field `{}`", declared.name, field.name),
+                            field.span,
+                        )
+                        .label("not a field");
+                        if let Some(similar) = closest(&field.name, &known) {
+                            diagnostic = diagnostic.suggest(
+                                "a field with a similar name exists",
+                                field.span,
+                                similar,
+                            );
+                        }
+                        self.out.push(diagnostic.note(format!(
+                            "its fields are {}",
+                            known
+                                .iter()
+                                .map(|name| format!("`{name}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )));
+                        Type::Error
+                    }
+                },
+                Type::Error => Type::Error,
+                other => {
+                    self.out.push(
+                        Diagnostic::error(
+                            codes::MISMATCHED_TYPES,
+                            format!("`{other}` has no fields"),
+                            record.span,
+                        )
+                        .label(format!("`{other}` is not a record")),
+                    );
+                    Type::Error
+                }
+            },
+            ExprKind::Record { name, fields } => {
+                let declared = match self.resolve(&ast::Type {
+                    kind: ast::TypeKind::Named(name.name.clone()),
+                    span: name.span,
+                }) {
+                    Type::Record(declared) => declared,
+                    Type::Error => {
+                        for (_, value) in fields {
+                            self.infer(value, scope, context);
+                        }
+                        return Type::Error;
+                    }
+                    other => {
+                        self.out.push(
+                            Diagnostic::error(
+                                codes::MISMATCHED_TYPES,
+                                format!("`{other}` is not a record type"),
+                                name.span,
+                            )
+                            .label("only a record is built with `{ ... }`"),
+                        );
+                        return Type::Error;
+                    }
+                };
+                let mut given: Vec<&str> = Vec::new();
+                for (field, value) in fields {
+                    let found = self.infer(value, scope, context);
+                    if given.contains(&field.name.as_str()) {
+                        self.out.push(
+                            Diagnostic::error(
+                                codes::ALREADY_DECLARED,
+                                format!("field `{}` is given twice", field.name),
+                                field.span,
+                            )
+                            .label("given again here"),
+                        );
+                        continue;
+                    }
+                    given.push(&field.name);
+                    match declared.field(&field.name) {
+                        Some(expected) => {
+                            if !expected.accepts(&found) {
+                                let reason = format!("field `{}` is `{expected}`", field.name);
+                                self.mismatch(
+                                    &expected.clone(),
+                                    &found,
+                                    value,
+                                    Some((field.span, &reason)),
+                                );
+                            }
+                        }
+                        None => {
+                            // A field that has a value already is no fix.
+                            let known: Vec<&str> = declared
+                                .fields
+                                .iter()
+                                .map(|(name, _)| name.as_str())
+                                .filter(|name| !fields.iter().any(|(other, _)| other.name == *name))
+                                .collect();
+                            let mut diagnostic = Diagnostic::error(
+                                codes::UNKNOWN_NAME,
+                                format!("`{}` has no field `{}`", declared.name, field.name),
+                                field.span,
+                            )
+                            .label("not a field");
+                            if let Some(similar) = closest(&field.name, &known) {
+                                diagnostic = diagnostic.suggest(
+                                    "a field with a similar name exists",
+                                    field.span,
+                                    similar,
+                                );
+                            }
+                            self.out.push(diagnostic);
+                        }
+                    }
+                }
+                let missing: Vec<String> = declared
+                    .fields
+                    .iter()
+                    .filter(|(field, _)| !given.contains(&field.as_str()))
+                    .map(|(field, _)| format!("`{field}`"))
+                    .collect();
+                if !missing.is_empty() {
+                    self.out.push(
+                        Diagnostic::error(
+                            codes::NOT_DEFINED,
+                            format!(
+                                "no value for {} {} of `{}`",
+                                if missing.len() == 1 {
+                                    "field"
+                                } else {
+                                    "fields"
+                                },
+                                missing.join(", "),
+                                declared.name
+                            ),
+                            name.span,
+                        )
+                        .label("every field needs a value"),
+                    );
+                }
+                Type::Record(declared)
             }
             ExprKind::Repeat { value, count } => {
                 let element = self.infer(value, scope, context);
@@ -1503,4 +1769,14 @@ fn edit_distance(a: &str, b: &str) -> usize {
         }
     }
     rows[a.len()][b.len()]
+}
+
+/// `a and b`, `a, b, and c`.
+fn list(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    }
 }

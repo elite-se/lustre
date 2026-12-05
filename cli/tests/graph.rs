@@ -174,3 +174,29 @@ S2 -> S1 [not x]
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// A record in the state is shown field by field, and a record input is
+/// split into its fields in the guards.
+#[test]
+fn records_are_split_into_their_fields() {
+    assert_eq!(
+        graph(&["tests/data/lamp.lus"]),
+        "\
+S1: s.light = off, s.presses = false
+S2: s.light = bright, s.presses = true
+S3: s.light = dim, s.presses = true
+S4: s.light = off, s.presses = true
+start -> S1
+S1 -> S1 [not c.press]
+S1 -> S2 [c.press and c.level >= 6]
+S1 -> S3 [c.press and c.level <= 5]
+S2 -> S2 [not c.press]
+S2 -> S4 [c.press]
+S3 -> S3 [not c.press]
+S3 -> S4 [c.press]
+S4 -> S2 [c.press and c.level >= 6]
+S4 -> S3 [c.press and c.level <= 5]
+S4 -> S4 [not c.press]
+"
+    );
+}

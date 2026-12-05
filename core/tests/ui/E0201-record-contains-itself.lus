@@ -1,0 +1,8 @@
+type list = struct { head: int; tail: list };
+type a = struct { b: b };
+type b = struct { a: a };
+
+node n(l: list) returns (i: int);
+let
+  i = l.head;
+tel

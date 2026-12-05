@@ -16,6 +16,8 @@ pub enum Type {
     Machine(MachineType),
     /// `T^n`: `n` elements of type `T`, indexed from 0.
     Array(Box<Type>, Size),
+    /// `type point = struct { x, y: int };`.
+    Record(Record),
     /// What a call to a node with several outputs yields.
     Tuple(Vec<Type>),
     /// The type of an expression that already has an error. It is compatible
@@ -58,6 +60,24 @@ impl fmt::Display for Size {
     }
 }
 
+/// A record type. Two records are the same type only if they have the same
+/// name, as in Kind 2.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+    pub name: String,
+    /// The fields, in declaration order.
+    pub fields: Vec<(String, Type)>,
+}
+
+impl Record {
+    pub fn field(&self, name: &str) -> Option<&Type> {
+        self.fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, ty)| ty)
+    }
+}
+
 /// An enumeration type. Two enumerations are the same type only if they have
 /// the same name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,7 +116,9 @@ impl fmt::Display for Type {
             Type::Bool => f.write_str("bool"),
             Type::Int => f.write_str("int"),
             Type::Real => f.write_str("real"),
-            Type::Abstract(name) | Type::Enum(Enum { name, .. }) => f.write_str(name),
+            Type::Abstract(name)
+            | Type::Enum(Enum { name, .. })
+            | Type::Record(Record { name, .. }) => f.write_str(name),
             Type::Machine(machine) => write!(f, "{machine}"),
             Type::Array(element, size) => write!(f, "{element}^{size}"),
             Type::Tuple(elements) => {

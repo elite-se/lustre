@@ -1,0 +1,11 @@
+type point = struct { x, y: int };
+type size = struct { x, y: int };
+type flag = enum { up, down };
+
+node n(p: point; s: size; i: int) returns (a: bool; b: int; c: point; d: int);
+let
+  a = p = s;
+  b = i.x;
+  c = flag { x = 1 };
+  d = p.y + true;
+tel

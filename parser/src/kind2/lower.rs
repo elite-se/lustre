@@ -175,13 +175,28 @@ impl Lowerer<'_> {
 
     fn types(&mut self, ctx: &TypeDefContextAll<'_>) -> Vec<ast::TypeDecl> {
         let span = ctx_span(ctx);
-        let definition = match (ctx.typeName(), ctx.enumType()) {
-            (Some(ty), _) => type_name(&ty),
-            (None, Some(enumeration)) => Some(ast::Type {
+        let definition = match (ctx.typeName(), ctx.enumType(), ctx.recordType()) {
+            (Some(ty), _, _) => type_name(&ty),
+            (None, Some(enumeration), _) => Some(ast::Type {
                 kind: ast::TypeKind::Enum(idents(&enumeration.IDENT_all())),
                 span: ctx_span(&*enumeration),
             }),
-            (None, None) => None,
+            (None, None, Some(record)) => {
+                let mut fields = Vec::new();
+                for group in record.fieldGroup_all() {
+                    let Some(ty) = group.typeName().and_then(|ty| type_name(&ty)) else {
+                        continue;
+                    };
+                    for name in idents(&group.IDENT_all()) {
+                        fields.push((name, ty.clone()));
+                    }
+                }
+                Some(ast::Type {
+                    kind: ast::TypeKind::Record(fields),
+                    span: ctx_span(&*record),
+                })
+            }
+            (None, None, None) => None,
         };
         let names = idents(&ctx.IDENT_all());
         // Each type would declare the same values again.
@@ -391,6 +406,56 @@ impl Lowerer<'_> {
                 value: Box::new(self.operand(repeat.expr(0), span)),
                 count: Box::new(self.operand(repeat.expr(1), span)),
             },
+            ExprContextAll::UpdateContext(update) => {
+                let keyword = update.keyword.as_deref().map_or(span, token_span);
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        codes::SYNTAX_ERROR,
+                        "a value cannot be updated with `with`",
+                        keyword,
+                    )
+                    .label("Kind 2 reserves `with` but does not support updates")
+                    .help(
+                        "write the whole value: a record as `point { x = e; y = r.y }`, \
+                         an array as `[e, a[1], a[2]]`",
+                    ),
+                );
+                ExprKind::Error
+            }
+            ExprContextAll::FieldContext(field) => match field.field.as_deref().and_then(ident) {
+                Some(name) => ExprKind::Field {
+                    record: Box::new(self.operand(field.expr(), span)),
+                    field: name,
+                },
+                None => ExprKind::Error,
+            },
+            ExprContextAll::RecordContext(record) => match record.kind.as_deref().and_then(ident) {
+                None if record.kind.is_none() => {
+                    let brace = span.start;
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            codes::SYNTAX_ERROR,
+                            "a record value needs the name of its type",
+                            Span::new(brace, brace + 1),
+                        )
+                        .label("the name of the record type goes before `{`")
+                        .help("write `name { x = e; y = e }`, as in Kind 2"),
+                    );
+                    ExprKind::Error
+                }
+                Some(name) => ExprKind::Record {
+                    name,
+                    fields: record
+                        .fieldValue_all()
+                        .iter()
+                        .filter_map(|field| {
+                            let name = field.IDENT().and_then(|name| ident(&*name.symbol))?;
+                            Some((name, self.operand(field.expr(), span)))
+                        })
+                        .collect(),
+                },
+                None => ExprKind::Error,
+            },
             ExprContextAll::IteContext(ite) => ExprKind::If {
                 condition: Box::new(self.operand(ite.expr(0), span)),
                 then_branch: Box::new(self.operand(ite.expr(1), span)),
@@ -560,8 +625,11 @@ fn expr_span(ctx: &ExprContextAll<'_>) -> Span {
         ExprContextAll::UnaryContext(c) => ctx_span(c),
         ExprContextAll::IteContext(c) => ctx_span(c),
         ExprContextAll::IndexContext(c) => ctx_span(c),
+        ExprContextAll::FieldContext(c) => ctx_span(c),
+        ExprContextAll::RecordContext(c) => ctx_span(c),
         ExprContextAll::ArrayContext(c) => ctx_span(c),
         ExprContextAll::RepeatContext(c) => ctx_span(c),
+        ExprContextAll::UpdateContext(c) => ctx_span(c),
         ExprContextAll::LiteralContext(c) => ctx_span(c),
         ExprContextAll::Error(c) => ctx_span(c),
     }

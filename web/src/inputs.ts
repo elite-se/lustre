@@ -1,4 +1,4 @@
-import type { NodeInfo, Param, Trace } from "./engine";
+import type { NodeInfo, Param, ShapeReport, Trace } from "./engine";
 
 /** An input value as the user sees and edits it: a boolean, or number text. */
 export type Cell = boolean | string;
@@ -28,9 +28,7 @@ export function inputRows(
 ): Cell[][] {
   // A constant input that sizes an array, `int^n`, is a small positive number.
   const sizes = new Set(
-    [...node.inputs, ...node.outputs].flatMap((param) =>
-      [...param.type.matchAll(/\^(\w+)/g)].map((match) => match[1]),
-    ),
+    [...node.inputs, ...node.outputs].flatMap((param) => sizeNames(param.shape)),
   );
   return Array.from({ length: steps }, (_, step) => {
     const row: Cell[] = [];
@@ -48,11 +46,12 @@ export function inputRows(
         return index >= 0 && index < row.length ? Number(row[index]) : NaN;
       };
       const seed = `${node.name}/${input.name}/${generation}/${at}`;
-      if (input.constant && input.type === "int" && sizes.has(input.name)) {
+      if (input.constant && input.shape.kind === "int" && sizes.has(input.name)) {
         row.push(String(1 + Math.floor(uniform(seed) * 8)));
         return;
       }
-      row.push(generated(input, seed, sizeOf));
+      const value = generated(input.shape, seed, sizeOf);
+      row.push(value === undefined ? "" : value);
     });
     return row;
   });
@@ -76,36 +75,68 @@ export function signals(trace: Trace): Signal[] {
 export interface Signal {
   name: string;
   type: string;
-  variants?: string[];
+  shape: ShapeReport;
   role: "input" | "output" | "local";
   values: (boolean | string | null)[];
 }
 
+/** The names of the constant inputs that give the size of an array in `shape`. */
+function sizeNames(shape: ShapeReport): string[] {
+  switch (shape.kind) {
+    case "array":
+      return [...(/^\w+$/.test(shape.size) ? [shape.size] : []), ...sizeNames(shape.element)];
+    case "record":
+      return shape.fields.flatMap((field) => sizeNames(field.shape));
+    default:
+      return [];
+  }
+}
+
+/**
+ * A value of `shape`: a boolean, or text as `simulate` reads it, such as `3`,
+ * `[1, 2]` or `{x = 1; y = true}`. `undefined` if none can be written.
+ */
 function generated(
-  { type, variants }: Param,
+  shape: ShapeReport,
   seed: string,
   sizeOf: (name: string) => number,
-): Cell {
-  // `int^3`, `bool^n`, `int^2^3`: the last size is the outermost.
-  const array = /^(.*)\^(\w+|\(.*\))$/.exec(type);
-  if (array) {
-    const [, element, size] = array;
-    const count = /^\d+$/.test(size) ? Number(size) : sizeOf(size);
-    if (!Number.isInteger(count) || count < 0 || count > 1000) return "";
-    const elements = Array.from({ length: count }, (_, index) =>
-      String(generated({ name: "", type: element, constant: false }, `${seed}/${index}`, sizeOf)),
-    );
-    return `[${elements.join(", ")}]`;
-  }
+): Cell | undefined {
   const random = uniform(seed);
-  if (variants) return variants[Math.floor(random * variants.length)];
-  if (type === "bool") return random < 0.5;
-  if (type === "int") return String(Math.floor(random * 21) - 10);
-  // Machine integers: small numbers too, in range.
-  if (/^int(8|16|32|64)$/.test(type)) return String(Math.floor(random * 21) - 10);
-  if (/^uint(8|16|32|64)$/.test(type)) return String(Math.floor(random * 21));
-  if (type === "real") return (Math.round(random * 400 - 200) / 20).toFixed(2);
-  return "";
+  switch (shape.kind) {
+    case "bool":
+      return random < 0.5;
+    case "int":
+      return String(Math.floor(random * 21) - 10);
+    // Machine integers: small numbers too, in range.
+    case "machine":
+      return String(Math.floor(random * 21) - (shape.signed ? 10 : 0));
+    case "real":
+      return (Math.round(random * 400 - 200) / 20).toFixed(2);
+    case "enum":
+      return shape.variants[Math.floor(random * shape.variants.length)];
+    case "array": {
+      const count = /^\d+$/.test(shape.size) ? Number(shape.size) : sizeOf(shape.size);
+      if (!Number.isInteger(count) || count < 0 || count > 1000) return undefined;
+      const elements = [];
+      for (let index = 0; index < count; index++) {
+        const element = generated(shape.element, `${seed}/${index}`, sizeOf);
+        if (element === undefined) return undefined;
+        elements.push(String(element));
+      }
+      return `[${elements.join(", ")}]`;
+    }
+    case "record": {
+      const fields = [];
+      for (const field of shape.fields) {
+        const value = generated(field.shape, `${seed}/${field.name}`, sizeOf);
+        if (value === undefined) return undefined;
+        fields.push(`${field.name} = ${String(value)}`);
+      }
+      return `{${fields.join("; ")}}`;
+    }
+    case "other":
+      return undefined;
+  }
 }
 
 /** A number in [0, 1) that depends only on `seed`: FNV-1a, then one round of mulberry32. */

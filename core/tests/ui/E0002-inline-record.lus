@@ -1,0 +1,4 @@
+node n(p: struct { x: int }) returns (i: int);
+let
+  i = p.x;
+tel

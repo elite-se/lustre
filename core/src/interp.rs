@@ -32,7 +32,7 @@ use num_rational::BigRational;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
 use crate::encode::index_paths;
-use crate::types::MachineType;
+use crate::types::{MachineType, Type};
 use crate::value::{Value, parse_real, wrap};
 use crate::{Analysis, Span};
 
@@ -121,6 +121,7 @@ impl<'a> Simulator<'a> {
                     _ => None,
                 })
                 .collect(),
+            expressions: &analysis.symbols.expressions,
         };
         // A constant's value may name a value of an enumeration.
         for variant in analysis.symbols.variants.keys() {
@@ -170,6 +171,8 @@ struct Program<'a> {
     global_constants: HashMap<&'a str, Value>,
     /// The definition of each named type, for the sizes of arrays.
     types: HashMap<&'a str, &'a ast::Type>,
+    /// The type of every expression, for the order of the fields of a record.
+    expressions: &'a HashMap<Span, Type>,
 }
 
 /// One copy of a node, with its memory: the root, or the target of one call.
@@ -663,6 +666,30 @@ impl<'a> Machine<'a> {
                     .map(|element| self.eval(index, element))
                     .collect::<Result<_, _>>()?,
             ),
+            ExprKind::Field { record, field } => match self.eval(index, record)? {
+                Value::Record(fields) => fields
+                    .into_iter()
+                    .find(|(name, _)| *name == field.name)
+                    .map_or(Value::Nil, |(_, value)| value),
+                _ => Value::Nil,
+            },
+            // The fields in the order the type declares them.
+            ExprKind::Record { fields, .. } => {
+                let Some(Type::Record(declared)) = self.program.expressions.get(&expr.span) else {
+                    return Err(SimError::at("a record of no known type", expr.span));
+                };
+                let mut values = Vec::new();
+                for (field, _) in &declared.fields {
+                    let given = fields
+                        .iter()
+                        .find(|(name, _)| name.name == *field)
+                        .ok_or_else(|| {
+                            SimError::at(format!("no value for `{field}`"), expr.span)
+                        })?;
+                    values.push((field.clone(), self.eval(index, &given.1)?));
+                }
+                Value::Record(values)
+            }
             ExprKind::Repeat { value, count } => {
                 let value = self.eval(index, value)?;
                 match self.eval(index, count)? {

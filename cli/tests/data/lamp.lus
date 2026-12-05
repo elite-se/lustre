@@ -1,0 +1,13 @@
+-- A lamp that a command switches: dim or bright by its level, off again.
+type command = struct { press: bool; level: int };
+type brightness = enum { off, dim, bright };
+type lamp_state = struct { light: brightness; presses: bool };
+
+node lamp(c: command) returns (s: lamp_state);
+let
+  s = lamp_state { light = off; presses = false } ->
+      if not c.press then pre s
+      else if pre s.light = off then
+        lamp_state { light = if c.level > 5 then bright else dim; presses = true }
+      else lamp_state { light = off; presses = true };
+tel

@@ -1,0 +1,18 @@
+error[E0202]: `point` has no field `z`
+ --> E0202-record-fields.lus:5:9
+  |
+5 |   a = p.z;
+  |         ^ not a field
+  |
+  = note: its fields are `x`, `y`
+help: a field with a similar name exists
+  |
+5 -   a = p.z;
+5 +   a = p.x;
+  |
+
+error[E0202]: `point` has no field `w`
+ --> E0202-record-fields.lus:6:29
+  |
+6 |   b = point { x = 1; y = 2; w = 3 };
+  |                             ^ not a field

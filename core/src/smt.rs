@@ -31,6 +31,19 @@ pub enum Sort {
     /// An array, indexed by `Int`. Only the indices below its size have a
     /// meaning; the others can hold anything.
     Array(Box<Sort>),
+    /// A record: a datatype with one constructor, `record.p`, and an accessor
+    /// per field, `field.p.x`.
+    Record(String),
+}
+
+/// The solver's name for the constructor of the record type `record`.
+pub(crate) fn record_symbol(record: &str) -> String {
+    format!("record.{record}")
+}
+
+/// The solver's name for the accessor of `field` in the record type `record`.
+pub(crate) fn field_symbol(record: &str, field: &str) -> String {
+    format!("field.{record}.{field}")
 }
 
 /// The solver's name for a value of an enumeration. The prefix keeps it apart
@@ -45,7 +58,9 @@ impl fmt::Display for Sort {
             Sort::Bool => f.write_str("Bool"),
             Sort::Int => f.write_str("Int"),
             Sort::Real => f.write_str("Real"),
-            Sort::Uninterpreted(name) | Sort::Enum(name) => write!(f, "|{name}|"),
+            Sort::Uninterpreted(name) | Sort::Enum(name) | Sort::Record(name) => {
+                write!(f, "|{name}|")
+            }
             Sort::BitVec(machine) => write!(f, "(_ BitVec {})", machine.bits),
             Sort::Array(element) => write!(f, "(Array Int {element})"),
         }
@@ -67,6 +82,9 @@ pub enum Term {
     /// An indexed operator of SMT-LIB applied to arguments:
     /// `((_ extract 7 0) x)`.
     Indexed(&'static str, Vec<u32>, Vec<Term>),
+    /// A function the program declares to the solver, applied: a record's
+    /// constructor or accessor. The name is quoted when printed.
+    Call(String, Vec<Term>),
     /// `(forall ((|i| Int)) body)`.
     Forall(Vec<(String, Sort)>, Box<Term>),
     /// An array with `value` at every index: `((as const (Array Int Int)) 0)`.
@@ -102,7 +120,7 @@ impl Term {
             Value::Real(value) => Term::Real(value.clone()),
             Value::Enum(name) => Term::var(variant_symbol(name)),
             Value::Machine(machine, value) => Term::Bits(*machine, value.clone()),
-            Value::Array(_) => return None,
+            Value::Array(_) | Value::Record(_) => return None,
             Value::Tuple(_) | Value::Nil => return None,
         })
     }
@@ -157,6 +175,14 @@ impl fmt::Display for Term {
                 write!(f, "(_ bv{} {})", wrap(unsigned, value), machine.bits)
             }
             Term::Converted { term, .. } => write!(f, "{term}"),
+            Term::Call(name, args) if args.is_empty() => write!(f, "|{name}|"),
+            Term::Call(name, args) => {
+                write!(f, "(|{name}|")?;
+                for arg in args {
+                    write!(f, " {arg}")?;
+                }
+                f.write_str(")")
+            }
             Term::Forall(bound, body) => {
                 f.write_str("(forall (")?;
                 for (index, (name, sort)) in bound.iter().enumerate() {
@@ -257,6 +283,23 @@ impl<S: SolverSession> Solver<S> {
         self.command(&format!(
             "(declare-datatypes ((|{name}| 0)) (({})))",
             constructors.join(" ")
+        ))
+        .await
+    }
+
+    pub async fn declare_record(
+        &mut self,
+        name: &str,
+        fields: &[(String, Sort)],
+    ) -> Result<(), SolverError> {
+        let fields: Vec<String> = fields
+            .iter()
+            .map(|(field, sort)| format!("(|{}| {sort})", field_symbol(name, field)))
+            .collect();
+        self.command(&format!(
+            "(declare-datatypes ((|{name}| 0)) (((|{}| {}))))",
+            record_symbol(name),
+            fields.join(" ")
         ))
         .await
     }

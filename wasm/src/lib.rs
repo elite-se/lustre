@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use js_sys::{Function, Promise, Reflect};
 use lustre_core::prove::{ProveOptions, prove as prove_node};
-use lustre_core::report::{self, DiagnosticReport, OutcomeReport, RunReport};
+use lustre_core::report::{DiagnosticReport, OutcomeReport, RunReport, ShapeReport};
 use lustre_core::smt::{SolverError, SolverSession};
 use lustre_core::trace::{nodes_to_prove, root_nodes, simulate as simulate_node};
 use lustre_core::{Analysis, Dialect, Options, analyze, text};
@@ -48,10 +48,8 @@ pub struct Param {
     #[serde(rename = "type")]
     #[cfg_attr(feature = "typescript", ts(rename = "type"))]
     pub ty: String,
-    /// For an enumeration, its values in declaration order.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "typescript", ts(optional))]
-    pub variants: Option<Vec<String>>,
+    /// What the values look like.
+    pub shape: ShapeReport,
     /// An input declared `const`: its value is the same in every step.
     pub constant: bool,
 }
@@ -112,7 +110,7 @@ pub fn check(source: &str, settings: &str) -> Result<String, JsError> {
             .map(|(index, (name, ty))| Param {
                 name: name.clone(),
                 ty: ty.to_string(),
-                variants: report::variants(ty),
+                shape: ShapeReport::of(ty),
                 constant: constant.get(index).copied().unwrap_or(false),
             })
             .collect()

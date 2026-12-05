@@ -1,6 +1,6 @@
 # Lustre toolchain: plan
 
-Status: M0 to M4 done, M5 in progress (enums, machine integers and arrays done). Last updated 2026-12-04.
+Status: M0 to M4 done, M5 in progress (enums, machine integers, arrays and records done; subranges next). Last updated 2026-12-04.
 
 ## 1. Goal
 
@@ -882,6 +882,38 @@ first (about 60 probes, kept with the scratch files):
 - **Graph**: an array of fixed size is one state value per element; `pre w[i - 1]`
   keeps `w[0]`, and an element out of range keeps nothing. An array whose size depends
   on an input cannot be drawn.
+
+### 7.12 M5 results so far: records
+
+**Records work end to end**, probed in Kind 2 3.0.0 first (about 40 probes):
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| `type p = struct { x: int; y: bool };`, `struct` optional, fields grouped `x, y: int`, empty records allowed; only as the definition of a named type. | Same; an inline record type is an error with a note that says where it goes. |
+| Records are nominal: `p` and `q` with the same fields are different types; an alias `type r = p` is `p`. Field names may repeat across types. | Same. |
+| `p { y = true; x = 1 }`: the type's name, `;` between fields, any order, a trailing `;`; a missing or unknown field is an error. | Same (E0206, E0202 with a similar field as fix). Without the name, `{ x = 1 }`, one error says the name is missing. |
+| `r.x` binds as tightly as an index: `pre a.x`, `a[1].x`, `f(i).x`. | Same. |
+| Two fields of the same name are accepted silently. | An error (E0203): one of them could never be read. |
+| A record that contains itself is an error. | Same, once per cycle, used or not; a cycle of several records says so. |
+| No update: `r with .x = e` is a syntax error, and `with` is reserved. | Same, as one error that says how to write the whole value. |
+| Kind 2's interpreter reads and prints a record as one stream per field: `a.x`, `a.y`. | Records are written `{x = 1; y = true}`, in traces and inputs. |
+
+- **Prover**: a record type is an SMT datatype with one constructor (`record.p`) and one
+  accessor per field (`field.p.x`); equality is field by field, so that arrays inside
+  hold within their size. Every verdict on the probes matches Kind 2, and every
+  counterexample replays; counterexamples read records and arrays inside them scalar
+  by scalar.
+- **Interpreter**: record values, built and read by field.
+- **Corpus**: `robot.lus`, a robot on a 3 by 3 grid with an enum heading and record
+  position and command; three properties valid in both tools; its 40-step trace agrees
+  with Kind 2's interpreter, record input and outputs compared field by field.
+- **Graph**: a record in the state is one value per field (`s.light`), and a record input
+  is split into its fields in the guards (`c.press and c.level <= 5`).
+- **Web**: inputs and outputs carry a `shape` (`ShapeReport`: bool, int, real, machine,
+  enum, array, record), from which the app generates inputs of any of these types,
+  nested ones included; it replaces the enum-only `variants`.
+- **Syntax errors**: `.` is now a token, so `1.` reads as a field access without a name;
+  it gets its own error ("a real number needs a digit after the point").
 
 ## 8. Risks
 

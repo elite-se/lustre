@@ -298,6 +298,7 @@ fn sort_name(sort: &crate::smt::Sort) -> String {
         Sort::Uninterpreted(name) | Sort::Enum(name) => name.clone(),
         Sort::BitVec(machine) => machine.to_string(),
         Sort::Array(element) => format!("{}^_", sort_name(element)),
+        Sort::Record(name) => name.clone(),
     }
 }
 
@@ -469,6 +470,19 @@ impl Names {
             }
             Term::Bits(machine, value) => (format!("({machine} {value})"), ATOM),
             Term::Converted { to, from, .. } => (format!("({to} {})", render(from, 0)), ATOM),
+            // `field.p.x r` is `r.x`; `record.p a b` is `p { x = a; y = b }`,
+            // without the field names, which the term does not carry.
+            Term::Call(name, args) => match (name.strip_prefix("field."), args.as_slice()) {
+                (Some(field), [record]) => {
+                    let field = field.rsplit_once('.').map_or(field, |(_, field)| field);
+                    (format!("{}.{field}", render(record, ATOM)), ATOM)
+                }
+                _ => {
+                    let name = name.strip_prefix("record.").unwrap_or(name);
+                    let args: Vec<String> = args.iter().map(|arg| render(arg, 0)).collect();
+                    (format!("{name} {{{}}}", args.join("; ")), ATOM)
+                }
+            },
             Term::Forall(bound, body) => {
                 let names: Vec<String> =
                     bound.iter().map(|(name, _)| self.name(name, now)).collect();

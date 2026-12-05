@@ -61,6 +61,14 @@ fn sexp(expr: &Expr) -> String {
         }
         ExprKind::Index { array, index } => format!("(Index {} {})", sexp(array), sexp(index)),
         ExprKind::Repeat { value, count } => format!("(Repeat {} {})", sexp(value), sexp(count)),
+        ExprKind::Field { record, field } => format!("(Field {} {})", sexp(record), field.name),
+        ExprKind::Record { name, fields } => {
+            let fields: Vec<String> = fields
+                .iter()
+                .map(|(field, value)| format!("{}={}", field.name, sexp(value)))
+                .collect();
+            format!("({} {{{}}})", name.name, fields.join(" "))
+        }
         ExprKind::Error => "<error>".to_owned(),
     }
 }
@@ -384,6 +392,53 @@ fn arrays_take_the_precedence_of_kind2() {
     );
 }
 
+/// Checked against Kind 2 3.0.0: a field binds as tightly as an index, a
+/// record type is only the definition of a named type, with or without
+/// `struct`, and a record value names its type.
+#[test]
+fn records_take_the_syntax_of_kind2() {
+    assert_eq!(tree_of("pre a.x"), "(Pre (Field a x))");
+    assert_eq!(
+        tree_of("a[1].x.y[2]"),
+        "(Index (Field (Field (Index a 1) x) y) 2)"
+    );
+    assert_eq!(tree_of("f(i).x + 1"), "(Add (Field (f i) x) 1)");
+    assert_eq!(tree_of("p { y = b; x = 1; }"), "(p {y=b x=1})");
+    assert_eq!(tree_of("p {}"), "(p {})");
+
+    let parsed = parse_ok("type p = struct { x, y: int; b: bool }; type q = { };");
+    let Declaration::Type(ty) = &parsed.program.declarations[0] else {
+        panic!("expected a type declaration");
+    };
+    let Some(TypeKind::Record(fields)) = ty.definition.as_ref().map(|ty| &ty.kind) else {
+        panic!("expected a record, got {:?}", ty.definition);
+    };
+    let fields: Vec<&str> = fields
+        .iter()
+        .map(|(field, _)| field.name.as_str())
+        .collect();
+    assert_eq!(fields, ["x", "y", "b"]);
+
+    assert_eq!(
+        messages("node n(x: struct { a: int }) returns (y: bool); let y = true; tel"),
+        ["expected a type, found `struct`"]
+    );
+    assert_eq!(
+        messages("node n(x: int) returns (y: int); let y = { a = x }.a; tel"),
+        ["a record value needs the name of its type"]
+    );
+    assert_eq!(
+        messages("node n(x: int) returns (y: int); let y = x with .a = 1; tel"),
+        ["a value cannot be updated with `with`"]
+    );
+    assert_eq!(
+        messages(
+            "type p = struct { x: int }; node n(x: int) returns (y: p); let y = p { x = x, }; tel"
+        ),
+        ["expected `;` or `}`, found `,`"]
+    );
+}
+
 fn names_of(idents: &[lustre_parser::ast::Ident]) -> Vec<&str> {
     idents.iter().map(|ident| ident.name.as_str()).collect()
 }
@@ -577,7 +632,7 @@ fn real_literals_are_those_of_kind2() {
     );
     assert_eq!(
         messages("node n(a: int) returns (x: real); let x = 1.; tel"),
-        ["unknown character `.`"]
+        ["a real number needs a digit after the point"]
     );
 }
 

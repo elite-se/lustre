@@ -1,0 +1,5 @@
+error[E0206]: no value for field `y` of `point`
+ --> E0206-record-missing-field.lus:5:7
+  |
+5 |   p = point { x = i };
+  |       ^^^^^ every field needs a value

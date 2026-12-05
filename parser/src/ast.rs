@@ -140,6 +140,8 @@ pub enum TypeKind {
     Named(String),
     /// `enum { red, green }`: only the definition of a named type.
     Enum(Vec<Ident>),
+    /// `struct { x: int; y: bool }`: only the definition of a named type.
+    Record(Vec<(Ident, Type)>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,6 +211,10 @@ impl Expr {
                 a.walk(visit);
                 b.walk(visit);
             }
+            ExprKind::Field { record, .. } => record.walk(visit),
+            ExprKind::Record { fields, .. } => {
+                fields.iter().for_each(|(_, value)| value.walk(visit));
+            }
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::Real(_)
@@ -261,6 +267,16 @@ pub enum ExprKind {
     Repeat {
         value: Box<Expr>,
         count: Box<Expr>,
+    },
+    /// `r.x`.
+    Field {
+        record: Box<Expr>,
+        field: Ident,
+    },
+    /// `point { x = 1; y = 2 }`, with the fields in the order written.
+    Record {
+        name: Ident,
+        fields: Vec<(Ident, Expr)>,
     },
     /// Stands in for an expression that could not be parsed. A diagnostic has
     /// already been reported for it.

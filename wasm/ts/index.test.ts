@@ -61,14 +61,16 @@ test("check describes the nodes", () => {
   const result = check(counter);
   expect(result.diagnostics).toEqual([]);
   expect(result.rootNodes).toEqual(["counter"]);
-  expect(result.nodes[0].inputs).toEqual([{ name: "tick", type: "bool", constant: false }]);
+  expect(result.nodes[0].inputs).toEqual([
+    { name: "tick", type: "bool", shape: { kind: "bool" }, constant: false },
+  ]);
 });
 
 test("simulate runs a node on a table of inputs", () => {
   const run = simulate(counter, "counter", "tick\ntrue\nfalse\ntrue\n");
   expect(run.trace.columns).toEqual([
-    { name: "tick", type: "bool", role: "input" },
-    { name: "n", type: "int", role: "output" },
+    { name: "tick", type: "bool", shape: { kind: "bool" }, role: "input" },
+    { name: "n", type: "int", shape: { kind: "int" }, role: "output" },
   ]);
   // Booleans are booleans; numbers are exact, so they are text.
   expect(run.trace.steps).toEqual([
@@ -140,10 +142,18 @@ test("an enumeration carries its values, as inputs, columns and counterexample v
   const result = check(light);
   expect(result.diagnostics).toEqual([]);
   expect(result.nodes[0].outputs).toEqual([
-    { name: "c", type: "color", variants: ["red", "amber", "green"], constant: false },
+    {
+      name: "c",
+      type: "color",
+      shape: { kind: "enum", variants: ["red", "amber", "green"] },
+      constant: false,
+    },
   ]);
   const run = simulate(light, "light", "go\ntrue\ntrue\ntrue\n");
-  expect(run.trace.columns[1]).toMatchObject({ name: "c", variants: ["red", "amber", "green"] });
+  expect(run.trace.columns[1]).toMatchObject({
+    name: "c",
+    shape: { kind: "enum", variants: ["red", "amber", "green"] },
+  });
   expect(run.trace.steps.map((values) => values[1])).toEqual(["red", "amber", "green"]);
   expect(run.properties[0]).toMatchObject({ name: "never green", violatedAt: 2 });
 
@@ -152,6 +162,34 @@ test("an enumeration carries its values, as inputs, columns and counterexample v
   if (outcome.verdict.kind !== "falsified") throw new Error(`not falsified: ${outcome.verdict.kind}`);
   expect(outcome.verdict.replay).toBe("confirmed");
   expect(outcome.verdict.trace.steps.map((values) => values[1])).toEqual(["red", "amber", "green"]);
+});
+
+test("a record crosses as a shape, a value in the trace and a counterexample, with Z3", async () => {
+  const source = `
+type point = struct { x, y: int };
+
+node walk(d: point) returns (p: point);
+let
+  p = point { x = 0; y = 0 } -> point { x = pre p.x + d.x; y = pre p.y + d.y };
+  check "stays home" p.x = 0;
+tel
+`;
+  const result = check(source);
+  expect(result.diagnostics).toEqual([]);
+  expect(result.nodes[0].inputs[0].shape).toEqual({
+    kind: "record",
+    fields: [
+      { name: "x", shape: { kind: "int" } },
+      { name: "y", shape: { kind: "int" } },
+    ],
+  });
+  const run = simulate(source, "walk", "d\n{x = 1; y = 2}\n{x = 3; y = 4}\n");
+  expect(run.trace.steps.map((values) => values[1])).toEqual(["{x = 0; y = 0}", "{x = 3; y = 4}"]);
+
+  const [outcome] = await prove(source, openSession);
+  if (outcome.verdict.kind !== "falsified") throw new Error(`not falsified: ${outcome.verdict.kind}`);
+  expect(outcome.verdict.replay).toBe("confirmed");
+  expect(outcome.verdict.trace.steps[1][1]).toMatch(/^\{x = -?[1-9]\d*; y = -?\d+\}$/);
 });
 
 test("the state machine inlines calls and names the next state with a prime", () => {

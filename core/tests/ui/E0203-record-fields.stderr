@@ -1,0 +1,13 @@
+error[E0203]: field `x` is already declared
+ --> E0203-record-fields.lus:1:31
+  |
+1 | type point = struct { x: int; x: bool };
+  |                       -       ^ declared again here
+  |                       |
+  |                       first declared here
+
+error[E0203]: field `a` is given twice
+ --> E0203-record-fields.lus:6:21
+  |
+6 |   q = pair { a = i; a = i; b = 0 };
+  |                     ^ given again here

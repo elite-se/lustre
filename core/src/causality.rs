@@ -139,6 +139,14 @@ impl Pass<'_> {
             ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
                 merged(vec![self.needs(a)?, self.needs(b)?])
             }
+            ExprKind::Field { record, .. } => merged(vec![self.needs(record)?]),
+            ExprKind::Record { fields, .. } => {
+                let mut parts = Vec::new();
+                for (_, value) in fields {
+                    parts.push(self.needs(value)?);
+                }
+                merged(parts)
+            }
             // The value of the previous step is known already.
             ExprKind::Unary {
                 op: UnaryOp::Pre,
@@ -424,6 +432,8 @@ fn children(expr: &ast::Expr) -> Vec<&ast::Expr> {
         ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
             vec![a, b]
         }
+        ExprKind::Field { record, .. } => vec![record],
+        ExprKind::Record { fields, .. } => fields.iter().map(|(_, value)| value).collect(),
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::Real(_)

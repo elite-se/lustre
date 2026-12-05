@@ -1,0 +1,7 @@
+type point = struct { x: int; x: bool };
+type pair = struct { a, b: int };
+
+node n(i: int) returns (q: pair);
+let
+  q = pair { a = i; a = i; b = 0 };
+tel

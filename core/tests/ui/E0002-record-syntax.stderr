@@ -1,0 +1,15 @@
+error[E0002]: a value cannot be updated with `with`
+ --> E0002-record-syntax.lus:5:9
+  |
+5 |   q = p with .x = i;
+  |         ^^^^ Kind 2 reserves `with` but does not support updates
+  |
+  = help: write the whole value: a record as `point { x = e; y = r.y }`, an array as `[e, a[1], a[2]]`
+
+error[E0002]: a record value needs the name of its type
+ --> E0002-record-syntax.lus:6:7
+  |
+6 |   r = { x = i; y = i };
+  |       ^ the name of the record type goes before `{`
+  |
+  = help: write `name { x = e; y = e }`, as in Kind 2

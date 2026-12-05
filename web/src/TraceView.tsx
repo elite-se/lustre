@@ -105,7 +105,7 @@ export function TraceView({ trace, highlight, onEdit }: Props) {
               </th>
               {order.map((column, position) => {
                 const value = values[column];
-                const { name, role, variants } = trace.columns[column];
+                const { name, role, shape } = trace.columns[column];
                 const editable = onEdit !== undefined && role === "input";
                 return (
                   <td
@@ -118,7 +118,7 @@ export function TraceView({ trace, highlight, onEdit }: Props) {
                   >
                     <Value
                       value={value}
-                      variants={variants}
+                      variants={shape.kind === "enum" ? shape.variants : undefined}
                       label={`${name} in step ${step}`}
                       onChange={editable ? (changed) => onEdit(step, column, changed) : undefined}
                     />

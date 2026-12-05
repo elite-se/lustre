@@ -35,7 +35,7 @@ use crate::Analysis;
 use crate::encode::{Mode, System, Unrolling, index_paths, sort_of};
 use crate::machine::{instance_names, lustre_text, shorten};
 use crate::prove::ProveError;
-use crate::smt::{Satisfiability, Solver, SolverSession, Sort, Term, variant_symbol};
+use crate::smt::{Satisfiability, Solver, SolverSession, Sort, Term, field_symbol, variant_symbol};
 use crate::types::{MachineType, Size, Type};
 use crate::value::Value;
 
@@ -339,41 +339,57 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
         explorer.declare(solver_name, sort).await?;
     }
 
-    // The inputs that guards speak of, per part.
-    let guard_inputs: Vec<Vec<GuardInput>> = instances
-        .iter()
-        .enumerate()
-        .map(|(part, (path, part_node))| {
-            part_node
-                .inputs
-                .iter()
-                .filter(|decl| part != 0 || free_inputs.contains(&decl.name.name.as_str()))
-                .map(|decl| {
-                    let name = &decl.name.name;
-                    let ty = analysis
-                        .symbols
-                        .variables
-                        .get(&part_node.name.name)
-                        .and_then(|types| types.get(name));
-                    GuardInput {
-                        solver: format!("{path}.{name}@0"),
-                        name: name.clone(),
-                        values: match ty {
-                            Some(Type::Bool) => Some(vec![Value::Bool(false), Value::Bool(true)]),
-                            Some(Type::Enum(enumeration)) => Some(
-                                enumeration
-                                    .variants
-                                    .iter()
-                                    .map(|variant| Value::Enum(variant.clone()))
-                                    .collect(),
-                            ),
-                            _ => None,
-                        },
+    // The inputs that guards speak of, per part. A record input is split into
+    // its fields, each a constant of its own that equals the field: a guard
+    // then reads `c.turn and not c.move`.
+    let mut first_constraints = first_position.constraints.clone();
+    let mut step_constraints = step_position.constraints.clone();
+    let mut guard_inputs: Vec<Vec<GuardInput>> = Vec::new();
+    for (part, (path, part_node)) in instances.iter().enumerate() {
+        let mut inputs = Vec::new();
+        for decl in &part_node.inputs {
+            let name = &decl.name.name;
+            if part == 0 && !free_inputs.contains(&name.as_str()) {
+                continue;
+            }
+            let ty = analysis
+                .symbols
+                .variables
+                .get(&part_node.name.name)
+                .and_then(|types| types.get(name));
+            let whole = Term::var(format!("{path}.{name}@0"));
+            for (suffix, term, ty) in input_fields(whole, ty) {
+                let solver = format!("{path}.{name}{suffix}@0");
+                if !suffix.is_empty() {
+                    let sort = ty.and_then(sort_of).ok_or_else(|| {
+                        ProveError(format!("the field `{name}{suffix}` has no sort"))
+                    })?;
+                    for declarations in [&mut first_declarations, &mut step_declarations] {
+                        declarations.push((solver.clone(), sort.clone()));
                     }
-                })
-                .collect()
-        })
-        .collect();
+                    let definition = Term::var(solver.clone()).eq(term);
+                    first_constraints.push(definition.clone());
+                    step_constraints.push(definition);
+                }
+                inputs.push(GuardInput {
+                    solver,
+                    name: format!("{name}{suffix}"),
+                    values: match ty {
+                        Some(Type::Bool) => Some(vec![Value::Bool(false), Value::Bool(true)]),
+                        Some(Type::Enum(enumeration)) => Some(
+                            enumeration
+                                .variants
+                                .iter()
+                                .map(|variant| Value::Enum(variant.clone()))
+                                .collect(),
+                        ),
+                        _ => None,
+                    },
+                });
+            }
+        }
+        guard_inputs.push(inputs);
+    }
     for inputs in &guard_inputs {
         for input in inputs {
             let sort = step_declarations
@@ -408,12 +424,7 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
     };
 
     explorer.push().await?;
-    enter(
-        &mut explorer,
-        &first_declarations,
-        &first_position.constraints,
-    )
-    .await?;
+    enter(&mut explorer, &first_declarations, &first_constraints).await?;
     let sorts: Vec<Option<Sort>> = components.iter().map(|c| c.sort.clone()).collect();
     for values in models(&mut explorer, &first_after, &sorts, limits.max_states + 1).await? {
         if let Some(to) = add(values, &mut states) {
@@ -423,12 +434,7 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
     explorer.pop().await?;
 
     explorer.push().await?;
-    enter(
-        &mut explorer,
-        &step_declarations,
-        &step_position.constraints,
-    )
-    .await?;
+    enter(&mut explorer, &step_declarations, &step_constraints).await?;
     let mut next = 0;
     while next < states.len() {
         explorer.push().await?;
@@ -482,13 +488,9 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
 
     for first_step in [true, false] {
         let (declarations, constraints, targets) = if first_step {
-            (
-                &first_declarations,
-                &first_position.constraints,
-                &first_after,
-            )
+            (&first_declarations, &first_constraints, &first_after)
         } else {
-            (&step_declarations, &step_position.constraints, &after)
+            (&step_declarations, &step_constraints, &after)
         };
         explorer.push().await?;
         enter(&mut explorer, declarations, constraints).await?;
@@ -665,14 +667,28 @@ fn fold(expr: &ast::Expr, bound: &[(String, usize)]) -> Option<i64> {
     }
 }
 
-/// The elements of a remembered value of type `ty`: itself if it is not an
-/// array, else one entry per element, with its index (`[2]`), its sort and
-/// its terms. An array whose size depends on an input has no fixed number of
+/// The elements of a remembered value of type `ty`: itself if it is neither
+/// an array nor a record, else one entry per element or field, with its index
+/// or field (`[2]`, `.x`), its sort and its terms. An array whose size depends on an input has no fixed number of
 /// elements, and cannot be drawn.
 type Element = (String, Sort, [Term; 3]);
 
 fn elements(ty: Option<&Type>, sort: Sort, terms: [Term; 3]) -> Result<Vec<Element>, ProveError> {
     const MOST: i64 = 32;
+    if let Some(Type::Record(record)) = ty {
+        let mut found = Vec::new();
+        for (field, field_type) in &record.fields {
+            let accessor = field_symbol(&record.name, field);
+            let read = |term: &Term| Term::Call(accessor.clone(), vec![term.clone()]);
+            let inner = [read(&terms[0]), read(&terms[1]), read(&terms[2])];
+            let field_sort = sort_of(field_type)
+                .ok_or_else(|| ProveError(format!("the field `{field}` has no sort")))?;
+            for (suffix, sort, terms) in elements(Some(field_type), field_sort, inner)? {
+                found.push((format!(".{field}{suffix}"), sort, terms));
+            }
+        }
+        return Ok(found);
+    }
     let (Some(Type::Array(element, size)), Sort::Array(element_sort)) = (ty, &sort) else {
         return Ok(vec![(String::new(), sort, terms)]);
     };
@@ -698,6 +714,23 @@ fn elements(ty: Option<&Type>, sort: Sort, terms: [Term; 3]) -> Result<Vec<Eleme
         }
     }
     Ok(found)
+}
+
+/// The fields of an input of type `ty` whose value is `term`, down to those
+/// that are not records, with their path (`.turn`) and type; the input
+/// itself, with an empty path, if it is not a record.
+fn input_fields(term: Term, ty: Option<&Type>) -> Vec<(String, Term, Option<&Type>)> {
+    let Some(Type::Record(record)) = ty else {
+        return vec![(String::new(), term, ty)];
+    };
+    let mut found = Vec::new();
+    for (field, field_type) in &record.fields {
+        let read = Term::Call(field_symbol(&record.name, field), vec![term.clone()]);
+        for (suffix, term, ty) in input_fields(read, Some(field_type)) {
+            found.push((format!(".{field}{suffix}"), term, ty));
+        }
+    }
+    found
 }
 
 /// The index of the part that makes the call of part `part`: the instance
@@ -745,6 +778,9 @@ async fn declare_types<S: SolverSession>(
         solver
             .declare_enum(&enumeration.name, &enumeration.variants)
             .await?;
+    }
+    for (record, fields) in system.records() {
+        solver.declare_record(&record, &fields).await?;
     }
     Ok(())
 }

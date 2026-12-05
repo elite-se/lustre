@@ -1,0 +1,13 @@
+error[E0201]: the record `list` contains itself
+ --> E0201-record-contains-itself.lus:1:39
+  |
+1 | type list = struct { head: int; tail: list };
+  |                                       ^^^^ a value of it would never end
+
+error[E0201]: the records `a` and `b` contain each other
+ --> E0201-record-contains-itself.lus:3:22
+  |
+3 | type b = struct { a: a };
+  |                      ^ `b` contains `a` here
+  |
+  = note: a value of them would never end

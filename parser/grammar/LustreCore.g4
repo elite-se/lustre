@@ -89,6 +89,11 @@ equation
     : lhs op=('=' | '==' | ':=') expr ';'
     ;
 
+// `x = e` inside a record value: `point { x = 1; y = 2 }`.
+fieldValue
+    : IDENT '=' expr
+    ;
+
 lhs
     : target (',' target)*
     | '(' target (',' target)* ')'
@@ -121,10 +126,14 @@ assertion
 //
 // `==`, `!=`, `!`, `&&` and `||` are not Lustre. The grammar accepts them so
 // that the parser can name the Lustre operator and carry on; the lowering
-// code reports them as errors.
+// code reports them as errors. So is the update `a with .x = e`, which Kind 2
+// reserves but does not support, and a record value without the name of its
+// type, `{ x = 1 }`.
 expr
     : expr '[' index=expr ']'                                          # index
+    | expr '.' field=IDENT                                             # field
     | callee=IDENT '(' (expr (',' expr)*)? ')'                         # call
+    | kind=IDENT? '{' (fieldValue (';' fieldValue)* ';'?)? '}'         # record
     | '(' expr (',' expr)* ')'                                         # paren
     | '[' expr (',' expr)* ']'                                         # array
     | value=(BOOL | INT | REAL)                                        # literal
@@ -143,6 +152,7 @@ expr
     | <assoc=right> expr op='->' expr                                  # binary
     | 'if' expr 'then' expr 'else' expr                                # ite
     | op=MACHINE_TYPE expr                                             # unary
+    | expr keyword='with' ('.' IDENT | '[' expr ']')+ '=' expr         # update
     ;
 
 BOOL       : 'true' | 'false' ;

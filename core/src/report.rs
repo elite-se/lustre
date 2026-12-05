@@ -185,10 +185,8 @@ pub struct ColumnReport {
     #[serde(rename = "type")]
     #[cfg_attr(feature = "typescript", ts(rename = "type"))]
     pub ty: String,
-    /// For an enumeration, its values in declaration order.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "typescript", ts(optional))]
-    pub variants: Option<Vec<String>>,
+    /// What the values look like.
+    pub shape: ShapeReport,
     pub role: RoleReport,
 }
 
@@ -209,7 +207,7 @@ impl From<&Trace> for TraceReport {
                 .map(|column| ColumnReport {
                     name: column.name.clone(),
                     ty: column.ty.to_string(),
-                    variants: variants(&column.ty),
+                    shape: ShapeReport::of(&column.ty),
                     role: match column.role {
                         Role::Input => RoleReport::Input,
                         Role::Output => RoleReport::Output,
@@ -363,10 +361,72 @@ impl OutcomeReport {
     }
 }
 
-/// The values of `ty`, if it is an enumeration.
-pub fn variants(ty: &Type) -> Option<Vec<String>> {
-    match ty {
-        Type::Enum(enumeration) => Some(enumeration.variants.clone()),
-        _ => None,
+/// What the values of a type look like, for a host that generates or edits
+/// them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ShapeReport {
+    Bool,
+    Int,
+    Real,
+    Machine {
+        signed: bool,
+        bits: u32,
+    },
+    /// The values in declaration order.
+    Enum {
+        variants: Vec<String>,
+    },
+    /// `size` is a number, or the name of the constant input that gives it,
+    /// or the size as written, such as `(n + 1)`.
+    Array {
+        element: Box<ShapeReport>,
+        size: String,
+    },
+    /// The fields in declaration order.
+    Record {
+        fields: Vec<FieldShape>,
+    },
+    /// An abstract type or a tuple: no value can be written for it.
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+pub struct FieldShape {
+    pub name: String,
+    pub shape: ShapeReport,
+}
+
+impl ShapeReport {
+    pub fn of(ty: &Type) -> ShapeReport {
+        match ty {
+            Type::Bool => ShapeReport::Bool,
+            Type::Int => ShapeReport::Int,
+            Type::Real => ShapeReport::Real,
+            Type::Machine(machine) => ShapeReport::Machine {
+                signed: machine.signed,
+                bits: machine.bits,
+            },
+            Type::Enum(enumeration) => ShapeReport::Enum {
+                variants: enumeration.variants.clone(),
+            },
+            Type::Array(element, size) => ShapeReport::Array {
+                element: Box::new(ShapeReport::of(element)),
+                size: size.to_string(),
+            },
+            Type::Record(record) => ShapeReport::Record {
+                fields: record
+                    .fields
+                    .iter()
+                    .map(|(name, ty)| FieldShape {
+                        name: name.clone(),
+                        shape: ShapeReport::of(ty),
+                    })
+                    .collect(),
+            },
+            Type::Abstract(_) | Type::Tuple(_) | Type::Error => ShapeReport::Other,
+        }
     }
 }

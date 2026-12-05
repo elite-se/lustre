@@ -8,10 +8,19 @@ paramGroup
     : constant='const'? IDENT (',' IDENT)* ':' typeName
     ;
 
-// As in Kind 2, an enumeration can only be the whole definition of a named
-// type: `type color = enum { red, green };`.
+// As in Kind 2, an enumeration or a record can only be the whole definition
+// of a named type: `type color = enum { red, green };`,
+// `type point = struct { x, y: int };`. `struct` may be left out.
 typeDef
-    : IDENT (',' IDENT)* ('=' (typeName | enumType))?
+    : IDENT (',' IDENT)* ('=' (typeName | enumType | recordType))?
+    ;
+
+recordType
+    : 'struct'? '{' (fieldGroup (';' fieldGroup)* ';'?)? '}'
+    ;
+
+fieldGroup
+    : IDENT (',' IDENT)* ':' typeName
     ;
 
 enumType
