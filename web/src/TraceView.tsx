@@ -46,15 +46,13 @@ export function TraceView({ trace, highlight, onEdit }: Props) {
   // The first column of each kind of variable gets a border on its left.
   const startsGroup = (position: number) =>
     position > 0 && trace.columns[order[position]].role !== trace.columns[order[position - 1]].role;
+  // The table does not scroll on its own: the sheet around it does, and the
+  // header stays at its top edge, over the sheet's padding (`p-4`). The
+  // border grows with a table wider than the sheet.
   return (
-    <div
-      className="my-2 max-h-[60vh] overflow-auto rounded-md border"
-      role="region"
-      aria-label="trace"
-      tabIndex={0}
-    >
+    <div className="my-2 w-max min-w-full rounded-md border" role="region" aria-label="trace">
       <table className="w-full border-collapse text-xs tabular-nums">
-        <thead className="sticky top-0 z-10 bg-background shadow-[0_1px_0_var(--border)]">
+        <thead className="sticky -top-4 z-10 bg-background shadow-[0_1px_0_var(--border)]">
           <tr>
             <th className="w-px border-r px-2 py-1.5 text-right font-medium whitespace-nowrap text-muted-foreground">
               step
