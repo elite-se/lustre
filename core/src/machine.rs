@@ -238,7 +238,7 @@ pub fn state_machine(
     for (index, property) in system.properties.iter().enumerate() {
         machine.properties.push(MachineProperty {
             number: index + 1,
-            name: property.name.map(str::to_owned),
+            name: property.name.clone(),
             instance: system
                 .path_of(property)
                 .and_then(|path| prefixes.get(path))
@@ -274,6 +274,9 @@ fn delayed_at(node: &ast::Node, start: usize) -> Option<Span> {
             ast::Item::Assert(assert) => assert.expr.walk(&mut visit),
             ast::Item::Property(property) => property.expr.walk(&mut visit),
         }
+    }
+    for bound in node.bounds() {
+        bound.walk(&mut visit);
     }
     found
 }

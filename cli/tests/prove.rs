@@ -80,3 +80,42 @@ fn prove_names_the_solvers_it_knows() {
         "error: unknown solver `nope`; the solvers are: z3, cvc5\n"
     );
 }
+
+/// As in Kind 2: an output of the node in a subrange is checked, and so is
+/// the input of a called node; the inputs of the node are assumed.
+#[test]
+fn prove_checks_subranges_of_outputs_and_of_the_inputs_of_calls() {
+    let output = lustre(&["prove", "gear.lus"]);
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains("falsified  \"g in [1, 4]\" at gear.lus:7:62: false in step 4 of this run"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "falsified  \"g in [1, 4]\" at gear.lus:2:15 in gear/next@268: false in step 0 of this run"
+        ),
+        "{stdout}"
+    );
+    // The counterexample keeps `shift` in its range.
+    assert!(!stdout.contains(",9,"), "{stdout}");
+}
+
+/// As in Kind 2, a bound may read the inputs, also of the step before: the
+/// range of an input is assumed with the bound's value in the same step.
+#[test]
+fn prove_reads_bounds_that_change_from_step_to_step() {
+    let output = lustre(&["prove", "bounded.lus"]);
+    let stdout = text(&output.stdout);
+    for valid in [
+        "valid      \"an assumed range is not empty\" at bounded.lus:8:3 (0-inductive)",
+        "valid      \"y in [0, k]\" at bounded.lus:3:10 (0-inductive)",
+        "valid      \"z in [0, (0 -> pre k)]\" at bounded.lus:3:37 (1-inductive)",
+    ] {
+        assert!(stdout.contains(valid), "{stdout}");
+    }
+    assert!(
+        stdout.contains("falsified  \"w in [1, k]\" at bounded.lus:3:73: false in step 0"),
+        "{stdout}"
+    );
+}

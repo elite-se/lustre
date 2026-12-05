@@ -1,0 +1,7 @@
+const low: int = 5;
+type backwards = subrange [low, 2] of int;
+
+node n(x: subrange [3, 3] of int; y: subrange [1, 0] of int) returns (z: int);
+let
+  z = x + y;
+tel

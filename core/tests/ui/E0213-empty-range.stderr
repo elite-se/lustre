@@ -1,0 +1,17 @@
+error[E0213]: this subrange is empty
+ --> E0213-empty-range.lus:2:18
+  |
+2 | type backwards = subrange [low, 2] of int;
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^ 5 is greater than 2
+  |
+  = note: no `int` lies in it, so no run could exist
+  = help: write the lower bound first
+
+error[E0213]: this subrange is empty
+ --> E0213-empty-range.lus:4:38
+  |
+4 | node n(x: subrange [3, 3] of int; y: subrange [1, 0] of int) returns (z: int);
+  |                                      ^^^^^^^^^^^^^^^^^^^^^^ 1 is greater than 0
+  |
+  = note: no `int` lies in it, so no run could exist
+  = help: write the lower bound first

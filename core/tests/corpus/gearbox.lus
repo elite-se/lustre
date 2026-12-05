@@ -1,0 +1,22 @@
+-- A gearbox with five gears. Each step the driver shifts down, stays or
+-- shifts up; the clutch must be pressed for a shift to take.
+const top: int = 5;
+type gear = subrange [1, top] of int;
+
+-- The gear after a shift, held at the first and the top gear.
+function next(g: gear; shift: subrange [-1, 1] of int) returns (h: gear);
+let
+  h = if g + shift < 1 then 1 else if g + shift > top then top else g + shift;
+tel
+
+node gearbox(shift: subrange [-1, 1] of int; clutch: bool) returns (g: gear; moved: bool);
+var
+  before: gear;
+let
+  before = 1 -> pre g;
+  g = if clutch then next(before, shift) else before;
+  moved = g <> before;
+
+  check "a shift moves one gear at most" g - before <= 1 and before - g <= 1;
+  check "no move without the clutch" moved => clutch;
+tel

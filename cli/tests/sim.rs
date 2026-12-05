@@ -69,3 +69,46 @@ fn sim_names_the_input_that_the_table_lacks() {
     assert_eq!(output.status.code(), Some(2));
     assert!(text(&output.stderr).contains("no column for input `tick`"));
 }
+
+/// An input outside its subrange breaks what the node assumes, like a false
+/// `assert`; the run goes on.
+#[test]
+fn sim_reports_an_input_outside_its_subrange() {
+    let output = lustre(&["sim", "gear.lus", "--input", "gear.csv"]);
+    assert_eq!(
+        text(&output.stdout),
+        "step,shift,up,g\n0,1,false,1\n1,9,false,4\n"
+    );
+    assert_eq!(
+        text(&output.stderr),
+        "note: the assumption \"shift in [-1, 1]\" at gear.lus:7:11 is false in step 1; \
+         the inputs are outside what the node assumes\n\
+         \"g in [1, 4]\" at gear.lus:7:62 holds in all 2 steps\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+/// A bound that reads an input is read in each step.
+#[test]
+fn sim_reads_bounds_in_each_step() {
+    let output = lustre(&["sim", "bounded.lus", "--input", "bounded.csv"]);
+    assert_eq!(
+        text(&output.stdout),
+        "step,k,x,y,z,w\n0,3,2,2,0,2\n1,1,2,2,2,2\n"
+    );
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains(
+            "note: the assumption \"x in [0, k]\" at bounded.lus:2:22 is false in step 1"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("\"z in [0, (0 -> pre k)]\" at bounded.lus:3:37 holds in all 2 steps"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("error: \"w in [1, k]\" at bounded.lus:3:73 is false in step 1"),
+        "{stderr}"
+    );
+}

@@ -1,0 +1,13 @@
+error[E0211]: a bound of a subrange cannot use `k`
+ --> E0211-subrange-bound.lus:1:26
+  |
+1 | type upto = subrange [0, k] of int;
+  |                          ^ not a constant
+  |
+  = help: use a constant; a subrange written at a variable of a node may use the node's variables
+
+error[E0201]: mismatched types
+ --> E0211-subrange-bound.lus:3:68
+  |
+3 | node n(k: int; b: bool; x: subrange [0, k] of int; y: subrange [0, b] of int)
+  |                                                                    ^ expected `int`, found `bool`

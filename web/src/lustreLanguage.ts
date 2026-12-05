@@ -9,6 +9,8 @@ const keywords = new Set([
   "type",
   "enum",
   "struct",
+  "subrange",
+  "of",
   "let",
   "tel",
   "include",

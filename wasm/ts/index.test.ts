@@ -192,6 +192,31 @@ tel
   expect(outcome.verdict.trace.steps[1][1]).toMatch(/^\{x = -?[1-9]\d*; y = -?\d+\}$/);
 });
 
+test("a subrange is assumed of an input and checked of an output, with Z3", async () => {
+  const source = `
+node gear(shift: subrange [-1, 1] of int) returns (g: subrange [1, 4] of int);
+let
+  g = 1 -> pre g + shift;
+tel
+`;
+  const result = check(source);
+  expect(result.diagnostics).toEqual([]);
+  expect(result.nodes[0].inputs[0].shape).toEqual({ kind: "subrange", low: "-1", high: "1" });
+
+  const run = simulate(source, "gear", "shift\n1\n5\n");
+  expect(run.failedAssertions).toMatchObject([{ name: "shift in [-1, 1]", step: 1 }]);
+  expect(run.properties).toMatchObject([{ name: "g in [1, 4]", violatedAt: 1 }]);
+
+  const [outcome] = await prove(source, openSession);
+  expect(outcome.name).toBe("g in [1, 4]");
+  if (outcome.verdict.kind !== "falsified") throw new Error(`not falsified: ${outcome.verdict.kind}`);
+  expect(outcome.verdict.replay).toBe("confirmed");
+  // The counterexample keeps the input in its range.
+  for (const values of outcome.verdict.trace.steps) {
+    expect(Math.abs(Number(values[0]))).toBeLessThanOrEqual(1);
+  }
+});
+
 test("the state machine inlines calls and names the next state with a prime", () => {
   const source = readFileSync(new URL("../../core/tests/corpus/counter.lus", import.meta.url), "utf8");
   const machine = stateMachine(source, "counter_observer");

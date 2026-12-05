@@ -18,6 +18,7 @@ pub const RECURSION: Code = Code("E0209");
 pub const STATE_IN_FUNCTION: Code = Code("E0210");
 pub const NOT_CONSTANT: Code = Code("E0211");
 pub const INCLUDE_UNSUPPORTED: Code = Code("E0212");
+pub const EMPTY_RANGE: Code = Code("E0213");
 pub const UNUSED_VARIABLE: Code = Code("W0201");
 pub const OUT_OF_BOUNDS: Code = Code("W0202");
 
@@ -48,6 +49,7 @@ explanations! {
     STATE_IN_FUNCTION: "a function that keeps state",
     NOT_CONSTANT: "a constant whose value depends on a variable",
     INCLUDE_UNSUPPORTED: "an `include`, which is not resolved yet",
+    EMPTY_RANGE: "a subrange whose lower bound is greater than its upper bound",
     UNUSED_VARIABLE: "a local variable that nothing reads",
     OUT_OF_BOUNDS: "a constant index outside an array",
 }

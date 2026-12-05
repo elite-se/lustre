@@ -1,0 +1,20 @@
+error[E0002]: expected `int`, found `real`
+ --> E0002-subrange-syntax.lus:1:30
+  |
+1 | node n(x: subrange [0, 1] of real) returns (y: real);
+  |                              ^^^^ expected `int`
+  |
+  = note: as in Kind 2, a subrange is a range of `int` only
+
+error[E0002]: expected `of`, found `int`
+ --> E0002-subrange-syntax.lus:6:26
+  |
+6 | node m(x: subrange [0, 3] int) returns (y: int);
+  |                          ^--- unexpected token
+  |                          |
+  |                          expected `of`
+  |
+help: add `of`
+  |
+6 | node m(x: subrange [0, 3] of int) returns (y: int);
+  |                           ++

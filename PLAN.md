@@ -1,6 +1,6 @@
 # Lustre toolchain: plan
 
-Status: M0 to M4 done, M5 in progress (enums, machine integers, arrays and records done; subranges next). Last updated 2026-12-04.
+Status: M0 to M5 done; M6 (contracts) next. Last updated 2026-12-04.
 
 ## 1. Goal
 
@@ -914,6 +914,37 @@ first (about 60 probes, kept with the scratch files):
   nested ones included; it replaces the enum-only `variants`.
 - **Syntax errors**: `.` is now a token, so `1.` reads as a field access without a name;
   it gets its own error ("a real number needs a digit after the point").
+
+### 7.13 M5 results: subranges
+
+**Subranges work end to end**, probed in Kind 2 3.0.0 first (about 45 probes). M5 is
+done.
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| `subrange [low, high] of int`, inline or as a named type; `*` leaves a side open. `of real`, `of int8` and enumerations are syntax errors; `subrange` and `of` are reserved. | Same; the error notes that a subrange is of `int` only. |
+| At a variable, a bound is any `int` expression of the node: inputs (also declared later), outputs, locals, `pre`, `->`, calls, even the variable itself. In a named type, constants only. | Same; a bound is read in each step. `pre` in a bound of a function is an error (E0210), as everywhere in a function. |
+| `subrange [0, 3] of int ^ 2` is an array of two subranges; a subrange may be a record field. | Same. |
+| An empty range `[5, 2]` is an error; a constant's value must be inside its range. | Same (E0213, E0201). |
+| A subrange is an `int` in every expression. | Same. |
+| The inputs of the analysed node are assumed in range; its outputs and local variables are checked (`SubRange[...]`). | Same; the property is named `y in [0, 3]` and placed at the variable. |
+| In a call, the callee's inputs and outputs are checked (`f[...].SubRange[...]`), not assumed; its local variables are neither. Kind 2 leaves out a call that no property reads. | Same, as properties of the call's instance; every call is checked. |
+
+- **Prover**: `int` in the solver; the range of an input is a constraint of every
+  step, the others are properties. Arrays are checked element by element within
+  their size, records field by field. Every verdict on the probes matches Kind 2,
+  including the step of each counterexample.
+- **Interpreter**: an input outside its range is a false assumption, like a false
+  `assert`; the run goes on and says which (`the assumption "x in [0, 10]"`). Outputs
+  and local variables are properties of the run.
+- **Corpus**: `gearbox.lus`, a gearbox whose gear and shift are subranges, with a
+  call whose inputs and output are checked; seven properties valid in both tools; its
+  40-step trace agrees with Kind 2's interpreter.
+- **Graph**: a subrange input of at most 16 values is listed value by value, like an
+  enumeration: `shift = 1 and clutch`.
+- **Web**: `ShapeReport` has a `subrange` kind with its bounds; generated inputs lie
+  in the range, read from the inputs before them where a bound names one, and an
+  input that gives a bound is a small positive number.
 
 ## 8. Risks
 

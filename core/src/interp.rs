@@ -32,7 +32,7 @@ use num_rational::BigRational;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
 use crate::encode::index_paths;
-use crate::types::{MachineType, Type};
+use crate::types::{MachineType, Size, Type};
 use crate::value::{Value, parse_real, wrap};
 use crate::{Analysis, Span};
 
@@ -122,6 +122,7 @@ impl<'a> Simulator<'a> {
                 })
                 .collect(),
             expressions: &analysis.symbols.expressions,
+            root_types: analysis.symbols.variables.get(node),
         };
         // A constant's value may name a value of an enumeration.
         for variant in analysis.symbols.variants.keys() {
@@ -173,6 +174,8 @@ struct Program<'a> {
     types: HashMap<&'a str, &'a ast::Type>,
     /// The type of every expression, for the order of the fields of a record.
     expressions: &'a HashMap<Span, Type>,
+    /// The declared types of the variables of the root, for their subranges.
+    root_types: Option<&'a BTreeMap<String, Type>>,
 }
 
 /// One copy of a node, with its memory: the root, or the target of one call.
@@ -214,7 +217,8 @@ struct Machine<'a> {
     computing: HashSet<(usize, &'a str)>,
 }
 
-/// The expressions in the body of `node`, and the values of its constants.
+/// The expressions in the body of `node`, the values of its constants, and
+/// the bounds of its subranges.
 fn body_exprs(node: &ast::Node) -> Vec<&ast::Expr> {
     let items = node.body.iter().map(|item| match item {
         ast::Item::Equation(equation) => &equation.rhs,
@@ -225,7 +229,7 @@ fn body_exprs(node: &ast::Node) -> Vec<&ast::Expr> {
         .constants
         .iter()
         .filter_map(|constant| constant.value.as_ref());
-    items.chain(constants).collect()
+    items.chain(constants).chain(node.bounds()).collect()
 }
 
 impl<'a> Machine<'a> {
@@ -360,6 +364,29 @@ impl<'a> Machine<'a> {
         let outputs = read(&node.outputs)?;
         let locals = read(&node.locals)?;
 
+        // Subranges, as in Kind 2: the inputs are assumed to stay in theirs,
+        // the outputs and local variables are checked.
+        let values = inputs.iter().chain(&outputs).chain(&locals);
+        let decls = node.inputs.iter().chain(&node.outputs).chain(&node.locals);
+        for (position, (decl, value)) in decls.zip(values).enumerate() {
+            let Some(ty) = self
+                .program
+                .root_types
+                .and_then(|types| types.get(&decl.name.name))
+                .filter(|ty| ty.has_range())
+            else {
+                continue;
+            };
+            let inside = self.in_range(ty, value)?;
+            if position < node.inputs.len() {
+                if !inside {
+                    failed_assertions.push(decl.name.span);
+                }
+            } else {
+                properties.push((decl.name.span, Value::Bool(inside)));
+            }
+        }
+
         // Phase 2: what `pre` and `fby` will read in the next step, in every
         // instance. Nothing is stored before everything is computed, since
         // computing one operand may read the memory of another instance.
@@ -402,6 +429,46 @@ impl<'a> Machine<'a> {
             properties,
             failed_assertions,
         })
+    }
+
+    /// Whether `value`, of type `ty`, lies in the subranges of `ty`, with
+    /// bounds read in the root. No value is in range: it has nothing to check.
+    fn in_range(&mut self, ty: &'a Type, value: &Value) -> Result<bool, SimError> {
+        match (ty, value) {
+            (Type::Subrange(range), Value::Int(value)) => {
+                for (bound, below) in [(&range.low, true), (&range.high, false)] {
+                    let bound = match bound {
+                        None => continue,
+                        Some(Size::Known(bound)) => BigInt::from(*bound),
+                        Some(Size::Symbolic(_, expr)) => match self.eval(0, expr)? {
+                            Value::Int(bound) => bound,
+                            _ => continue,
+                        },
+                    };
+                    if (below && *value < bound) || (!below && *value > bound) {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            (Type::Array(element, _), Value::Array(elements)) => {
+                for element_value in elements {
+                    if !self.in_range(element, element_value)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            (Type::Record(record), Value::Record(fields)) => {
+                for ((_, field_type), (_, field_value)) in record.fields.iter().zip(fields) {
+                    if !self.in_range(field_type, field_value)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            _ => Ok(true),
+        }
     }
 
     /// The value of `name` in instance `index`, computed if it is not known

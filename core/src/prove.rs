@@ -127,7 +127,7 @@ pub async fn prove<B: SolverSession, S: SolverSession>(
             .zip(verdicts)
             .map(|(property, verdict)| Outcome {
                 span: property.span,
-                name: property.name.map(str::to_owned),
+                name: property.name.clone(),
                 instance: system.path_of(property).map(str::to_owned),
                 verdict: verdict.unwrap_or_else(fallback),
             })
@@ -258,7 +258,7 @@ pub async fn prove<B: SolverSession, S: SolverSession>(
 /// name if it has one.
 fn describe(system: &System<'_>, index: usize) -> String {
     let property = &system.properties[index];
-    let what = match property.name {
+    let what = match &property.name {
         Some(name) => format!("property {} \"{name}\"", index + 1),
         None => format!("property {}", index + 1),
     };

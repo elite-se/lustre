@@ -370,10 +370,15 @@ fn sim(
     print!("{}", text::write_trace(&run.trace));
 
     let steps = run.trace.len();
-    for (span, step) in &run.failed_assertions {
+    for assertion in &run.failed_assertions {
+        let what = match &assertion.name {
+            Some(name) => format!("the assumption \"{name}\""),
+            None => "the assertion".to_owned(),
+        };
         eprintln!(
-            "note: the assertion at {} is false in step {step}; the inputs are outside what the node assumes",
-            place(*span)
+            "note: {what} at {} is false in step {}; the inputs are outside what the node assumes",
+            place(assertion.span),
+            assertion.step
         );
     }
     let mut violated = false;

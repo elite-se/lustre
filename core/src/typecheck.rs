@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
 
-use crate::types::{Enum, Record, Size, Type};
+use crate::types::{Enum, Range, Record, Size, Type};
 use crate::{Diagnostic, Span, codes};
 
 /// What later stages need to know about a node, beyond its syntax.
@@ -232,6 +232,19 @@ impl Checker<'_> {
                 },
             );
         }
+        // Sizes and bounds may use the constants, so they come third.
+        for declaration in &program.declarations {
+            match declaration {
+                ast::Declaration::Type(ast::TypeDecl {
+                    definition: Some(definition),
+                    ..
+                }) => self.check_type(definition, None),
+                ast::Declaration::Const(ast::ConstDecl { ty: Some(ty), .. }) => {
+                    self.check_type(ty, None);
+                }
+                _ => {}
+            }
+        }
         for node in program.nodes() {
             if let Some(first) = self.nodes.get(&node.name.name) {
                 self.already_declared("node", &node.name, first.span);
@@ -333,6 +346,16 @@ impl Checker<'_> {
                     let (element, size) = (element.clone(), size.clone());
                     let element = self.resolve(&element);
                     return Type::Array(Box::new(element), self.size_of(&size));
+                }
+                // The bounds are checked where the type is declared.
+                ast::TypeKind::Subrange(low, high) => {
+                    let bound = |bound: &Option<Box<ast::Expr>>| {
+                        bound.as_deref().map(|bound| self.size_of(bound))
+                    };
+                    return Type::Subrange(Range {
+                        low: bound(low),
+                        high: bound(high),
+                    });
                 }
                 // Only the definition of a named type, handled below.
                 ast::TypeKind::Enum(_) | ast::TypeKind::Record(_) => return Type::Error,
@@ -503,33 +526,106 @@ impl Checker<'_> {
         })
     }
 
-    /// The sizes of the arrays in `ty` may use constants and the inputs of
-    /// `node` declared `const`, nothing else.
-    fn check_sizes(&mut self, ty: &ast::Type, node: &ast::Node) {
-        let ast::TypeKind::Array(element, size) = &ty.kind else {
-            return;
-        };
-        self.check_sizes(element, node);
-        size.walk(&mut |part| {
+    /// The sizes of the arrays and the bounds of the subranges in `ty`, as
+    /// written. A size may use constants and, in `node`, its inputs declared
+    /// `const`; so may a bound outside a node. A subrange is not empty.
+    fn check_type(&mut self, ty: &ast::Type, node: Option<&ast::Node>) {
+        match &ty.kind {
+            ast::TypeKind::Array(element, size) => {
+                self.check_type(element, node);
+                self.check_constant(size, node, "the size of an array");
+            }
+            ast::TypeKind::Record(fields) => {
+                for (_, field) in fields {
+                    self.check_type(field, node);
+                }
+            }
+            ast::TypeKind::Subrange(low, high) => {
+                // In a node, a bound is an expression of the node, checked
+                // with its body; elsewhere it is made of constants.
+                if node.is_none() {
+                    for bound in [low, high].into_iter().flatten() {
+                        self.check_constant(bound, node, "a bound of a subrange");
+                        self.check_int_bound(bound);
+                    }
+                }
+                if let (Some(low), Some(high)) = (low, high)
+                    && let (Some(lowest), Some(highest)) =
+                        (self.constant_int(low, 0), self.constant_int(high, 0))
+                    && lowest > highest
+                {
+                    self.out.push(
+                        Diagnostic::error(codes::EMPTY_RANGE, "this subrange is empty", ty.span)
+                            .label(format!("{lowest} is greater than {highest}"))
+                            .note("no `int` lies in it, so no run could exist")
+                            .help("write the lower bound first"),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `expr`, part of a type, uses constants and the `const` inputs of
+    /// `node`, nothing else.
+    fn check_constant(&mut self, expr: &ast::Expr, node: Option<&ast::Node>, what: &str) {
+        expr.walk(&mut |part| {
             let ExprKind::Name(name) = &part.kind else {
                 return;
             };
-            let constant_input = node
-                .inputs
-                .iter()
-                .any(|decl| decl.constant && decl.name.name == *name);
+            let constant_input = node.is_some_and(|node| {
+                node.inputs
+                    .iter()
+                    .any(|decl| decl.constant && decl.name.name == *name)
+            });
             if constant_input || self.constants.contains_key(name) {
                 return;
             }
+            let help = match (node, what) {
+                (Some(_), _) => "use a constant, or an input declared `const`",
+                (None, "a bound of a subrange") => {
+                    "use a constant; a subrange written at a variable of a node may use the \
+                     node's variables"
+                }
+                (None, _) => "use a constant",
+            };
             let diagnostic = Diagnostic::error(
                 codes::NOT_CONSTANT,
-                format!("the size of an array cannot use `{name}`"),
+                format!("{what} cannot use `{name}`"),
                 part.span,
             )
             .label("not a constant")
-            .help("use a constant, or an input declared `const`");
+            .help(help);
             self.out.push(diagnostic);
         });
+    }
+
+    /// A bound of a subrange is an `int`: no real number in it.
+    fn check_int_bound(&mut self, bound: &ast::Expr) {
+        let mut real = None;
+        bound.walk(&mut |part| match &part.kind {
+            ExprKind::Real(_) => real = real.or(Some(part.span)),
+            ExprKind::Name(name)
+                if self
+                    .constants
+                    .get(name)
+                    .is_some_and(|constant| constant.ty == Type::Real) =>
+            {
+                real = real.or(Some(part.span));
+            }
+            _ => {}
+        });
+        if let Some(span) = real {
+            self.out.push(
+                Diagnostic::error(
+                    codes::MISMATCHED_TYPES,
+                    "a bound of a subrange is an `int`",
+                    span,
+                )
+                .label("a `real`")
+                .note("a subrange is a range of `int`, as in Kind 2"),
+            );
+        }
     }
 
     /// Checks a constant's value against its declared type and returns the
@@ -549,6 +645,8 @@ impl Checker<'_> {
                         value,
                         Some((declared_at, "declared here")),
                     );
+                } else if let Type::Subrange(range) = &declared {
+                    self.check_in_range(range, value, declared_at);
                 }
                 declared
             }
@@ -556,6 +654,47 @@ impl Checker<'_> {
             // The parser has reported the missing type already.
             (None, Some((found, _))) => found,
             (None, None) => Type::Error,
+        }
+    }
+
+    /// The value of a constant of a subrange type lies in the range. Kind 2
+    /// rejects a value that it cannot show to be inside.
+    fn check_in_range(&mut self, range: &Range, value: &ast::Expr, declared_at: Span) {
+        let known = |bound: &Option<Size>| match bound {
+            None => Some(None),
+            Some(Size::Known(bound)) => Some(Some(*bound)),
+            Some(Size::Symbolic(..)) => None,
+        };
+        let (Some(low), Some(high), Some(found)) = (
+            known(&range.low),
+            known(&range.high),
+            self.constant_int(value, 0),
+        ) else {
+            self.out.push(
+                Diagnostic::error(
+                    codes::MISMATCHED_TYPES,
+                    "the value of this constant may lie outside its subrange",
+                    value.span,
+                )
+                .label("not a number known from constants alone")
+                .secondary(
+                    declared_at,
+                    format!("`subrange {range} of int` declared here"),
+                )
+                .note("as in Kind 2, the value of a constant must be inside its range"),
+            );
+            return;
+        };
+        if low.is_some_and(|low| found < low) || high.is_some_and(|high| found > high) {
+            self.out.push(
+                Diagnostic::error(
+                    codes::MISMATCHED_TYPES,
+                    format!("{found} lies outside `subrange {range} of int`"),
+                    value.span,
+                )
+                .label(format!("this is {found}"))
+                .secondary(declared_at, "declared here"),
+            );
         }
     }
 
@@ -588,7 +727,7 @@ impl Checker<'_> {
         ];
         for (decls, kind) in groups {
             for decl in decls {
-                self.check_sizes(&decl.ty, node);
+                self.check_type(&decl.ty, Some(node));
                 let ty = self.resolve(&decl.ty);
                 let kind = match kind {
                     VarKind::Input if decl.constant => VarKind::ConstantInput,
@@ -707,6 +846,14 @@ impl Checker<'_> {
             }
         }
 
+        // The bounds of subranges: `int` expressions of the node, as in Kind 2.
+        for bound in node.bounds() {
+            let found = self.infer(bound, Some(scope), context);
+            if !Type::Int.accepts(&found) {
+                self.mismatch(&Type::Int, &found, bound, None);
+            }
+        }
+
         self.unused_locals(scope);
     }
 
@@ -815,6 +962,9 @@ impl Checker<'_> {
                 ast::Item::Property(property) => property.expr.walk(&mut collect),
             }
         }
+        for bound in scope.node.bounds() {
+            bound.walk(&mut collect);
+        }
         for (name, var) in &scope.vars {
             // A leading underscore says that the variable is unused on purpose.
             if var.kind == VarKind::Local && !used.contains(name) && !name.starts_with('_') {
@@ -836,7 +986,8 @@ impl Checker<'_> {
     // ---- expressions ------------------------------------------------------
 
     fn infer(&mut self, expr: &ast::Expr, scope: Option<&Scope<'_>>, context: Context) -> Type {
-        let ty = self.infer_kind(expr, scope, context);
+        // A subrange is an `int` in an expression; only declarations keep it.
+        let ty = self.infer_kind(expr, scope, context).widened();
         self.expressions.insert(expr.span, ty.clone());
         ty
     }

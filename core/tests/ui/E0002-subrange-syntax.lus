@@ -1,0 +1,9 @@
+node n(x: subrange [0, 1] of real) returns (y: real);
+let
+  y = x;
+tel
+
+node m(x: subrange [0, 3] int) returns (y: int);
+let
+  y = x;
+tel

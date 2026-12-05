@@ -28,7 +28,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use lustre_core::trace::simulate;
-use lustre_core::{Analysis, Options, Signature, Type, Value, analyze, text};
+use lustre_core::{Analysis, Options, Signature, Size, Type, Value, analyze, text};
 
 /// The number of steps recorded for an example of the web interface.
 const GENERATED_STEPS: usize = 300;
@@ -84,6 +84,21 @@ impl Generator {
         Some(match ty {
             Type::Bool => (self.below(2) == 1).to_string(),
             Type::Int => (i64::try_from(self.below(21)).unwrap() - 10).to_string(),
+            // Inside the range, which the node assumes of its inputs.
+            Type::Subrange(range) => {
+                let known = |bound: &Option<Size>| match bound {
+                    Some(Size::Known(bound)) => Some(*bound),
+                    _ => None,
+                };
+                let (low, high) = match (known(&range.low), known(&range.high)) {
+                    (Some(low), Some(high)) => (low, high),
+                    (Some(low), None) => (low, low + 20),
+                    (None, Some(high)) => (high - 20, high),
+                    (None, None) => (-10, 10),
+                };
+                let width = u64::try_from(high - low + 1).ok()?;
+                (low + i64::try_from(self.below(width)).ok()?).to_string()
+            }
             Type::Real => {
                 REALS[usize::try_from(self.below(REALS.len() as u64)).unwrap()].to_owned()
             }

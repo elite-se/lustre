@@ -121,6 +121,52 @@ test("a generated record has every field, with values of its type", () => {
   }
 });
 
+test("a generated subrange value lies in its range", () => {
+  const gear: NodeInfo = {
+    name: "gear",
+    inputs: [
+      { name: "n", type: "int", shape: { kind: "int" }, constant: true },
+      {
+        name: "shift",
+        type: "subrange [-1, 1] of int",
+        shape: { kind: "subrange", low: "-1", high: "1" },
+        constant: false,
+      },
+      {
+        name: "upTo",
+        type: "subrange [0, n] of int",
+        shape: { kind: "subrange", low: "0", high: "n" },
+        constant: false,
+      },
+      { name: "k", type: "int", shape: { kind: "int" }, constant: false },
+      {
+        name: "belowK",
+        type: "subrange [*, k] of int",
+        shape: { kind: "subrange", low: null, high: "k" },
+        constant: false,
+      },
+      {
+        name: "from",
+        type: "subrange [5, *] of int",
+        shape: { kind: "subrange", low: "5", high: null },
+        constant: false,
+      },
+    ],
+    outputs: [],
+  };
+  const rows = inputRows(gear, 40, 0, {});
+  for (const [n, shift, upTo, k, belowK, from] of rows) {
+    // An input that bounds a subrange changes from step to step.
+    expect(Number(belowK)).toBeLessThanOrEqual(Number(k));
+    expect([-1, 0, 1]).toContain(Number(shift));
+    expect(Number(upTo)).toBeGreaterThanOrEqual(0);
+    expect(Number(upTo)).toBeLessThanOrEqual(Number(n));
+    expect(Number(from)).toBeGreaterThanOrEqual(5);
+  }
+  expect(new Set(rows.map((row) => row[1])).size).toBe(3);
+  expect(new Set(rows.map((row) => row[3])).size).toBeGreaterThan(1);
+});
+
 test("an input of an abstract type gets no generated value", () => {
   const opaque: NodeInfo = {
     name: "opaque",

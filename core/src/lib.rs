@@ -25,7 +25,7 @@ use std::fmt;
 
 pub use interp::{SimError, Simulator, Step};
 pub use typecheck::{Signature, Symbols};
-pub use types::Type;
+pub use types::{Range, Size, Type};
 pub use value::Value;
 
 pub use lustre_parser::{

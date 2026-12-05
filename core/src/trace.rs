@@ -76,25 +76,55 @@ pub struct PropertyResult {
     pub undefined_at: Option<usize>,
 }
 
+/// An assumption about the inputs that a run broke: an `assert`, or the
+/// subrange of an input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FailedAssertion {
+    pub span: Span,
+    /// For a subrange: `x in [0, 10]`.
+    pub name: Option<String>,
+    /// The first step in which it was false.
+    pub step: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
     /// The inputs, the outputs and the local variables of the node.
     pub trace: Trace,
     pub properties: Vec<PropertyResult>,
     /// The assertions that were false, with the first step in which they were.
-    pub failed_assertions: Vec<(Span, usize)>,
+    pub failed_assertions: Vec<FailedAssertion>,
 }
 
-/// The name of the property at `span`, if it has one.
-fn property_name(analysis: &Analysis, span: Span) -> Option<String> {
-    analysis
+/// The name of the property at `span`, if it has one. The subrange of a
+/// variable is checked at the variable's name: `y in [0, 3]`.
+fn property_name(analysis: &Analysis, node: &str, span: Span) -> Option<String> {
+    let written = analysis
         .program
         .nodes()
         .flat_map(|node| &node.body)
         .find_map(|item| match item {
             ast::Item::Property(property) if property.span == span => property.name.clone(),
             _ => None,
-        })
+        });
+    written.or_else(|| range_name(analysis, node, span, false))
+}
+
+/// `x in [0, 3]` for the variable of `node` named at `span`: an input if
+/// `input`, else an output or a local variable.
+fn range_name(analysis: &Analysis, node: &str, span: Span, input: bool) -> Option<String> {
+    let root = analysis
+        .program
+        .nodes()
+        .find(|each| each.name.name == node)?;
+    let mut decls: Box<dyn Iterator<Item = &ast::VarDecl>> = if input {
+        Box::new(root.inputs.iter())
+    } else {
+        Box::new(root.outputs.iter().chain(&root.locals))
+    };
+    let decl = decls.find(|decl| decl.name.span == span)?;
+    let ty = analysis.symbols.variables.get(node)?.get(&decl.name.name)?;
+    Some(format!("{} in {}", decl.name.name, ty.range_text()))
 }
 
 /// Runs `node` on `inputs`: one entry per step, with one value per input in
@@ -196,7 +226,7 @@ pub fn simulate(
         steps: Vec::new(),
     };
     let mut properties: Vec<PropertyResult> = Vec::new();
-    let mut failed_assertions: Vec<(Span, usize)> = Vec::new();
+    let mut failed_assertions: Vec<FailedAssertion> = Vec::new();
 
     // A node without inputs gets an empty set of values in every step.
     let none = Vec::new();
@@ -238,7 +268,7 @@ pub fn simulate(
             if properties.len() <= index {
                 properties.push(PropertyResult {
                     span,
-                    name: property_name(analysis, span),
+                    name: property_name(analysis, node, span),
                     violated_at: None,
                     undefined_at: None,
                 });
@@ -251,8 +281,12 @@ pub fn simulate(
             }
         }
         for span in result.failed_assertions {
-            if !failed_assertions.iter().any(|(seen, _)| *seen == span) {
-                failed_assertions.push((span, step));
+            if !failed_assertions.iter().any(|seen| seen.span == span) {
+                failed_assertions.push(FailedAssertion {
+                    span,
+                    name: range_name(analysis, node, span, true),
+                    step,
+                });
             }
         }
     }

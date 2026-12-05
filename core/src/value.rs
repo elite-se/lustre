@@ -38,7 +38,7 @@ impl Value {
     pub fn fits(&self, ty: &Type) -> bool {
         match (self, ty) {
             (Value::Bool(_), Type::Bool)
-            | (Value::Int(_), Type::Int)
+            | (Value::Int(_), Type::Int | Type::Subrange(_))
             | (Value::Real(_), Type::Real) => true,
             (Value::Enum(name), Type::Enum(ty)) => ty.variants.contains(name),
             (Value::Machine(machine, _), Type::Machine(ty)) => machine == ty,
@@ -87,7 +87,8 @@ impl Value {
                 "false" | "0" => Ok(Value::Bool(false)),
                 _ => Err(invalid()),
             },
-            Type::Int => text.parse().map(Value::Int).map_err(|_| invalid()),
+            // A value outside a subrange is read; the run reports it.
+            Type::Int | Type::Subrange(_) => text.parse().map(Value::Int).map_err(|_| invalid()),
             Type::Real => parse_real(text).map(Value::Real).ok_or_else(invalid),
             Type::Array(element, size) => {
                 let inner = text

@@ -61,13 +61,21 @@ localDecl
     ;
 
 // `int^3` is an array of three `int`; `int^2^3` an array of three `int^2`.
+// As in Kind 2, a subrange is of `int` only, and `subrange [0, 3] of int ^ 2`
+// is an array of two subranges. `*` leaves a side open.
 typeName
     : 'bool'
     | 'int'
     | 'real'
     | MACHINE_TYPE
     | IDENT
+    | 'subrange' '[' low=rangeBound ',' high=rangeBound ']' 'of' 'int'
     | typeName '^' arraySize
+    ;
+
+rangeBound
+    : '*'
+    | expr
     ;
 
 // Not a whole expression, so that `int^2^3` is not `int^(2^3)`.

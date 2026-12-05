@@ -200,3 +200,20 @@ S4 -> S4 [not c.press]
 "
     );
 }
+
+/// A small subrange input is listed value by value, like an enumeration, and
+/// the node assumes it stays in its range.
+#[test]
+fn a_small_subrange_input_reads_as_its_values() {
+    let flat = graph(&["../core/tests/corpus/gearbox.lus"]);
+    assert!(flat.contains("S1 -> S2 [shift = 1 and clutch]\n"), "{flat}");
+    assert!(
+        flat.contains("S2 -> S2 [not clutch or shift = 0]\n"),
+        "{flat}"
+    );
+    assert!(
+        flat.contains("S5 -> S5 [shift <> -1 or not clutch]\n"),
+        "{flat}"
+    );
+    assert_eq!(flat.matches(": g = ").count(), 5, "{flat}");
+}

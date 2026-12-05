@@ -1,0 +1,7 @@
+const half: real = 0.5;
+const c: subrange [0, 3] of int = 5;
+
+node n(x: subrange [0.0, 1] of int; y: subrange [half, *] of int) returns (z: int);
+let
+  z = x + y;
+tel

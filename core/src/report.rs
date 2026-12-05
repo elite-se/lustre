@@ -241,6 +241,8 @@ pub struct PropertyRunReport {
 #[cfg_attr(feature = "typescript", derive(TS))]
 pub struct AssertionReport {
     pub place: Place,
+    /// For the subrange of an input: `x in [0, 10]`.
+    pub name: Option<String>,
     /// The first step in which the assertion was false.
     pub step: usize,
 }
@@ -272,9 +274,10 @@ impl RunReport {
             failed_assertions: run
                 .failed_assertions
                 .iter()
-                .map(|(span, step)| AssertionReport {
-                    place: Place::of(*span, source),
-                    step: *step,
+                .map(|assertion| AssertionReport {
+                    place: Place::of(assertion.span, source),
+                    name: assertion.name.clone(),
+                    step: assertion.step,
                 })
                 .collect(),
         }
@@ -369,6 +372,13 @@ impl OutcomeReport {
 pub enum ShapeReport {
     Bool,
     Int,
+    /// An `int` meant to stay between two bounds; `None` for an open side.
+    /// A bound is a number, or the name of the constant input that gives it,
+    /// or the bound as written.
+    Subrange {
+        low: Option<String>,
+        high: Option<String>,
+    },
     Real,
     Machine {
         signed: bool,
@@ -404,6 +414,10 @@ impl ShapeReport {
         match ty {
             Type::Bool => ShapeReport::Bool,
             Type::Int => ShapeReport::Int,
+            Type::Subrange(range) => ShapeReport::Subrange {
+                low: range.low.as_ref().map(ToString::to_string),
+                high: range.high.as_ref().map(ToString::to_string),
+            },
             Type::Real => ShapeReport::Real,
             Type::Machine(machine) => ShapeReport::Machine {
                 signed: machine.signed,

@@ -88,6 +88,12 @@ impl Pass<'_> {
                 defined_at.entry(target.name.clone()).or_insert(target.span);
             }
         }
+        // A bound of a subrange defines nothing, but may call a node.
+        for bound in node.bounds() {
+            if self.needs(bound).is_none() {
+                recursive = true;
+            }
+        }
         self.in_progress.pop();
 
         let summary = if recursive {

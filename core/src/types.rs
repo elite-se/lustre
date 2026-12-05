@@ -18,6 +18,10 @@ pub enum Type {
     Array(Box<Type>, Size),
     /// `type point = struct { x, y: int };`.
     Record(Record),
+    /// `subrange [0, 3] of int`: an `int` that is meant to stay in a range.
+    /// It is an `int` wherever it is used; the range is assumed of the inputs
+    /// of the node analysed and checked everywhere else.
+    Subrange(Range),
     /// What a call to a node with several outputs yields.
     Tuple(Vec<Type>),
     /// The type of an expression that already has an error. It is compatible
@@ -60,6 +64,22 @@ impl fmt::Display for Size {
     }
 }
 
+/// The bounds of a subrange, both included. `None` for a side left open
+/// with `*`. A bound is a size: known, or the text of an expression over the
+/// inputs declared `const`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Range {
+    pub low: Option<Size>,
+    pub high: Option<Size>,
+}
+
+impl fmt::Display for Range {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let side = |bound: &Option<Size>| bound.as_ref().map_or("*".to_owned(), Size::to_string);
+        write!(f, "[{}, {}]", side(&self.low), side(&self.high))
+    }
+}
+
 /// A record type. Two records are the same type only if they have the same
 /// name, as in Kind 2.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,7 +109,43 @@ pub struct Enum {
 
 impl Type {
     pub fn is_numeric(&self) -> bool {
-        matches!(self, Type::Int | Type::Real | Type::Error)
+        matches!(
+            self,
+            Type::Int | Type::Subrange(_) | Type::Real | Type::Error
+        )
+    }
+
+    /// The type that an expression of this type has: a subrange is an `int`,
+    /// an array of subranges an array of `int`. A record keeps its fields,
+    /// since it is the same type wherever it is used.
+    pub fn widened(&self) -> Type {
+        match self {
+            Type::Subrange(_) => Type::Int,
+            Type::Array(element, size) => Type::Array(Box::new(element.widened()), size.clone()),
+            Type::Tuple(elements) => Type::Tuple(elements.iter().map(Type::widened).collect()),
+            other => other.clone(),
+        }
+    }
+
+    /// The ranges of a type with subranges, for the name of the property that
+    /// checks them: `[0, 3]`, also for an array of `subrange [0, 3] of int`.
+    pub fn range_text(&self) -> String {
+        match self {
+            Type::Subrange(range) => range.to_string(),
+            Type::Array(element, _) => element.range_text(),
+            other => format!("the subranges of `{other}`"),
+        }
+    }
+
+    /// Whether a value of this type has a range to stay in, anywhere inside.
+    pub fn has_range(&self) -> bool {
+        match self {
+            Type::Subrange(_) => true,
+            Type::Array(element, _) => element.has_range(),
+            Type::Record(record) => record.fields.iter().any(|(_, field)| field.has_range()),
+            Type::Tuple(elements) => elements.iter().any(Type::has_range),
+            _ => false,
+        }
     }
 
     /// A number of any kind: `int`, `real` or a machine integer.
@@ -101,6 +157,7 @@ impl Type {
     pub fn accepts(&self, other: &Type) -> bool {
         match (self, other) {
             (Type::Error, _) | (_, Type::Error) => true,
+            (Type::Int | Type::Subrange(_), Type::Int | Type::Subrange(_)) => true,
             (Type::Tuple(a), Type::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.accepts(b))
             }
@@ -120,6 +177,7 @@ impl fmt::Display for Type {
             | Type::Enum(Enum { name, .. })
             | Type::Record(Record { name, .. }) => f.write_str(name),
             Type::Machine(machine) => write!(f, "{machine}"),
+            Type::Subrange(range) => write!(f, "subrange {range} of int"),
             Type::Array(element, size) => write!(f, "{element}^{size}"),
             Type::Tuple(elements) => {
                 f.write_str("(")?;

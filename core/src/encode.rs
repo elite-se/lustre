@@ -44,10 +44,18 @@ struct Instance<'a> {
 /// called in several places has one property per instance.
 pub(crate) struct Property<'a> {
     pub span: Span,
-    pub name: Option<&'a str>,
+    pub name: Option<String>,
     /// The instance that the property belongs to; 0 is the root.
     pub instance: usize,
-    expr: &'a ast::Expr,
+    check: Check<'a>,
+}
+
+/// What a property says.
+enum Check<'a> {
+    /// A property written in the program.
+    Expr(&'a ast::Expr),
+    /// A variable of a subrange type stays in its range.
+    Range { variable: &'a str, ty: &'a Type },
 }
 
 /// A `pre` or `fby` of an instance, and the operand whose value it keeps.
@@ -94,7 +102,7 @@ impl<'a> System<'a> {
             properties: Vec::new(),
         };
         system.instantiate(&nodes, root, root.name.name.clone());
-        system.properties = system
+        let mut properties: Vec<Property<'a>> = system
             .instances
             .iter()
             .enumerate()
@@ -102,14 +110,44 @@ impl<'a> System<'a> {
                 each.node.body.iter().filter_map(move |item| match item {
                     ast::Item::Property(property) => Some(Property {
                         span: property.span,
-                        name: property.name.as_deref(),
+                        name: property.name.clone(),
                         instance,
-                        expr: &property.expr,
+                        check: Check::Expr(&property.expr),
                     }),
                     _ => None,
                 })
             })
             .collect();
+        // Subranges, as in Kind 2: the outputs and local variables of the
+        // root, and the inputs and outputs of every call, stay in their
+        // ranges. The inputs of the root are assumed to (`position`).
+        for (instance, each) in system.instances.iter().enumerate() {
+            let node = each.node;
+            let decls: Vec<&'a ast::VarDecl> = if instance == 0 {
+                node.outputs.iter().chain(&node.locals).collect()
+            } else {
+                node.inputs.iter().chain(&node.outputs).collect()
+            };
+            for decl in decls {
+                let name = decl.name.name.as_str();
+                let Some(ty) = analysis
+                    .symbols
+                    .variables
+                    .get(&node.name.name)
+                    .and_then(|variables| variables.get(name))
+                    .filter(|ty| ty.has_range())
+                else {
+                    continue;
+                };
+                properties.push(Property {
+                    span: decl.name.span,
+                    name: Some(format!("{name} in {}", ty.range_text())),
+                    instance,
+                    check: Check::Range { variable: name, ty },
+                });
+            }
+        }
+        system.properties = properties;
         Ok(system)
     }
 
@@ -139,6 +177,9 @@ impl<'a> System<'a> {
                 ast::Item::Property(property) => property.expr.walk(&mut collect),
             }
         }
+        for bound in node.bounds() {
+            bound.walk(&mut collect);
+        }
         for (span, callee, args) in calls {
             if let Some(target) = nodes.get(callee) {
                 let child =
@@ -162,15 +203,17 @@ impl<'a> System<'a> {
     pub(crate) fn delayed(&self) -> Vec<Delayed<'a>> {
         let mut delayed = Vec::new();
         for (instance, each) in self.instances.iter().enumerate() {
-            for item in &each.node.body {
-                let (expr, owner) = match item {
-                    ast::Item::Equation(equation) => (
-                        &equation.rhs,
-                        (!equation.indices.is_empty()).then_some(equation),
-                    ),
-                    ast::Item::Assert(assert) => (&assert.expr, None),
-                    ast::Item::Property(_) => continue,
-                };
+            // The bounds of subranges are read in every step, like assertions.
+            let bounds = each.node.bounds().into_iter().map(|bound| (bound, None));
+            let items = each.node.body.iter().filter_map(|item| match item {
+                ast::Item::Equation(equation) => Some((
+                    &equation.rhs,
+                    (!equation.indices.is_empty()).then_some(equation),
+                )),
+                ast::Item::Assert(assert) => Some((&assert.expr, None)),
+                ast::Item::Property(_) => None,
+            });
+            for (expr, owner) in items.chain(bounds) {
                 expr.walk(&mut |expr: &'a ast::Expr| match &expr.kind {
                     ExprKind::Unary {
                         op: UnaryOp::Pre,
@@ -407,7 +450,7 @@ fn converted(to: MachineType, from: Term, term: Term) -> Term {
 pub(crate) fn sort_of(ty: &Type) -> Option<Sort> {
     Some(match ty {
         Type::Bool => Sort::Bool,
-        Type::Int => Sort::Int,
+        Type::Int | Type::Subrange(_) => Sort::Int,
         Type::Real => Sort::Real,
         Type::Abstract(name) => Sort::Uninterpreted(name.clone()),
         Type::Enum(enumeration) => Sort::Enum(enumeration.name.clone()),
@@ -514,8 +557,20 @@ impl<'a> Unrolling<'a> {
             }
         }
 
-        // An input declared `const` keeps its value.
+        // The inputs of the root stay in their subranges: an assumption, as
+        // in Kind 2.
         let root = &system.instances[0];
+        for input in &root.node.inputs {
+            let name = &input.name.name;
+            if let Some(ty) = system.variable_type(root, name)
+                && let Some(in_range) =
+                    self.in_range(0, ty, Term::var(format!("{}.{name}@{k}", root.path)), k)?
+            {
+                position.constraints.push(in_range);
+            }
+        }
+
+        // An input declared `const` keeps its value.
         if k > 0 {
             for input in root.node.inputs.iter().filter(|input| input.constant) {
                 let at = |k: usize| Term::var(format!("{}.{}@{k}", root.path, input.name.name));
@@ -701,10 +756,93 @@ impl<'a> Unrolling<'a> {
 
     /// Property `index` of the system at position `k`.
     pub(crate) fn property(&mut self, index: usize, k: usize) -> Result<Term, String> {
-        let expr = self.system.properties[index].expr;
-        let instance = self.system.properties[index].instance;
-        let term = self.term(instance, expr, k)?.into_iter().next();
-        term.ok_or_else(|| "a property has no value".to_owned())
+        let property = &self.system.properties[index];
+        let instance = property.instance;
+        match property.check {
+            Check::Expr(expr) => {
+                let term = self.term(instance, expr, k)?.into_iter().next();
+                term.ok_or_else(|| "a property has no value".to_owned())
+            }
+            Check::Range { variable, ty } => {
+                let path = &self.system.instances[instance].path;
+                let value = Term::var(format!("{path}.{variable}@{k}"));
+                Ok(self
+                    .in_range(instance, ty, value, k)?
+                    .unwrap_or(Term::Bool(true)))
+            }
+        }
+    }
+
+    /// That `value`, of type `ty`, lies in the subranges in `ty`: every
+    /// element of an array within its size, every field of a record. `None`
+    /// if `ty` has no subrange.
+    fn in_range(
+        &mut self,
+        index: usize,
+        ty: &'a Type,
+        value: Term,
+        k: usize,
+    ) -> Result<Option<Term>, String> {
+        const MOST: i64 = 64;
+        if !ty.has_range() {
+            return Ok(None);
+        }
+        match ty {
+            Type::Subrange(range) => {
+                let mut sides = Vec::new();
+                if let Some(low) = &range.low {
+                    sides.push(Term::App(
+                        "<=",
+                        vec![self.size_term(index, low, k)?, value.clone()],
+                    ));
+                }
+                if let Some(high) = &range.high {
+                    sides.push(Term::App(
+                        "<=",
+                        vec![value, self.size_term(index, high, k)?],
+                    ));
+                }
+                Ok(Some(Term::and(sides)))
+            }
+            Type::Record(record) => {
+                let mut fields = Vec::new();
+                for (field, field_type) in &record.fields {
+                    let read = Term::Call(field_symbol(&record.name, field), vec![value.clone()]);
+                    fields.extend(self.in_range(index, field_type, read, k)?);
+                }
+                Ok(Some(Term::and(fields)))
+            }
+            Type::Array(element, size) => {
+                let size = self.size_term(index, size, k)?;
+                let select = |at: Term| Term::App("select", vec![value.clone(), at]);
+                if let Term::Int(known) = &size
+                    && let Ok(known) = i64::try_from(known)
+                    && known <= MOST
+                {
+                    let mut elements = Vec::new();
+                    for at in 0..known.max(0) {
+                        let at = Term::Int(BigInt::from(at));
+                        elements.extend(self.in_range(index, element, select(at), k)?);
+                    }
+                    return Ok(Some(Term::and(elements)));
+                }
+                self.fresh += 1;
+                let name = format!("index!{}", self.fresh);
+                let at = Term::var(name.clone());
+                let within = Term::and(vec![
+                    Term::App("<=", vec![Term::Int(BigInt::from(0)), at.clone()]),
+                    Term::App("<", vec![at.clone(), size]),
+                ]);
+                let inside = self
+                    .in_range(index, element, select(at), k)?
+                    .unwrap_or(Term::Bool(true));
+                Ok(Some(Term::Forall(
+                    vec![(name, Sort::Int)],
+                    Box::new(Term::App("=>", vec![within, inside])),
+                )))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// Fresh constants that `property` introduced and that are not declared

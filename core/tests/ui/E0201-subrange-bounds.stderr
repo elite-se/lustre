@@ -1,0 +1,27 @@
+error[E0201]: 5 lies outside `subrange [0, 3] of int`
+ --> E0201-subrange-bounds.lus:2:35
+  |
+2 | const c: subrange [0, 3] of int = 5;
+  |          ----------------------   ^ this is 5
+  |          |
+  |          declared here
+
+error[E0201]: mismatched types
+ --> E0201-subrange-bounds.lus:4:21
+  |
+4 | node n(x: subrange [0.0, 1] of int; y: subrange [half, *] of int) returns (z: int);
+  |                     ^^^ expected `int`, found `real`
+  |
+help: write the literal as `int`
+  |
+4 - node n(x: subrange [0.0, 1] of int; y: subrange [half, *] of int) returns (z: int);
+4 + node n(x: subrange [0, 1] of int; y: subrange [half, *] of int) returns (z: int);
+  |
+
+error[E0201]: mismatched types
+ --> E0201-subrange-bounds.lus:4:50
+  |
+4 | node n(x: subrange [0.0, 1] of int; y: subrange [half, *] of int) returns (z: int);
+  |                                                  ^^^^ expected `int`, found `real`
+  |
+  = help: convert the value with `int ...`

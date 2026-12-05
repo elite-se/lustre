@@ -1,0 +1,7 @@
+type upto = subrange [0, k] of int;
+
+node n(k: int; b: bool; x: subrange [0, k] of int; y: subrange [0, b] of int)
+returns (z: int);
+let
+  z = x + y;
+tel

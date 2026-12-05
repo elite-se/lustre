@@ -458,8 +458,8 @@ export function SimulationPanel({
               <li key={`a${index}`}>
                 <button type="button" className="text-left" onClick={() => reveal(assertion.place)}>
                   <Where place={assertion.place} />
-                  assertion false in step {assertion.step}: the inputs are outside what the node
-                  assumes
+                  {assertion.name === null ? "assertion" : `assumption "${assertion.name}"`} false
+                  in step {assertion.step}: the inputs are outside what the node assumes
                 </button>
               </li>
             ))}

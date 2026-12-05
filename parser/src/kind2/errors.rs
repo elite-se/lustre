@@ -275,7 +275,13 @@ fn syntax_error(
                 .and_then(|rest| rest.strip_suffix('`'))
                 .filter(|token| !token.contains('`'))
             {
-                diagnostic = diagnostic.suggest(format!("add `{token}`"), insert_at, token);
+                // A keyword after a token needs a space between them.
+                let text = if token.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    format!(" {token}")
+                } else {
+                    token.to_owned()
+                };
+                diagnostic = diagnostic.suggest(format!("add `{token}`"), insert_at, text);
             }
             diagnostic
         }
@@ -292,6 +298,9 @@ fn syntax_error(
                 return diagnostic
                     .note("an enumeration can only be the definition of a named type")
                     .help("declare it with `type name = enum { ... };`, and write `name` here");
+            }
+            if expected == "`int`" && source[..found_span.start].trim_end().ends_with("of") {
+                return diagnostic.note("as in Kind 2, a subrange is a range of `int` only");
             }
             if ["struct", "{"].contains(&found_span.text(source)) && expected == "a type" {
                 return diagnostic
@@ -381,7 +390,7 @@ const GROUPS: &[Group] = &[
     Group {
         description: "a type",
         required: &["'bool'", "'int'", "'real'", "IDENT"],
-        optional: &["MACHINE_TYPE"],
+        optional: &["MACHINE_TYPE", "'subrange'"],
     },
     Group {
         description: "an operator",

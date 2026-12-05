@@ -26,10 +26,11 @@ export function inputRows(
   generation: number,
   edits: Edits,
 ): Cell[][] {
-  // A constant input that sizes an array, `int^n`, is a small positive number.
-  const sizes = new Set(
-    [...node.inputs, ...node.outputs].flatMap((param) => sizeNames(param.shape)),
-  );
+  // A constant input that sizes an array, `int^n`, and an input that bounds a
+  // subrange, `subrange [0, k] of int`, are small positive numbers.
+  const params = [...node.inputs, ...node.outputs];
+  const sizes = new Set(params.flatMap((param) => sizeNames(param.shape)));
+  const bounds = new Set(params.flatMap((param) => boundNames(param.shape)));
   return Array.from({ length: steps }, (_, step) => {
     const row: Cell[] = [];
     node.inputs.forEach((input) => {
@@ -40,17 +41,21 @@ export function inputRows(
       }
       // A constant input takes the value of the first step everywhere.
       const at = input.constant ? 0 : step;
-      // An array may take its size from a constant input before it: `int^n`.
-      const sizeOf = (name: string) => {
-        const index = node.inputs.findIndex((other) => other.name === name && other.constant);
+      // An array may take its size from a constant input before it, `int^n`;
+      // a subrange its bounds from any input before it.
+      const valueOf = (name: string, constantOnly: boolean) => {
+        const index = node.inputs.findIndex(
+          (other) => other.name === name && (other.constant || !constantOnly),
+        );
         return index >= 0 && index < row.length ? Number(row[index]) : NaN;
       };
       const seed = `${node.name}/${input.name}/${generation}/${at}`;
-      if (input.constant && input.shape.kind === "int" && sizes.has(input.name)) {
+      const sizing = (input.constant && sizes.has(input.name)) || bounds.has(input.name);
+      if (input.shape.kind === "int" && sizing) {
         row.push(String(1 + Math.floor(uniform(seed) * 8)));
         return;
       }
-      const value = generated(input.shape, seed, sizeOf);
+      const value = generated(input.shape, seed, valueOf);
       row.push(value === undefined ? "" : value);
     });
     return row;
@@ -92,6 +97,22 @@ function sizeNames(shape: ShapeReport): string[] {
   }
 }
 
+/** The names of the variables that are a bound of a subrange in `shape`. */
+function boundNames(shape: ShapeReport): string[] {
+  switch (shape.kind) {
+    case "subrange":
+      return [shape.low, shape.high].filter(
+        (bound): bound is string => bound !== null && /^[A-Za-z_]\w*$/.test(bound),
+      );
+    case "array":
+      return boundNames(shape.element);
+    case "record":
+      return shape.fields.flatMap((field) => boundNames(field.shape));
+    default:
+      return [];
+  }
+}
+
 /**
  * A value of `shape`: a boolean, or text as `simulate` reads it, such as `3`,
  * `[1, 2]` or `{x = 1; y = true}`. `undefined` if none can be written.
@@ -99,7 +120,7 @@ function sizeNames(shape: ShapeReport): string[] {
 function generated(
   shape: ShapeReport,
   seed: string,
-  sizeOf: (name: string) => number,
+  valueOf: (name: string, constantOnly: boolean) => number,
 ): Cell | undefined {
   const random = uniform(seed);
   switch (shape.kind) {
@@ -107,6 +128,18 @@ function generated(
       return random < 0.5;
     case "int":
       return String(Math.floor(random * 21) - 10);
+    // Inside the range; an open side, or one that is not known, is 20 away.
+    case "subrange": {
+      const bound = (text: string | null) =>
+        text === null ? NaN : /^-?\d+$/.test(text) ? Number(text) : valueOf(text, false);
+      let [low, high] = [bound(shape.low), bound(shape.high)];
+      if (Number.isNaN(low) && Number.isNaN(high)) [low, high] = [-10, 10];
+      else if (Number.isNaN(low)) low = high - 20;
+      else if (Number.isNaN(high)) high = low + 20;
+      // An empty range has no value to give; the run reports the assumption.
+      if (low > high) return String(low);
+      return String(low + Math.floor(random * (high - low + 1)));
+    }
     // Machine integers: small numbers too, in range.
     case "machine":
       return String(Math.floor(random * 21) - (shape.signed ? 10 : 0));
@@ -115,11 +148,11 @@ function generated(
     case "enum":
       return shape.variants[Math.floor(random * shape.variants.length)];
     case "array": {
-      const count = /^\d+$/.test(shape.size) ? Number(shape.size) : sizeOf(shape.size);
+      const count = /^\d+$/.test(shape.size) ? Number(shape.size) : valueOf(shape.size, true);
       if (!Number.isInteger(count) || count < 0 || count > 1000) return undefined;
       const elements = [];
       for (let index = 0; index < count; index++) {
-        const element = generated(shape.element, `${seed}/${index}`, sizeOf);
+        const element = generated(shape.element, `${seed}/${index}`, valueOf);
         if (element === undefined) return undefined;
         elements.push(String(element));
       }
@@ -128,7 +161,7 @@ function generated(
     case "record": {
       const fields = [];
       for (const field of shape.fields) {
-        const value = generated(field.shape, `${seed}/${field.name}`, sizeOf);
+        const value = generated(field.shape, `${seed}/${field.name}`, valueOf);
         if (value === undefined) return undefined;
         fields.push(`${field.name} = ${String(value)}`);
       }

@@ -107,6 +107,28 @@ pub struct Node {
     pub span: Span,
 }
 
+impl Node {
+    /// The bounds of the subranges in the types of the node's variables:
+    /// `k` in `x: subrange [0, k] of int`. They are expressions of the node,
+    /// read in every step like its equations.
+    pub fn bounds(&self) -> Vec<&Expr> {
+        fn visit<'a>(ty: &'a Type, out: &mut Vec<&'a Expr>) {
+            match &ty.kind {
+                TypeKind::Array(element, _) => visit(element, out),
+                TypeKind::Subrange(low, high) => {
+                    out.extend([low, high].into_iter().flatten().map(|bound| &**bound));
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for decl in self.inputs.iter().chain(&self.outputs).chain(&self.locals) {
+            visit(&decl.ty, &mut out);
+        }
+        out
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ident {
     pub name: String,
@@ -142,6 +164,9 @@ pub enum TypeKind {
     Enum(Vec<Ident>),
     /// `struct { x: int; y: bool }`: only the definition of a named type.
     Record(Vec<(Ident, Type)>),
+    /// `subrange [low, high] of int`: an `int` between two constant
+    /// expressions; `None` for a side left open with `*`.
+    Subrange(Option<Box<Expr>>, Option<Box<Expr>>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

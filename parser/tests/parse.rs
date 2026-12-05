@@ -439,6 +439,45 @@ fn records_take_the_syntax_of_kind2() {
     );
 }
 
+/// Checked against Kind 2 3.0.0: a subrange is of `int` only, a side may be
+/// left open with `*`, `subrange [0, 3] of int ^ 2` is an array of two
+/// subranges, and `subrange` is a keyword.
+#[test]
+fn subranges_take_the_syntax_of_kind2() {
+    let parsed = parse_ok(
+        "node n(a: subrange [0, n + 1] of int; b: subrange [*, -1] of int; \
+         c: subrange [0, 3] of int ^ 2) returns (y: int); let y = a; tel",
+    );
+    let node = nodes(&parsed.program)[0];
+    let TypeKind::Subrange(Some(low), Some(high)) = &node.inputs[0].ty.kind else {
+        panic!("expected a subrange, got {:?}", node.inputs[0].ty);
+    };
+    assert_eq!(
+        (sexp(low), sexp(high)),
+        ("0".to_owned(), "(Add n 1)".to_owned())
+    );
+    let TypeKind::Subrange(None, Some(high)) = &node.inputs[1].ty.kind else {
+        panic!(
+            "expected a subrange open below, got {:?}",
+            node.inputs[1].ty
+        );
+    };
+    assert_eq!(sexp(high), "(Neg 1)");
+    let TypeKind::Array(element, _) = &node.inputs[2].ty.kind else {
+        panic!("expected an array, got {:?}", node.inputs[2].ty);
+    };
+    assert!(matches!(element.kind, TypeKind::Subrange(..)));
+
+    assert_eq!(
+        messages("node n(x: subrange [0, 1] of real) returns (y: real); let y = x; tel"),
+        ["expected `int`, found `real`"]
+    );
+    assert_eq!(
+        messages("node n(subrange: int) returns (y: int); let y = 1; tel"),
+        ["expected one of `)`, `const`, or an identifier, found `subrange`"]
+    );
+}
+
 fn names_of(idents: &[lustre_parser::ast::Ident]) -> Vec<&str> {
     idents.iter().map(|ident| ident.name.as_str()).collect()
 }

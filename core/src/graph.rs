@@ -36,7 +36,7 @@ use crate::encode::{Mode, System, Unrolling, index_paths, sort_of};
 use crate::machine::{instance_names, lustre_text, shorten};
 use crate::prove::ProveError;
 use crate::smt::{Satisfiability, Solver, SolverSession, Sort, Term, field_symbol, variant_symbol};
-use crate::types::{MachineType, Size, Type};
+use crate::types::{MachineType, Range, Size, Type};
 use crate::value::Value;
 
 /// How far the exploration goes.
@@ -144,7 +144,8 @@ struct Component {
 struct GuardInput {
     solver: String,
     name: String,
-    /// All its values, if it has few: a `bool` or an enumeration.
+    /// All its values, if it has few: a `bool`, an enumeration or a small
+    /// subrange.
     values: Option<Vec<Value>>,
 }
 
@@ -376,6 +377,11 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
                     name: format!("{name}{suffix}"),
                     values: match ty {
                         Some(Type::Bool) => Some(vec![Value::Bool(false), Value::Bool(true)]),
+                        // A small subrange: its values, like an enumeration's.
+                        Some(Type::Subrange(Range {
+                            low: Some(Size::Known(low)),
+                            high: Some(Size::Known(high)),
+                        })) if high - low < 16 => Some((*low..=*high).map(Value::int).collect()),
                         Some(Type::Enum(enumeration)) => Some(
                             enumeration
                                 .variants

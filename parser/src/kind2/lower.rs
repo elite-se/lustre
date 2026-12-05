@@ -601,6 +601,24 @@ fn type_name(ctx: &TypeNameContextAll<'_>) -> Option<ast::Type> {
             span: ctx_span(ctx),
         });
     }
+    // `subrange [low, high] of int`.
+    if let (Some(low), Some(high)) = (ctx.low.as_ref(), ctx.high.as_ref()) {
+        let bound = |bound: &Rc<RangeBoundContextAll<'_>>| {
+            let expr = bound.expr()?;
+            // The parser has reported any syntax error inside.
+            let mut ignored = Vec::new();
+            Some(Box::new(
+                Lowerer {
+                    diagnostics: &mut ignored,
+                }
+                .expr(&expr),
+            ))
+        };
+        return Some(ast::Type {
+            kind: ast::TypeKind::Subrange(bound(low), bound(high)),
+            span: ctx_span(ctx),
+        });
+    }
     let start = ctx.start();
     let token = real_token(&*start)?;
     let kind = match token.get_text() {
