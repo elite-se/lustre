@@ -17,6 +17,15 @@ interface Section {
   lines: string[];
 }
 
+/** What each kind of session does, as the transcript's sections say it. */
+const sectionTitles: Record<SessionRole, string> = {
+  base: "base case",
+  step: "inductive step",
+  invariant: "invariants",
+  graph: "state graph",
+  guards: "guards of the state graph",
+};
+
 /**
  * Wraps `open` so that every session writes down the commands sent, the
  * solver's answers and the time each took, and what each check asks.
@@ -69,7 +78,7 @@ export function recordSessions(open: OpenSession, solver: string): Recording {
       ];
       const body = sections.flatMap((section, index) => [
         "",
-        `; ---- node \`${section.node}\`, ${section.role === "base" ? "base case" : "inductive step"}`,
+        `; ---- node \`${section.node}\`, ${sectionTitles[section.role]}`,
         "",
         ...(index > 0 ? ["(reset)"] : []),
         ...section.lines,

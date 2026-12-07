@@ -9,6 +9,7 @@ use anstream::{eprintln, println};
 use clap::{Parser, Subcommand};
 use lustre_core::prove::{Kind, ProveOptions, Replay, Verdict};
 use lustre_core::report::DiagnosticReport;
+use lustre_core::smt::SolverError;
 use lustre_core::{Analysis, Dialect, Options, Severity, Style};
 use lustre_core::{text, trace};
 
@@ -95,6 +96,16 @@ enum Command {
         #[arg(long, default_value_t = ProveOptions::default().max_depth)]
         max_depth: usize,
 
+        /// How long the invariant engine (IC3) may look for each property, in
+        /// milliseconds; 0 switches it off
+        #[arg(long, default_value_t = ProveOptions::default().invariant_timeout_ms.unwrap_or(0))]
+        invariant_timeout: u64,
+
+        /// Do not look for invariants from templates, such as `x >= 0`, to
+        /// help the induction and the invariant engine
+        #[arg(long)]
+        no_invariant_templates: bool,
+
         /// The Lustre dialect the file is written in
         #[arg(long, default_value = Dialect::Kind2.name(), value_parser = parse_dialect)]
         dialect: Dialect,
@@ -179,10 +190,19 @@ fn main() -> ExitCode {
             node,
             solver,
             max_depth,
+            invariant_timeout,
+            no_invariant_templates,
             dialect,
             features,
         } => match options(dialect, features) {
-            Ok(options) => prove(&file, &options, node, &solver, max_depth),
+            Ok(options) => {
+                let prove_options = ProveOptions {
+                    max_depth,
+                    invariant_timeout_ms: (invariant_timeout > 0).then_some(invariant_timeout),
+                    invariant_templates: !no_invariant_templates,
+                };
+                prove(&file, &options, node, &solver, &prove_options)
+            }
             Err(code) => code,
         },
         Command::Graph {
@@ -500,7 +520,7 @@ fn prove(
     options: &Options,
     node: Option<String>,
     solver: &str,
-    max_depth: usize,
+    prove_options: &ProveOptions,
 ) -> ExitCode {
     let (source, analysis, errors, _) = match analyze(file, options) {
         Ok(analyzed) => analyzed,
@@ -531,13 +551,17 @@ fn prove(
             Ok(sessions) => sessions,
             Err(error) => return fail(error.to_string()),
         };
-        let prove_options = ProveOptions { max_depth };
+        // And one for each query of the invariant engine.
+        let mut open = || {
+            solver::ProcessSession::spawn(solver).map_err(|error| SolverError(error.to_string()))
+        };
         let outcomes = match pollster::block_on(lustre_core::prove::prove(
             &analysis,
             node,
             base,
             step,
-            &prove_options,
+            &mut open,
+            prove_options,
         )) {
             Ok(outcomes) => outcomes,
             Err(error) => return fail(format!("node `{node}`: {error}")),
@@ -564,7 +588,12 @@ fn prove(
                 title.push_str(" (contract alone)");
             }
             match &outcome.verdict {
-                Verdict::Valid { depth } => println!("valid      {title} ({depth}-inductive)"),
+                Verdict::Valid { depth: Some(depth) } => {
+                    println!("valid      {title} ({depth}-inductive)");
+                }
+                Verdict::Valid { depth: None } => {
+                    println!("valid      {title} (by an inductive invariant)");
+                }
                 Verdict::Reachable { step, .. } => {
                     println!("reachable  {title}: active in step {step} of a run");
                 }

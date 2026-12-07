@@ -318,7 +318,15 @@ export function ProofPanel({ outcomes, reveal }: { outcomes: Outcome[]; reveal: 
               )}
             </button>
             <div className="mt-1 ml-26 text-sm text-muted-foreground">
-              {verdict.kind === "valid" && <p>Holds in every step ({verdict.depth}-inductive).</p>}
+              {verdict.kind === "valid" && (
+                <p>
+                  Holds in every step (
+                  {verdict.depth === null
+                    ? "by an inductive invariant"
+                    : `${verdict.depth}-inductive`}
+                  ).
+                </p>
+              )}
               {verdict.kind === "unreachable" && (
                 <p>
                   Active in no step of any run: its <Rich text="`require`" />s never hold together.

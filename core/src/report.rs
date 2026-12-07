@@ -307,8 +307,9 @@ pub enum ReplayReport {
 #[cfg_attr(feature = "typescript", derive(TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum VerdictReport {
-    /// The property holds in every step of every run.
-    Valid { depth: usize },
+    /// The property holds in every step of every run: `depth`-inductive, or,
+    /// without a depth, implied by an inductive invariant.
+    Valid { depth: Option<usize> },
     /// The property is false in step `step` of the run in `trace`.
     Falsified {
         step: usize,

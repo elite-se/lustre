@@ -174,8 +174,9 @@ pub fn simulate(
 
 /// Proves the properties of `node`, or of the nodes that Kind 2 would analyse
 /// if `node` is not given. `open_session(node, role)` is called twice per
-/// node, for the base case and for the inductive step. Resolves
-/// to a list of outcome reports.
+/// node, for the base case and for the inductive step, and once for each
+/// query that looks for invariants, with the role `"invariant"`. Resolves to
+/// a list of outcome reports.
 #[wasm_bindgen]
 pub async fn prove(
     source: String,
@@ -189,12 +190,20 @@ pub async fn prove(
         Some(node) => vec![node],
         None => nodes_to_prove(&analysis),
     };
-    let options = ProveOptions { max_depth };
+    let options = ProveOptions {
+        max_depth,
+        ..ProveOptions::default()
+    };
     let mut reports = Vec::new();
     for node in nodes {
         let base = JsSession::open(&open_session, &node, "base")?;
         let step = JsSession::open(&open_session, &node, "step")?;
-        let outcomes = prove_node(&analysis, &node, base, step, &options)
+        // A fresh session for each query that looks for invariants.
+        let mut open = || {
+            JsSession::open(&open_session, &node, "invariant")
+                .map_err(|_| SolverError("cannot open a solver session".to_owned()))
+        };
+        let outcomes = prove_node(&analysis, &node, base, step, &mut open, &options)
             .await
             .map_err(|error| JsError::new(&format!("node `{node}`: {error}")))?;
         reports.extend(
@@ -305,8 +314,8 @@ struct JsSession {
 }
 
 impl JsSession {
-    /// Calls `open_session(node, role)`, where `role` is `"base"` or
-    /// `"step"`: the session for the base case or for the inductive step.
+    /// Calls `open_session(node, role)`, where `role` says what the session
+    /// is for: `"base"`, `"step"`, `"invariant"`, `"graph"` or `"guards"`.
     fn open(open_session: &Function, node: &str, role: &str) -> Result<Self, JsError> {
         let session = open_session
             .call2(

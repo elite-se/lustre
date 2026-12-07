@@ -323,7 +323,7 @@ Worker.
 | M4 ✓ | WASM build and web app with in-browser solving. | A property is proved and a counterexample is shown, with no server. Done 2026-12-04; see section 7.7. |
 | M5 | Machine integers, enums, records, arrays, subranges. | Verdicts match Kind 2 on programs using them. |
 | M6 | Contracts and compositional verification. | Verdicts match Kind 2 on contract examples. |
-| M7 | IC3, invariant generation, path compression for k-induction, more solvers, parallel engines, LSP. | To be scoped after M6. |
+| M7 | IC3, invariant generation, path compression for k-induction, more solvers, parallel engines, LSP. | Every property of the web examples that Kind 2 decides is decided (done, see section 7.15); the rest to be scoped. |
 
 ### 7.1 M0 results
 
@@ -1009,9 +1009,9 @@ What a contract item does depends on its node, as in Kind 2 with its default opt
   a call of a node with an output in a subrange of constant bounds is always kept.
 - **Comparison**: on all the probes, every property that Kind 2 reports is reported
   with the same verdict and at the same line, except one that needs invariants (M7). On the web examples every
-  decided verdict agrees; ten properties that Kind 2 proves with invariant generation
-  or IC3 are unknown here (M7), and proving them deeper costs minutes, so the
-  verdict test now stops at depth 10. M7 is done when these ten are decided.
+  decided verdict agrees; thirteen properties that Kind 2 proves with invariant
+  generation or IC3 are unknown here (M7), and proving them deeper costs minutes, so
+  the verdict test now stops at depth 10. M7 is done when these thirteen are decided.
 - **Subrange checks that Kind 2 makes candidates** (flag `subrange-candidates`, on
   by default). Kind 2 3.0.0 narrows the type of every variable by an interval
   analysis of its equation (`lustreAbstractInterpretation.ml`). Where the subrange of
@@ -1033,6 +1033,52 @@ What a contract item does depends on its node, as in Kind 2 with its default opt
   `spec``, `mode `running``), with the verdicts `reachable` and `unreachable`; the
   simulation lists guarantees and `ensure`s.
 
+### 7.15 M7 results so far: invariants
+
+**All thirteen properties are decided**: the web examples have no unknown verdict
+left, and every verdict agrees with Kind 2. The thirteen are T2, T3 and the
+`ensure`s of `running` and `stopped` in `StopwatchSpec`; "Accelerating", "Bounded
+speed" and "Sprinting" in `Car`; R7a and R7b in `ElevatorSpec`; guarantee 1 of
+`CruiseController`; two properties of `5810`; and "No crashes" of
+`RailroadController`. The verdict test at depth 10 takes about 20 s, where it took
+minutes. The probes of M5 and M6 agree with Kind 2 as before, now with
+`ghost-state-modes` too; the remaining differences are Kind 2's crashes
+(`kind2-caveats.md`).
+
+Two helpers join k-induction once it has tried 4 steps (`INVARIANT_AFTER`) and
+something is still open. Shallow counterexamples and easy proofs come first, and
+pay nothing for them.
+
+- **Invariants from templates** (`core/src/invgen.rs`), as Kind 2's invariant
+  generators find them. The candidates are `b` and `not b` for every `bool` variable
+  of every instance, and `x >= c`, `x <= c`, `x = c` for every `int` and `real`
+  variable and every number written in the program (at most 24 per sort, with 0).
+  As in Houdini, the candidates false in some run within 2 steps go, then the ones
+  that can become false after 2 steps in which all held, until none can. What is left
+  is 2-inductive as a whole. The step session assumes it in every position, and the
+  invariant engine gets it as lemmas. `Sprinting` needs exactly that: Kind 2 proves
+  it with `s <= 10`, `on`, `t >= 0` and `cruiseSpeed = 10` among its invariants;
+  here k-induction proves it 8-inductive once the templates found them.
+- **An invariant engine** (`core/src/chc.rs`): Z3's Spacer, an IC3 engine, through
+  constrained Horn clauses. The state between two steps is whether the next step is
+  the first, the memory of every `pre` and `fby`, the `const` inputs and the free
+  constants. A new encoder mode, `Mode::Step`, gives one step of the transition
+  relation, with `->` as an `ite` on the first-step flag and every `pre` reading a
+  memory. One query per open property, in a fresh session, with a timeout of 20 s;
+  the properties proved so far are lemmas. A `forall` (an array whose size depends on
+  an input) or a `pre` inside an indexed definition keeps a property out of its reach,
+  and a solver without the `HORN` logic has no such engine. Its proofs print as
+  `valid (by an inductive invariant)`.
+
+The CLI switches each off: `--invariant-timeout 0` the engine,
+`--no-invariant-templates` the templates. Sessions for both have the role
+`invariant`; the SMT-LIB transcript of the web app has them as sections of their
+own. In the browser, Z3 compiled to WebAssembly runs both: `Car` is proved in about
+40 s.
+
+Still open in M7: path compression for k-induction, more solvers, engines in
+parallel, the LSP.
+
 ## 8. Risks
 
 - **R1: `antlr4rust` is not an official ANTLR target.** Its generator lives in a fork
@@ -1044,8 +1090,10 @@ What a contract item does depends on its node, as in Kind 2 with its default opt
 - **R3: Parallel engines.** Kind 2 runs engines as parallel processes. In the browser
   each would need its own worker and solver instance. Engines run one at a time
   until M7.
-- **R4: IC3 needs solver-specific features** such as unsat cores and interpolation.
-  The capability flags on the session exist for this. Not needed before M7.
+- **R4: IC3 needs solver-specific features.** The invariant engine is Z3's own
+  (Spacer, through Horn clauses), so with another solver only the templates and
+  k-induction remain. An IC3 of our own would need unsat cores, for which the
+  capability flags on the session exist.
 - **R5: Compatibility drift.** Kind 2's language keeps changing. The compatibility
   rule is checked against one pinned Kind 2 version.
 - **R6: Syntax-error quality from a generated parser.** ANTLR's default messages

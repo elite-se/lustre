@@ -1,0 +1,7 @@
+-- x never goes down, so it is never -5. That is not k-inductive on its own:
+-- k steps can climb from -5 - k to -5. With the invariant x >= 0, it is.
+node climb(up: bool) returns (x: int);
+let
+  x = 0 -> if up then pre x + 1 else pre x;
+  check "never -5" x <> -5;
+tel

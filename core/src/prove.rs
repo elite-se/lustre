@@ -16,6 +16,12 @@
 //! A proved property is true in every step, so the step session may assume it
 //! from then on. That helps with properties that are not inductive on their
 //! own.
+//!
+//! What k-induction has not decided after [`INVARIANT_AFTER`] steps goes on
+//! with help. Simple invariants from templates (see [`crate::invgen`]) are
+//! assumed from then on, and an IC3 engine, Z3's Spacer, looks for an
+//! inductive invariant that implies the property (see [`crate::chc`]). Each
+//! query of the two has a session of its own.
 
 use std::collections::BTreeMap;
 
@@ -36,13 +42,30 @@ use std::collections::HashMap;
 pub struct ProveOptions {
     /// The largest k that is tried.
     pub max_depth: usize,
+    /// How long the invariant engine may look for each property, in
+    /// milliseconds; `None` switches it off.
+    pub invariant_timeout_ms: Option<u64>,
+    /// Whether invariants from templates help the induction and the
+    /// invariant engine.
+    pub invariant_templates: bool,
 }
 
 impl Default for ProveOptions {
     fn default() -> Self {
-        Self { max_depth: 50 }
+        Self {
+            max_depth: 50,
+            invariant_timeout_ms: Some(20_000),
+            invariant_templates: true,
+        }
     }
 }
+
+/// After k-induction has tried this many steps, the invariant engine takes
+/// what is still open. Shallow counterexamples and easy proofs come first.
+pub const INVARIANT_AFTER: usize = 4;
+
+/// The invariants from templates are this many steps inductive.
+const INVARIANT_DEPTH: usize = 2;
 
 /// Whether the interpreter agrees with a counterexample.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,8 +102,10 @@ pub enum Kind {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// The property holds in every step of every run. It is `depth`-inductive.
-    Valid { depth: usize },
+    /// The property holds in every step of every run. It is `depth`-inductive,
+    /// or, without a depth, implied by an inductive invariant that the
+    /// invariant engine found.
+    Valid { depth: Option<usize> },
     /// The property is false in step `step` of the run in `trace`.
     Falsified {
         step: usize,
@@ -137,12 +162,14 @@ impl From<String> for ProveError {
 }
 
 /// Tries to prove or refute every property of `node`. `base` and `step` are
-/// two fresh sessions with the same solver.
-pub async fn prove<B: SolverSession, S: SolverSession>(
+/// two fresh sessions with the same solver; `open_session` opens a fresh session for
+/// each query of the invariant engine.
+pub async fn prove<B: SolverSession, S: SolverSession, H: SolverSession>(
     analysis: &Analysis,
     node: &str,
     base: B,
     step: S,
+    open_session: &mut dyn FnMut() -> Result<H, SolverError>,
     options: &ProveOptions,
 ) -> Result<Vec<Outcome>, ProveError> {
     if analysis.has_errors() {
@@ -195,7 +222,18 @@ pub async fn prove<B: SolverSession, S: SolverSession>(
         // assumed in the next.
         base.push().await?;
         step.push().await?;
-        outcomes.extend(check_system(analysis, node, system, &mut base, &mut step, options).await?);
+        outcomes.extend(
+            check_system(
+                analysis,
+                node,
+                system,
+                &mut base,
+                &mut step,
+                open_session,
+                options,
+            )
+            .await?,
+        );
         base.pop().await?;
         step.pop().await?;
     }
@@ -204,12 +242,13 @@ pub async fn prove<B: SolverSession, S: SolverSession>(
 
 /// Tries to prove or refute every property of `system`, by bounded model
 /// checking and k-induction.
-async fn check_system<B: SolverSession, S: SolverSession>(
+async fn check_system<B: SolverSession, S: SolverSession, H: SolverSession>(
     analysis: &Analysis,
     node: &str,
     system: &System<'_>,
     base: &mut Solver<B>,
     step: &mut Solver<S>,
+    open_session: &mut dyn FnMut() -> Result<H, SolverError>,
     options: &ProveOptions,
 ) -> Result<Vec<Outcome>, ProveError> {
     let mut verdicts: Vec<Option<Verdict>> = vec![None; system.properties.len()];
@@ -249,6 +288,8 @@ async fn check_system<B: SolverSession, S: SolverSession>(
     // The called imported nodes whose assumptions are not proved yet: until
     // they are, the step session cannot take them to have held before.
     let mut doubted: Vec<(usize, Term)> = step_run.assumed_before();
+    // The invariants from templates, once they are generated.
+    let mut invariants: Vec<crate::invgen::Candidate> = Vec::new();
 
     for k in 0..=options.max_depth {
         add_position(base, base_run.position(k)?).await?;
@@ -276,6 +317,9 @@ async fn check_system<B: SolverSession, S: SolverSession>(
             let holds = step_run.property(index, k)?;
             declare_pending(step, &mut step_run).await?;
             step.assert(&holds).await?;
+        }
+        for invariant in &invariants {
+            step.assert(&invariant.at(k)).await?;
         }
 
         // Base: is the property false in step k?
@@ -311,10 +355,22 @@ async fn check_system<B: SolverSession, S: SolverSession>(
             }
         }
 
-        // Step: does holding in k consecutive steps force the next one?
+        // Once, for what is still open: invariants from templates, which the
+        // induction assumes from then on.
         let open: Vec<usize> = (0..verdicts.len())
             .filter(|index| verdicts[*index].is_none())
             .collect();
+        let helped = k == INVARIANT_AFTER.min(options.max_depth) && !open.is_empty();
+        if helped && options.invariant_templates {
+            invariants = crate::invgen::invariants(system, open_session, INVARIANT_DEPTH).await?;
+            for invariant in &invariants {
+                for position in 0..=k {
+                    step.assert(&invariant.at(position)).await?;
+                }
+            }
+        }
+
+        // Step: does holding in k consecutive steps force the next one?
         for index in open {
             // Build every term first: a term can introduce constants, and those
             // must be declared outside the scope that `pop` removes.
@@ -336,11 +392,33 @@ async fn check_system<B: SolverSession, S: SolverSession>(
             let result = step.check().await?;
             step.pop().await?;
             if result == Satisfiability::Unsat {
-                verdicts[index] = Some(Verdict::Valid { depth: k });
+                verdicts[index] = Some(Verdict::Valid { depth: Some(k) });
                 proved.push(index);
                 for position in 0..=k {
                     let holds = step_run.property(index, position)?;
                     step.assert(&holds).await?;
+                }
+            }
+        }
+
+        // Then, once, the invariant engine for what is still open. A property
+        // that it proves is assumed from then on, by it and by the induction.
+        if helped && let Some(timeout) = options.invariant_timeout_ms {
+            let facts: Vec<Term> = invariants.iter().map(|invariant| invariant.at(0)).collect();
+            let open: Vec<usize> = (0..verdicts.len())
+                .filter(|index| verdicts[*index].is_none())
+                .collect();
+            for index in open {
+                let found =
+                    invariant(system, index, &proved, &facts, open_session, timeout).await?;
+                if found == Satisfiability::Sat {
+                    verdicts[index] = Some(Verdict::Valid { depth: None });
+                    proved.push(index);
+                    for position in 0..=k {
+                        let holds = step_run.property(index, position)?;
+                        declare_pending(step, &mut step_run).await?;
+                        step.assert(&holds).await?;
+                    }
                 }
             }
         }
@@ -357,6 +435,49 @@ async fn check_system<B: SolverSession, S: SolverSession>(
             max_depth + 1
         ))
     }))
+}
+
+/// Asks the invariant engine whether an inductive invariant implies property
+/// `index`, with the properties in `proved` as lemmas: `Sat` if it finds one,
+/// `Unsat` if a run makes the property false, `Unknown` if it cannot tell in
+/// `timeout` milliseconds, or if the property is out of its reach. The
+/// `facts`, terms at position 0, hold in every step.
+async fn invariant<H: SolverSession>(
+    system: &System<'_>,
+    index: usize,
+    proved: &[usize],
+    facts: &[Term],
+    open: &mut dyn FnMut() -> Result<H, SolverError>,
+    timeout: u64,
+) -> Result<Satisfiability, ProveError> {
+    let horn = match crate::chc::Horn::for_property(system, index, proved, facts) {
+        Ok(horn) => horn,
+        // Out of its reach: k-induction goes on alone.
+        Err(_) => return Ok(Satisfiability::Unknown),
+    };
+    // A solver without the logic of Horn clauses has no such engine.
+    let Ok(mut solver) = Solver::start_horn(open()?, timeout).await else {
+        return Ok(Satisfiability::Unknown);
+    };
+    solver.note(&format!(
+        "invariant engine, {}: sat means an inductive invariant implies the property",
+        describe(system, index)
+    ));
+    for sort in system.sorts() {
+        solver.declare_sort(&sort).await?;
+    }
+    for enumeration in system.enums() {
+        solver
+            .declare_enum(&enumeration.name, &enumeration.variants)
+            .await?;
+    }
+    for (record, fields) in system.records() {
+        solver.declare_record(&record, &fields).await?;
+    }
+    for command in &horn.commands {
+        solver.raw(command).await?;
+    }
+    Ok(solver.check().await?)
 }
 
 /// A property as a note names it: by its number, counted from 1, and its

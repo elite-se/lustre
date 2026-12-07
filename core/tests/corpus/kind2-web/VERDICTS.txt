@@ -15,8 +15,8 @@
   node `Mystery`:
   node `Mystery` has no properties
   node `CounterObs`:
-  unknown    property at 5810.lus:162:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
-  unknown    property at 5810.lus:163:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  valid      property at 5810.lus:162:3 (by an inductive invariant)
+  valid      property at 5810.lus:163:3 (by an inductive invariant)
   node `ReqSwitch`:
   valid      property at 5810.lus:217:3 (0-inductive)
   falsified  property at 5810.lus:218:3: false in step 0 of this run
@@ -55,16 +55,16 @@ BacteriaPopulation
   reachable  mode `stable` of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:75:5 (contract alone): active in step 0 of a run
   valid      one mode active of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:24:1 (contract alone) (1-inductive)
 Car
-  unknown    guarantee "Accelerating" at Car.lus:268:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
-  unknown    guarantee "Bounded speed" at Car.lus:272:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
-  unknown    guarantee "Sprinting" at Car.lus:275:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  valid      guarantee "Accelerating" at Car.lus:268:3 (by an inductive invariant)
+  valid      guarantee "Bounded speed" at Car.lus:272:3 (by an inductive invariant)
+  valid      guarantee "Sprinting" at Car.lus:275:3 (by an inductive invariant)
 Const123
   valid      property at Const123.lus:24:1 (2-inductive)
 CruiseController
   valid      assumption at CruiseController.lus:62:3 in CruiseControllerSystem_Impl/SetSpeed@6095 (0-inductive)
   valid      assumption at CruiseController.lus:63:3 in CruiseControllerSystem_Impl/SetSpeed@6095 (0-inductive)
   valid      assumption at CruiseController.lus:77:3 in CruiseControllerSystem_Impl/ControlSpeed@6197 (0-inductive)
-  unknown    guarantee "1. Cruise Controller System is enabled only if desired speed is within Cruise Controller minimum and maximun speed" at CruiseController.lus:99:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  valid      guarantee "1. Cruise Controller System is enabled only if desired speed is within Cruise Controller minimum and maximun speed" at CruiseController.lus:99:3 (by an inductive invariant)
   valid      guarantee "2. Cruise Controller System is disabled initially" at CruiseController.lus:100:3 (0-inductive)
   valid      guarantee "3. When Cruise Controller System is disabled, the desired speed does not get changed" at CruiseController.lus:101:3 (1-inductive)
   valid      guarantee "4. When Cruise Controller System is enabled and speed increase request does not exceed the maximum cruise controller speed, the desired speed is then increased accordingly" at CruiseController.lus:102:3 (1-inductive)
@@ -101,8 +101,8 @@ ElevatorSpec
   valid      guarantee "R4b" of contract `ControlSpec` at ElevatorSpec.lus:204:3 (1-inductive)
   valid      guarantee "R5" of contract `ControlSpec` at ElevatorSpec.lus:207:3 (0-inductive)
   valid      guarantee "R6" of contract `ControlSpec` at ElevatorSpec.lus:210:3 (1-inductive)
-  unknown    guarantee "R7a" of contract `ControlSpec` at ElevatorSpec.lus:214:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
-  unknown    guarantee "R7b" of contract `ControlSpec` at ElevatorSpec.lus:215:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  valid      guarantee "R7a" of contract `ControlSpec` at ElevatorSpec.lus:214:3 (by an inductive invariant)
+  valid      guarantee "R7b" of contract `ControlSpec` at ElevatorSpec.lus:215:3 (by an inductive invariant)
   reachable  mode `blocked` of contract `ControlSpec` at ElevatorSpec.lus:122:3 (contract alone): active in step 0 of a run
   reachable  mode `dispatching1` of contract `ControlSpec` at ElevatorSpec.lus:128:3 (contract alone): active in step 2 of a run
   reachable  mode `dispatching2` of contract `ControlSpec` at ElevatorSpec.lus:135:3 (contract alone): active in step 0 of a run
@@ -121,7 +121,7 @@ Fibonacci
 First
   node `First` has no properties
 RailroadController
-  unknown    "No crashes" at RailroadController.lus:84:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  valid      "No crashes" at RailroadController.lus:84:3 (by an inductive invariant)
   stderr: warning[W0201]: local variable `signal_E` is never read
   stderr:    --> RailroadController.lus:113:7
   stderr:     |
@@ -153,7 +153,7 @@ ReqTrafficLight1
   valid      property at ReqTrafficLight1.lus:110:3 (1-inductive)
   valid      property at ReqTrafficLight1.lus:114:3 (0-inductive)
   falsified  property at ReqTrafficLight1.lus:118:3: false in step 1 of this run
-  valid      property at ReqTrafficLight1.lus:122:3 (9-inductive)
+  valid      property at ReqTrafficLight1.lus:122:3 (by an inductive invariant)
   valid      property at ReqTrafficLight1.lus:126:3 (1-inductive)
 ReqTrafficLight2
   valid      property at ReqTrafficLight2.lus:61:3 (0-inductive)
@@ -169,7 +169,7 @@ ReqTrafficLight2
   valid      property at ReqTrafficLight2.lus:110:3 (1-inductive)
   valid      property at ReqTrafficLight2.lus:114:3 (0-inductive)
   falsified  property at ReqTrafficLight2.lus:118:3: false in step 2 of this run
-  valid      property at ReqTrafficLight2.lus:122:3 (9-inductive)
+  valid      property at ReqTrafficLight2.lus:122:3 (by an inductive invariant)
   valid      property at ReqTrafficLight2.lus:126:3 (1-inductive)
 ReqTrafficLight3
   valid      property at ReqTrafficLight3.lus:60:3 (0-inductive)
@@ -185,7 +185,7 @@ ReqTrafficLight3
   valid      property at ReqTrafficLight3.lus:109:3 (1-inductive)
   valid      property at ReqTrafficLight3.lus:113:3 (0-inductive)
   valid      property at ReqTrafficLight3.lus:117:3 (1-inductive)
-  valid      property at ReqTrafficLight3.lus:121:3 (9-inductive)
+  valid      property at ReqTrafficLight3.lus:121:3 (by an inductive invariant)
   valid      property at ReqTrafficLight3.lus:125:3 (1-inductive)
 RisingEdge
   node `RisingEdge` has no properties
@@ -201,13 +201,13 @@ StopwatchSpec
   valid      guarantee "I1" of contract `stopwatchSpec` at StopwatchSpec.lus:20:3 (1-inductive)
   valid      guarantee "I2" of contract `stopwatchSpec` at StopwatchSpec.lus:21:3 (1-inductive)
   valid      guarantee "T1" of contract `stopwatchSpec` at StopwatchSpec.lus:23:3 (1-inductive)
-  unknown    guarantee "T2" of contract `stopwatchSpec` at StopwatchSpec.lus:27:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
-  unknown    guarantee "T3" of contract `stopwatchSpec` at StopwatchSpec.lus:31:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  valid      guarantee "T2" of contract `stopwatchSpec` at StopwatchSpec.lus:27:3 (by an inductive invariant)
+  valid      guarantee "T3" of contract `stopwatchSpec` at StopwatchSpec.lus:31:3 (by an inductive invariant)
   valid      ensure of mode `resetting` of contract `stopwatchSpec` at StopwatchSpec.lus:41:5 (0-inductive)
   reachable  mode `resetting` of contract `stopwatchSpec` at StopwatchSpec.lus:39:3: active in step 0 of a run
-  unknown    ensure of mode `running` of contract `stopwatchSpec` at StopwatchSpec.lus:50:5: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  valid      ensure of mode `running` of contract `stopwatchSpec` at StopwatchSpec.lus:50:5 (by an inductive invariant)
   reachable  mode `running` of contract `stopwatchSpec` at StopwatchSpec.lus:47:3: active in step 0 of a run
-  unknown    ensure of mode `stopped` of contract `stopwatchSpec` at StopwatchSpec.lus:59:5: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  valid      ensure of mode `stopped` of contract `stopwatchSpec` at StopwatchSpec.lus:59:5 (by an inductive invariant)
   reachable  mode `stopped` of contract `stopwatchSpec` at StopwatchSpec.lus:56:3: active in step 0 of a run
   valid      guarantee "M1" of contract `stopwatchSpec` at StopwatchSpec.lus:63:1 (0-inductive)
   valid      guarantee "M2" of contract `stopwatchSpec` at StopwatchSpec.lus:65:1 (0-inductive)

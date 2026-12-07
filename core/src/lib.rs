@@ -5,12 +5,14 @@
 //! processes. Solvers are reached through a trait that the host implements.
 
 mod causality;
+mod chc;
 pub mod codes;
 pub mod contract;
 mod encode;
 pub mod graph;
 mod interp;
 mod intervals;
+mod invgen;
 pub mod kind2;
 pub mod machine;
 pub mod prove;

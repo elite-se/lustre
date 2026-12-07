@@ -29,7 +29,15 @@ fn prove_reports_the_depth_at_which_a_property_is_inductive() {
 
 #[test]
 fn prove_gives_up_at_the_depth_limit() {
-    let output = lustre(&["prove", "modulo.lus", "--max-depth", "1"]);
+    let output = lustre(&[
+        "prove",
+        "modulo.lus",
+        "--max-depth",
+        "1",
+        "--invariant-timeout",
+        "0",
+        "--no-invariant-templates",
+    ]);
     let stdout = text(&output.stdout);
     assert!(
         stdout.starts_with(
@@ -40,6 +48,47 @@ fn prove_gives_up_at_the_depth_limit() {
     assert!(stdout.contains("valid      \"never negative\""));
     // Nothing is refuted, but not everything is proved.
     assert_eq!(output.status.code(), Some(3));
+}
+
+#[test]
+fn prove_finds_an_invariant_where_induction_stops() {
+    let output = lustre(&[
+        "prove",
+        "modulo.lus",
+        "--max-depth",
+        "1",
+        "--no-invariant-templates",
+    ]);
+    assert_eq!(text(&output.stderr), "");
+    assert_eq!(
+        text(&output.stdout),
+        "valid      \"bounded\" at modulo.lus:7:3 (by an inductive invariant)\n\
+         valid      \"never negative\" at modulo.lus:8:3 (1-inductive)\n"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn invariants_from_templates_help_the_induction() {
+    let output = lustre(&["prove", "climb.lus", "--invariant-timeout", "0"]);
+    assert_eq!(
+        text(&output.stdout),
+        "valid      \"never -5\" at climb.lus:6:3 (4-inductive)\n"
+    );
+    let output = lustre(&[
+        "prove",
+        "climb.lus",
+        "--invariant-timeout",
+        "0",
+        "--no-invariant-templates",
+        "--max-depth",
+        "10",
+    ]);
+    assert!(
+        text(&output.stdout).starts_with("unknown    \"never -5\""),
+        "{}",
+        text(&output.stdout)
+    );
 }
 
 #[test]

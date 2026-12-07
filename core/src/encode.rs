@@ -14,6 +14,10 @@
 //! - [`Mode::Arbitrary`]: position 0 is some later step of a run, reached in
 //!   an unknown way. Whatever came before is unknown, so any value is right.
 //!   `a -> b` is `b` at every position.
+//! - [`Mode::Step`]: position 0 is one step, the first or a later one, as
+//!   [`FIRST`] says. Each `pre` reads a memory of the step before (see
+//!   [`Memory`]). This is the transition relation of the node, one step at a
+//!   time, for engines that look for an invariant.
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,6 +35,19 @@ use num_bigint::BigInt;
 pub(crate) enum Mode {
     Initial,
     Arbitrary,
+    Step,
+}
+
+/// In [`Mode::Step`]: whether the step is the first of the run.
+pub(crate) const FIRST: &str = "step.first";
+
+/// In [`Mode::Step`]: a value that a step reads from the step before, with
+/// the term that gives its value for the step after.
+#[derive(Clone, Debug)]
+pub(crate) struct Memory {
+    pub name: String,
+    pub sort: Sort,
+    pub next: Term,
 }
 
 /// One copy of a node: the root, or the target of one call. The contract of
@@ -524,6 +541,23 @@ impl<'a> System<'a> {
             .then(|| crate::contract::describe(&instance.node.name.name))
     }
 
+    /// The symbols of position `k` that keep their value from step to step:
+    /// the inputs of the root declared `const`.
+    pub(crate) fn fixed_symbols(&self, k: usize) -> Vec<(String, Sort)> {
+        let root = &self.instances[0];
+        root.node
+            .inputs
+            .iter()
+            .filter(|input| input.constant)
+            .filter_map(|input| {
+                let sort = self
+                    .variable_type(root, &input.name.name)
+                    .and_then(sort_of)?;
+                Some((format!("{}.{}@{k}", root.path, input.name.name), sort))
+            })
+            .collect()
+    }
+
     /// Whether instance `index` is a contract, or is called by one.
     pub(crate) fn in_contract(&self, index: usize) -> bool {
         let path = &self.instances[index].path;
@@ -537,6 +571,10 @@ impl<'a> System<'a> {
     }
 
     /// Whether the root's contract has modes, directly or through imports.
+    pub(crate) fn analysis(&self) -> &'a Analysis {
+        self.analysis
+    }
+
     pub(crate) fn root_has_modes(&self) -> bool {
         self.instances.iter().any(|instance| {
             instance.owner == 0
@@ -810,6 +848,16 @@ impl<'a> System<'a> {
     }
 }
 
+/// In [`Mode::Step`]: `first` in the first step, `later` in the others, per
+/// component.
+fn first_or_later(first: Vec<Term>, later: Vec<Term>) -> Vec<Term> {
+    first
+        .into_iter()
+        .zip(later)
+        .map(|(first, later)| Term::App("ite", vec![Term::var(FIRST), first, later]))
+        .collect()
+}
+
 /// Whether `ty` has a subrange whose bounds are constants: known, or open.
 fn constant_range(ty: &Type) -> bool {
     match ty {
@@ -943,6 +991,23 @@ pub(crate) struct Unrolling<'a> {
     bound: Vec<(String, Term)>,
     /// A counter for the names of the variables of `forall`.
     fresh: usize,
+    /// In [`Mode::Step`]: every memory so far, with the expression whose
+    /// value it keeps, or the term of its next value. The terms of the next
+    /// values are made on demand: they can need memories of their own.
+    memories: Vec<(String, Sort, Remembered<'a>)>,
+}
+
+/// What a memory keeps.
+#[derive(Clone)]
+enum Remembered<'a> {
+    /// A component of the value of `expr` in an instance.
+    Expr {
+        instance: usize,
+        expr: &'a ast::Expr,
+        component: usize,
+    },
+    /// A term at position 0.
+    Term(Term),
 }
 
 impl<'a> Unrolling<'a> {
@@ -954,7 +1019,34 @@ impl<'a> Unrolling<'a> {
             declared: HashSet::new(),
             bound: Vec::new(),
             fresh: 0,
+            memories: Vec::new(),
         }
+    }
+
+    /// In [`Mode::Step`]: the memories that the terms made so far read, with
+    /// the terms of their next values. The terms can read further memories,
+    /// which come out of the next call; call it until nothing is new.
+    pub(crate) fn memories(&mut self, known: usize) -> Result<Vec<Memory>, String> {
+        let mut found = Vec::new();
+        let mut at = known;
+        while at < self.memories.len() {
+            let (name, sort, remembered) = self.memories[at].clone();
+            let next = match remembered {
+                Remembered::Term(term) => term,
+                Remembered::Expr {
+                    instance,
+                    expr,
+                    component,
+                } => self
+                    .term(instance, expr, 0)?
+                    .into_iter()
+                    .nth(component)
+                    .ok_or("a memory has no value")?,
+            };
+            found.push(Memory { name, sort, next });
+            at += 1;
+        }
+        Ok(found)
     }
 
     /// Gives the index variables of an indexed definition these terms, for
@@ -1071,6 +1163,19 @@ impl<'a> Unrolling<'a> {
                                 position.declarations.push((before.clone(), Sort::Bool));
                             }
                             Term::var(before)
+                        }
+                        (0, Mode::Step) => {
+                            let before = format!("{}.assumed@before", instance.path);
+                            if self.declared.insert(before.clone()) {
+                                position.declarations.push((before.clone(), Sort::Bool));
+                                let next = Term::var(self.assumed(index, 0));
+                                self.memories.push((
+                                    before.clone(),
+                                    Sort::Bool,
+                                    Remembered::Term(next),
+                                ));
+                            }
+                            Term::or(vec![Term::var(FIRST), Term::var(before)])
                         }
                         (k, _) => Term::var(self.assumed(index, k - 1)),
                     });
@@ -1528,7 +1633,7 @@ impl<'a> Unrolling<'a> {
         &mut self,
         instance: usize,
         place: Span,
-        operand: &ast::Expr,
+        operand: &'a ast::Expr,
     ) -> Result<Vec<Term>, String> {
         let path = &self.system.instances[instance].path;
         let sorts = self.sorts(instance, operand)?;
@@ -1549,6 +1654,13 @@ impl<'a> Unrolling<'a> {
             .filter(|(_, term)| used.contains(term))
             .map(|(_, term)| term.clone())
             .collect();
+        if self.mode == Mode::Step && !used.is_empty() {
+            return Err(
+                "a `pre` inside an indexed definition has one memory per element, \
+                 which the invariant engine does not handle yet"
+                    .to_owned(),
+            );
+        }
         let mut terms = Vec::new();
         for (component, sort) in sorts.into_iter().enumerate() {
             let name = format!("{path}.pre@{}#{component}", place.start);
@@ -1556,7 +1668,15 @@ impl<'a> Unrolling<'a> {
                 .iter()
                 .fold(sort, |sort, _| Sort::Array(Box::new(sort)));
             if self.declared.insert(name.clone()) {
-                self.pending.push((name.clone(), sort));
+                self.pending.push((name.clone(), sort.clone()));
+                if self.mode == Mode::Step {
+                    let remembered = Remembered::Expr {
+                        instance,
+                        expr: operand,
+                        component,
+                    };
+                    self.memories.push((name.clone(), sort, remembered));
+                }
             }
             let term = used.iter().fold(Term::Var(name), |array, index| {
                 Term::App("select", vec![array, index.clone()])
@@ -1712,13 +1832,15 @@ impl<'a> Unrolling<'a> {
                 lhs,
                 rhs,
                 ..
-            } => {
-                if self.mode == Mode::Initial && k == 0 {
-                    self.term(index, lhs, k)
-                } else {
-                    self.term(index, rhs, k)
+            } => match (self.mode, k) {
+                (Mode::Initial, 0) => self.term(index, lhs, k),
+                (Mode::Step, 0) => {
+                    let first = self.term(index, lhs, k)?;
+                    let later = self.term(index, rhs, k)?;
+                    Ok(first_or_later(first, later))
                 }
-            }
+                _ => self.term(index, rhs, k),
+            },
             ExprKind::Binary {
                 op: BinaryOp::Fby,
                 lhs,
@@ -1727,6 +1849,11 @@ impl<'a> Unrolling<'a> {
             } => match (self.mode, k) {
                 (Mode::Initial, 0) => self.term(index, lhs, k),
                 (Mode::Arbitrary, 0) => self.before_first(index, expr.span, rhs),
+                (Mode::Step, 0) => {
+                    let first = self.term(index, lhs, k)?;
+                    let later = self.before_first(index, expr.span, rhs)?;
+                    Ok(first_or_later(first, later))
+                }
                 _ => self.term(index, rhs, k - 1),
             },
             ExprKind::Binary { op, lhs, rhs, .. } => {

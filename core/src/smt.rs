@@ -108,6 +108,19 @@ impl Term {
         Term::App("not", vec![self])
     }
 
+    /// Whether a `forall` is inside.
+    pub fn has_quantifier(&self) -> bool {
+        match self {
+            Term::Forall(..) => true,
+            Term::App(_, args) | Term::Indexed(_, _, args) | Term::Call(_, args) => {
+                args.iter().any(Term::has_quantifier)
+            }
+            Term::ConstArray(_, value) => value.has_quantifier(),
+            Term::Converted { term, .. } => term.has_quantifier(),
+            Term::Bool(_) | Term::Int(_) | Term::Real(_) | Term::Var(_) | Term::Bits(..) => false,
+        }
+    }
+
     pub fn eq(self, other: Term) -> Term {
         Term::App("=", vec![self, other])
     }
@@ -256,6 +269,24 @@ impl<S: SolverSession> Solver<S> {
         let mut solver = Self { session };
         solver.command("(set-option :produce-models true)").await?;
         Ok(solver)
+    }
+
+    /// A session for constrained Horn clauses (`HORN` logic), whose checks
+    /// give up after `timeout` milliseconds.
+    pub async fn start_horn(mut session: S, timeout: u64) -> Result<Self, SolverError> {
+        let reply = session.exchange("(set-option :print-success true)").await?;
+        expect_success("(set-option :print-success true)", &reply)?;
+        let mut solver = Self { session };
+        solver
+            .command(&format!("(set-option :timeout {timeout})"))
+            .await?;
+        solver.command("(set-logic HORN)").await?;
+        Ok(solver)
+    }
+
+    /// A command that the typed methods do not cover, which must succeed.
+    pub async fn raw(&mut self, command: &str) -> Result<(), SolverError> {
+        self.command(command).await
     }
 
     pub fn note(&mut self, text: &str) {

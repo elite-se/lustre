@@ -41,10 +41,11 @@ export interface SolverSession {
 }
 
 /**
- * What a session is for: the base case or the inductive step of a proof, or
- * listing the states of a state graph and simplifying its guards.
+ * What a session is for: the base case or the inductive step of a proof, a
+ * query that looks for invariants, or listing the states of a state graph and
+ * simplifying its guards.
  */
-export type SessionRole = "base" | "step" | "graph" | "guards";
+export type SessionRole = "base" | "step" | "invariant" | "graph" | "guards";
 
 /** Opens a fresh session for `node`, for the given role. */
 export type OpenSession = (node: string, role: SessionRole) => SolverSession;
@@ -81,7 +82,8 @@ export function simulate(
 /**
  * Proves the properties of `node`, or of the nodes that Kind 2 would analyse.
  * `openSession` is called twice per node, for the base case and the inductive
- * step; the sessions are closed afterwards.
+ * step, and once for each query that looks for invariants; the sessions are
+ * closed afterwards.
  */
 export async function prove(
   source: string,
