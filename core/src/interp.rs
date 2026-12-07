@@ -31,6 +31,7 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
+use crate::contract::{self, Contracts};
 use crate::encode::index_paths;
 use crate::types::{MachineType, Size, Type};
 use crate::value::{Value, parse_real, wrap};
@@ -106,9 +107,15 @@ impl<'a> Simulator<'a> {
         let root = *nodes
             .get(node)
             .ok_or_else(|| SimError::new(format!("the program has no node `{node}`")))?;
+        if root.imported {
+            return Err(SimError::new(format!(
+                "node `{node}` is imported: it has no body to run"
+            )));
+        }
 
         let mut program = Program {
             nodes,
+            contracts: &analysis.contracts,
             global_constants: HashMap::new(),
             types: analysis
                 .program
@@ -169,6 +176,8 @@ impl<'a> Simulator<'a> {
 /// The parts of the program that every node instance shares.
 struct Program<'a> {
     nodes: HashMap<&'a str, &'a ast::Node>,
+    /// Every contract, as a node without a body.
+    contracts: &'a Contracts,
     global_constants: HashMap<&'a str, Value>,
     /// The definition of each named type, for the sizes of arrays.
     types: HashMap<&'a str, &'a ast::Type>,
@@ -217,8 +226,8 @@ struct Machine<'a> {
     computing: HashSet<(usize, &'a str)>,
 }
 
-/// The expressions in the body of `node`, the values of its constants, and
-/// the bounds of its subranges.
+/// The expressions in the body of `node`, the values of its constants, the
+/// bounds of its subranges, and, for a contract, its own expressions.
 fn body_exprs(node: &ast::Node) -> Vec<&ast::Expr> {
     let items = node.body.iter().map(|item| match item {
         ast::Item::Equation(equation) => &equation.rhs,
@@ -229,7 +238,15 @@ fn body_exprs(node: &ast::Node) -> Vec<&ast::Expr> {
         .constants
         .iter()
         .filter_map(|constant| constant.value.as_ref());
-    items.chain(constants).chain(node.bounds()).collect()
+    let mut exprs: Vec<&ast::Expr> = items.chain(constants).chain(node.bounds()).collect();
+    if let Some(contract) = node
+        .contract
+        .as_ref()
+        .filter(|_| contract::is_contract(&node.name.name))
+    {
+        contract.for_each_expr(&mut |expr| exprs.push(expr));
+    }
+    exprs
 }
 
 impl<'a> Machine<'a> {
@@ -310,7 +327,109 @@ impl<'a> Machine<'a> {
                 self.instances[index].calls.insert(span, child);
             }
         }
+        // A node's contract is an instance of its own, given the node's
+        // inputs and outputs, and so is every contract that a contract
+        // imports. They are found by their place: the contract's, the import's.
+        let contracts = self.program.contracts;
+        let Some(node) = node else {
+            return index;
+        };
+        if !contract::is_contract(&node.name.name)
+            && let Some((own, arguments)) = contracts.of_node(&node.name.name)
+        {
+            let child = self.instantiate(Some(own), body_exprs(own), Some((index, arguments)));
+            self.instances[index].calls.insert(own.span, child);
+        }
+        if let Some(contract) = node
+            .contract
+            .as_ref()
+            .filter(|_| contract::is_contract(&node.name.name))
+        {
+            for import in contract.imports() {
+                let Some(target) = contracts.declared(&import.contract.name) else {
+                    continue;
+                };
+                let caller = Some((index, import.arguments.as_slice()));
+                let child = self.instantiate(Some(target), body_exprs(target), caller);
+                self.instances[index].calls.insert(import.span, child);
+            }
+        }
         index
+    }
+
+    /// The contract instances of the node in instance `index`: its own, and
+    /// every one that they import.
+    fn contracts_of(&self, index: usize) -> Vec<usize> {
+        let Some(node) = self.instances[index].node else {
+            return Vec::new();
+        };
+        let Some(contract) = &node.contract else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        let mut open: Vec<usize> = self.instances[index]
+            .calls
+            .get(&contract.span)
+            .copied()
+            .into_iter()
+            .collect();
+        while let Some(at) = open.pop() {
+            found.push(at);
+            let imports = self.instances[at]
+                .node
+                .and_then(|node| node.contract.as_ref())
+                .into_iter()
+                .flat_map(|contract| contract.imports());
+            for import in imports {
+                open.extend(self.instances[at].calls.get(&import.span).copied());
+            }
+        }
+        found.sort_unstable();
+        found
+    }
+
+    /// Whether mode `path` is active, read in the contract instance `index`:
+    /// all its `require`s hold.
+    fn mode_active(&mut self, index: usize, path: &'a [ast::Ident]) -> Result<Value, SimError> {
+        let mut at = index;
+        let (last, steps) = path
+            .split_last()
+            .ok_or_else(|| SimError::new("an empty mode reference"))?;
+        for step in steps {
+            let import = self.instances[at]
+                .node
+                .and_then(|node| node.contract.as_ref())
+                .and_then(|contract| {
+                    contract
+                        .imports()
+                        .find(|import| import.contract.name == step.name)
+                });
+            at = import
+                .and_then(|import| self.instances[at].calls.get(&import.span).copied())
+                .ok_or_else(|| {
+                    SimError::at(format!("no imported contract `{}`", step.name), step.span)
+                })?;
+        }
+        let mode = self.instances[at]
+            .node
+            .and_then(|node| node.contract.as_ref())
+            .and_then(|contract| contract.modes().find(|mode| mode.name.name == last.name))
+            .ok_or_else(|| SimError::at(format!("no mode `{}`", last.name), last.span))?;
+        self.requires(at, mode)
+    }
+
+    /// Whether every `require` of `mode` holds in instance `index`. No value
+    /// if one has none and none is false.
+    fn requires(&mut self, index: usize, mode: &'a ast::Mode) -> Result<Value, SimError> {
+        let mut all = Value::Bool(true);
+        for require in &mode.requires {
+            match self.eval(index, &require.expr)? {
+                Value::Bool(false) => return Ok(Value::Bool(false)),
+                Value::Bool(true) => {}
+                _ => all = Value::Nil,
+            }
+        }
+        Ok(all)
     }
 
     fn step(&mut self, inputs: &[Value]) -> Result<Step, SimError> {
@@ -363,6 +482,42 @@ impl<'a> Machine<'a> {
         };
         let outputs = read(&node.outputs)?;
         let locals = read(&node.locals)?;
+
+        // The contract of the root, as in Kind 2: its assumptions are about
+        // the inputs, its guarantees and the `ensure`s of its modes are
+        // checked.
+        for at in self.contracts_of(0) {
+            let Some(contract) = self.instances[at]
+                .node
+                .and_then(|node| node.contract.as_ref())
+            else {
+                continue;
+            };
+            for item in &contract.items {
+                match item {
+                    ast::ContractItem::Assume(condition) => {
+                        if self.eval(at, &condition.expr)? == Value::Bool(false) {
+                            failed_assertions.push(condition.span);
+                        }
+                    }
+                    ast::ContractItem::Guarantee(condition) => {
+                        properties.push((condition.span, self.eval(at, &condition.expr)?));
+                    }
+                    ast::ContractItem::Mode(mode) => {
+                        let active = self.requires(at, mode)?;
+                        for ensure in &mode.ensures {
+                            let value = match active {
+                                Value::Bool(false) => Value::Bool(true),
+                                Value::Bool(true) => self.eval(at, &ensure.expr)?,
+                                _ => Value::Nil,
+                            };
+                            properties.push((ensure.span, value));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
 
         // Subranges, as in Kind 2: the inputs are assumed to stay in theirs,
         // the outputs and local variables are checked.
@@ -486,9 +641,25 @@ impl<'a> Machine<'a> {
             return self.global(name, span);
         };
 
-        // An input of a called node: the argument, computed in the caller.
-        if let Some(position) = node.inputs.iter().position(|decl| decl.name.name == name) {
-            let key = node.inputs[position].name.name.as_str();
+        // An input of a called node: the argument, computed in the caller. A
+        // contract is given its outputs too.
+        let is_contract = contract::is_contract(&node.name.name);
+        let outputs: &[ast::VarDecl] = if is_contract { &node.outputs } else { &[] };
+        if let Some(position) = node
+            .inputs
+            .iter()
+            .chain(outputs)
+            .position(|decl| decl.name.name == name)
+        {
+            let Some(key) = node
+                .inputs
+                .iter()
+                .chain(outputs)
+                .nth(position)
+                .map(|decl| decl.name.name.as_str())
+            else {
+                return Err(SimError::at(format!("`{name}` has no value"), span));
+            };
             let Some((caller, args)) = instance.caller else {
                 return Err(SimError::at(format!("input `{name}` has no value"), span));
             };
@@ -512,6 +683,37 @@ impl<'a> Machine<'a> {
             let key = constant.name.name.as_str();
             self.instances[index].constants.insert(key, value.clone());
             return Ok(value);
+        }
+
+        // A ghost of a contract.
+        if let Some(ghost) = node
+            .contract
+            .iter()
+            .filter(|_| is_contract)
+            .flat_map(|contract| contract.ghosts())
+            .find(|ghost| ghost.name.name == name)
+        {
+            let key = ghost.name.name.as_str();
+            if !self.computing.insert((index, key)) {
+                return Err(SimError::at(
+                    format!("`{name}` depends on itself within one step"),
+                    span,
+                ));
+            }
+            let value = self.eval(index, &ghost.value);
+            self.computing.remove(&(index, key));
+            let value = value?;
+            self.instances[index].values.insert(key, value.clone());
+            return Ok(value);
+        }
+        if node.imported && node.outputs.iter().any(|decl| decl.name.name == name) {
+            return Err(SimError::at(
+                format!(
+                    "node `{}` is imported: it has no body to run",
+                    node.name.name
+                ),
+                span,
+            ));
         }
 
         let Some(&(equation, position)) = instance.equations.get(name) else {
@@ -701,6 +903,7 @@ impl<'a> Machine<'a> {
             ExprKind::Int(text) => Value::Int(text.parse().map_err(|_| bad_literal(expr))?),
             ExprKind::Real(text) => Value::Real(parse_real(text).ok_or_else(|| bad_literal(expr))?),
             ExprKind::Error => Value::Nil,
+            ExprKind::ModeRef(path) => self.mode_active(index, path)?,
             ExprKind::Name(name) => {
                 let bound = match &self.bound {
                     Some((instance, names)) if *instance == index => names
@@ -970,8 +1173,8 @@ fn binary(op: BinaryOp, left: Value, right: Value) -> Result<Value, String> {
         (Gt, Real(a), Real(b)) => Bool(a > b),
         (Ge, Real(a), Real(b)) => Bool(a >= b),
 
-        (And, Bool(a), Bool(b)) => Bool(a && b),
-        (Or, Bool(a), Bool(b)) => Bool(a || b),
+        (And | AndThen, Bool(a), Bool(b)) => Bool(a && b),
+        (Or | OrElse, Bool(a), Bool(b)) => Bool(a || b),
         (Xor, Bool(a), Bool(b)) => Bool(a != b),
         (Implies, Bool(a), Bool(b)) => Bool(!a || b),
 

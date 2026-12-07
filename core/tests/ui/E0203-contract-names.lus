@@ -1,0 +1,18 @@
+contract spec(a: int) returns (b: int);
+let
+  guarantee b >= a;
+tel
+
+node n(x: int) returns (y, z: int);
+(*@contract
+  var g: int = 1;
+  var g: int = 2;
+  mode a (require x > 0;);
+  mode a (require x < 0;);
+  import spec(x) returns (y);
+  import spec(x) returns (z);
+*)
+let
+  y = x;
+  z = x;
+tel

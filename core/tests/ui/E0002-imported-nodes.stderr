@@ -1,0 +1,28 @@
+error[E0002]: the imported node `f` has a body
+ --> E0002-imported-nodes.lus:2:1
+  |
+1 |   node imported f(x: int) returns (y: int);
+  |                 - declared `imported` here
+2 | / let
+3 | |   y = x;
+4 | | tel
+  | |___^ an imported node has no body
+  |
+  = help: remove the body, or `imported` to give the node this body
+
+error[E0002]: node `g` has no body
+ --> E0002-imported-nodes.lus:6:33
+  |
+6 | node g(x: int) returns (y: int);
+  |      - this node                ^ expected `var`, `const` or `let`
+  |
+  = help: add `let ... tel`, or declare the node `imported` if its contract is all there is
+
+error[E0002]: expected one of `)`, `const`, or an identifier, found `in`
+ --> E0002-imported-nodes.lus:8:8
+  |
+8 | node n(in: int) returns (y: int);
+  |        ^^ expected one of `)`, `const`, or an identifier
+  |
+  = note: `in` is a keyword of Kind 2, for a feature that this dialect does not have yet
+  = help: choose another name

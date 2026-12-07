@@ -37,6 +37,7 @@ pub(super) fn program(
         ast::Declaration::Const(constant) => constant.span.start,
         ast::Declaration::Type(ty) => ty.span.start,
         ast::Declaration::Node(node) => node.span.start,
+        ast::Declaration::Contract(contract) => contract.span.start,
     });
     ast::Program { declarations }
 }
@@ -50,9 +51,24 @@ struct Lowerer<'a> {
 
 impl Lowerer<'_> {
     fn include(&mut self, ctx: &IncludeContextAll<'_>) -> Option<ast::Include> {
-        let path = real_token(ctx.path.as_deref()?)?;
+        // `include "file.lus"`, as one token.
+        let token = real_token(ctx.directive.as_deref()?)?;
+        let directive = token.get_text();
+        let quoted = directive.trim_start_matches("include").trim_start();
+        if !(quoted.len() >= 2 && quoted.ends_with('"')) {
+            let start = token_span(token).end - quoted.len();
+            self.diagnostics.push(
+                Diagnostic::error(
+                    codes::UNKNOWN_CHARACTER,
+                    "unterminated string",
+                    Span::new(start, start + 1),
+                )
+                .label("this string is not closed on its line"),
+            );
+        }
+        let path = quoted.trim_matches('"');
         Some(ast::Include {
-            path: path.get_text().trim_matches('"').to_owned(),
+            path: path.to_owned(),
             span: ctx_span(ctx),
         })
     }
@@ -79,7 +95,192 @@ impl Lowerer<'_> {
             }
         } else if let Some(node) = ctx.nodeDecl() {
             out.extend(self.node(&node).map(ast::Declaration::Node));
+        } else if let Some(contract) = ctx.contractDecl() {
+            out.extend(
+                self.contract_decl(&contract)
+                    .map(ast::Declaration::Contract),
+            );
         }
+    }
+
+    fn contract_decl(&mut self, ctx: &ContractDeclContextAll<'_>) -> Option<ast::ContractDecl> {
+        let params = |list: &Option<Rc<ParamListContextAll<'_>>>| {
+            list.as_ref()
+                .map(|list| var_decls(&list.paramGroup_all()))
+                .unwrap_or_default()
+        };
+        let span = ctx_span(ctx);
+        Some(ast::ContractDecl {
+            name: ident(ctx.name.as_deref()?)?,
+            inputs: params(&ctx.inputs),
+            outputs: params(&ctx.outputs),
+            contract: ast::Contract {
+                items: self.contract_items(&ctx.contractItem_all()),
+                span,
+            },
+            span,
+        })
+    }
+
+    fn contract(&mut self, ctx: &ContractContextAll<'_>) -> ast::Contract {
+        ast::Contract {
+            items: self.contract_items(&ctx.contractItem_all()),
+            span: ctx_span(ctx),
+        }
+    }
+
+    fn contract_items(
+        &mut self,
+        items: &[Rc<ContractItemContextAll<'_>>],
+    ) -> Vec<ast::ContractItem> {
+        items
+            .iter()
+            .filter_map(|item| self.contract_item(item))
+            .collect()
+    }
+
+    fn contract_item(&mut self, ctx: &ContractItemContextAll<'_>) -> Option<ast::ContractItem> {
+        let span = contract_item_span(ctx);
+        match ctx {
+            ContractItemContextAll::GhostVarContext(ghost) => {
+                Some(ast::ContractItem::Ghost(ast::Ghost {
+                    name: ident(ghost.name.as_deref()?)?,
+                    ty: ghost.typeName().and_then(|ty| type_name(&ty)),
+                    value: self.operand(ghost.expr(), span),
+                    constant: false,
+                    span,
+                }))
+            }
+            ContractItemContextAll::GhostConstContext(ghost) => {
+                Some(ast::ContractItem::Ghost(ast::Ghost {
+                    name: ident(ghost.name.as_deref()?)?,
+                    ty: ghost.typeName().and_then(|ty| type_name(&ty)),
+                    value: self.operand(ghost.expr(), span),
+                    constant: true,
+                    span,
+                }))
+            }
+            ContractItemContextAll::ImportContractContext(import) => {
+                let mut arguments: Vec<ast::Expr> =
+                    import.expr_all().iter().map(|arg| self.expr(arg)).collect();
+                let inputs = arguments.len();
+                // The first name is the contract's.
+                arguments.extend(idents(&import.IDENT_all()).into_iter().skip(1).map(|name| {
+                    ast::Expr {
+                        span: name.span,
+                        kind: ast::ExprKind::Name(name.name),
+                    }
+                }));
+                Some(ast::ContractItem::Import(ast::Import {
+                    contract: ident(import.name.as_deref()?)?,
+                    arguments,
+                    inputs,
+                    span,
+                }))
+            }
+            ContractItemContextAll::ConditionContext(condition) => {
+                let word = real_token(condition.word.as_deref()?)?;
+                let made =
+                    self.condition(condition.label.as_deref(), condition.expr(), span, false);
+                self.condition_item(word, made)
+            }
+            ContractItemContextAll::WeakConditionContext(condition) => {
+                let weak = real_token(condition.weak.as_deref()?)?;
+                if weak.get_text() != "weakly" {
+                    self.unknown_word(weak, "`weakly`");
+                    return None;
+                }
+                let word = real_token(condition.word.as_deref()?)?;
+                let made = self.condition(condition.label.as_deref(), condition.expr(), span, true);
+                self.condition_item(word, made)
+            }
+            ContractItemContextAll::ModeDeclContext(mode) => {
+                let word = real_token(mode.word.as_deref()?)?;
+                if word.get_text() != "mode" {
+                    self.unknown_word(word, CONTRACT_ITEMS);
+                    return None;
+                }
+                let mut requires = Vec::new();
+                let mut ensures: Vec<ast::Condition> = Vec::new();
+                for item in mode.modeItem_all() {
+                    let item_span = ctx_span(&*item);
+                    let Some(word) = item.word.as_deref().and_then(real_token) else {
+                        continue;
+                    };
+                    let condition =
+                        self.condition(item.label.as_deref(), item.expr(), item_span, false);
+                    match word.get_text() {
+                        "require" if !ensures.is_empty() => self.diagnostics.push(
+                            Diagnostic::error(
+                                codes::SYNTAX_ERROR,
+                                "a `require` comes after an `ensure`",
+                                token_span(word),
+                            )
+                            .label("after an `ensure` of this mode")
+                            .note(
+                                "as in Kind 2, the `require`s of a mode come before its `ensure`s",
+                            ),
+                        ),
+                        "require" => requires.push(condition),
+                        "ensure" => ensures.push(condition),
+                        _ => self.unknown_word(word, "`require` or `ensure`"),
+                    }
+                }
+                Some(ast::ContractItem::Mode(ast::Mode {
+                    name: ident(mode.name.as_deref()?)?,
+                    requires,
+                    ensures,
+                    span,
+                }))
+            }
+            ContractItemContextAll::Error(_) => None,
+        }
+    }
+
+    fn condition(
+        &mut self,
+        label: Option<&(impl Token<Data = str> + ?Sized)>,
+        expr: ExprCtx<'_>,
+        span: Span,
+        weakly: bool,
+    ) -> ast::Condition {
+        ast::Condition {
+            name: label
+                .and_then(real_token)
+                .map(|name| name.get_text().trim_matches('"').to_owned()),
+            weakly,
+            expr: self.operand(expr, span),
+            span,
+        }
+    }
+
+    /// `assume` or `guarantee`, by the word that starts the item.
+    fn condition_item<T: Token<Data = str> + ?Sized>(
+        &mut self,
+        word: &T,
+        condition: ast::Condition,
+    ) -> Option<ast::ContractItem> {
+        match word.get_text() {
+            "assume" => Some(ast::ContractItem::Assume(condition)),
+            "guarantee" => Some(ast::ContractItem::Guarantee(condition)),
+            _ => {
+                self.unknown_word(word, CONTRACT_ITEMS);
+                None
+            }
+        }
+    }
+
+    /// A word where a contract expects one of `expected`.
+    fn unknown_word<T: Token<Data = str> + ?Sized>(&mut self, word: &T, expected: &str) {
+        let text = word.get_text();
+        self.diagnostics.push(
+            Diagnostic::error(
+                codes::SYNTAX_ERROR,
+                format!("expected {expected}, found `{text}`"),
+                token_span(word),
+            )
+            .label(format!("expected {expected}")),
+        );
     }
 
     /// The grammar has one permissive rule for constants; the combinations
@@ -250,9 +451,48 @@ impl Lowerer<'_> {
             }
         }
 
+        let imported = ctx.imported.is_some();
+        let name = ident(ctx.name.as_deref()?)?;
+        let has_body = ctx.body.is_some() || !ctx.localDecl_all().is_empty();
+        let span = ctx_span(ctx);
+        if imported && has_body {
+            let start = ctx
+                .localDecl_all()
+                .first()
+                .map(|local| ctx_span(&**local).start)
+                .or_else(|| {
+                    ctx.body
+                        .as_deref()
+                        .and_then(real_token)
+                        .map(|body| token_span(body).start)
+                })
+                .unwrap_or(span.start);
+            self.diagnostics.push(
+                Diagnostic::error(
+                    codes::SYNTAX_ERROR,
+                    format!("the imported node `{}` has a body", name.name),
+                    Span::new(start, span.end),
+                )
+                .label("an imported node has no body")
+                .secondary(name.span, "declared `imported` here")
+                .help("remove the body, or `imported` to give the node this body"),
+            );
+        } else if !imported && !has_body && !self.has_error_in(span) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    codes::SYNTAX_ERROR,
+                    format!("node `{}` has no body", name.name),
+                    Span::new(span.end, span.end),
+                )
+                .label("expected `var`, `const` or `let`")
+                .secondary(name.span, "this node")
+                .help("add `let ... tel`, or declare the node `imported` if its contract is all there is"),
+            );
+        }
+
         Some(ast::Node {
             kind,
-            name: ident(ctx.name.as_deref()?)?,
+            name,
             inputs: params(&ctx.inputs),
             outputs: params(&ctx.outputs),
             locals,
@@ -270,8 +510,18 @@ impl Lowerer<'_> {
                         .is_none_or(|value| value.get_text() == "true")
                 })
             }),
-            span: ctx_span(ctx),
+            imported,
+            contract: ctx.contract().map(|contract| self.contract(&contract)),
+            span,
         })
+    }
+
+    /// Whether a syntax error has been reported inside `span` already.
+    fn has_error_in(&self, span: Span) -> bool {
+        self.diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.primary.span.start)
+            .any(|start| (span.start..=span.end).contains(&start))
     }
 
     fn item(&mut self, ctx: &BodyItemContextAll<'_>) -> Option<ast::Item> {
@@ -422,6 +672,7 @@ impl Lowerer<'_> {
                 );
                 ExprKind::Error
             }
+            ExprContextAll::ModeRefContext(mode) => ExprKind::ModeRef(idents(&mode.IDENT_all())),
             ExprContextAll::FieldContext(field) => match field.field.as_deref().and_then(ident) {
                 Some(name) => ExprKind::Field {
                     record: Box::new(self.operand(field.expr(), span)),
@@ -634,6 +885,21 @@ fn type_name(ctx: &TypeNameContextAll<'_>) -> Option<ast::Type> {
     })
 }
 
+/// What may start an item of a contract.
+const CONTRACT_ITEMS: &str = "`assume`, `guarantee`, `mode`, `var`, `const` or `import`";
+
+fn contract_item_span(ctx: &ContractItemContextAll<'_>) -> Span {
+    match ctx {
+        ContractItemContextAll::WeakConditionContext(c) => ctx_span(c),
+        ContractItemContextAll::ConditionContext(c) => ctx_span(c),
+        ContractItemContextAll::ModeDeclContext(c) => ctx_span(c),
+        ContractItemContextAll::GhostConstContext(c) => ctx_span(c),
+        ContractItemContextAll::GhostVarContext(c) => ctx_span(c),
+        ContractItemContextAll::ImportContractContext(c) => ctx_span(c),
+        ContractItemContextAll::Error(c) => ctx_span(c),
+    }
+}
+
 fn expr_span(ctx: &ExprContextAll<'_>) -> Span {
     match ctx {
         ExprContextAll::CallContext(c) => ctx_span(c),
@@ -645,6 +911,7 @@ fn expr_span(ctx: &ExprContextAll<'_>) -> Span {
         ExprContextAll::IndexContext(c) => ctx_span(c),
         ExprContextAll::FieldContext(c) => ctx_span(c),
         ExprContextAll::RecordContext(c) => ctx_span(c),
+        ExprContextAll::ModeRefContext(c) => ctx_span(c),
         ExprContextAll::ArrayContext(c) => ctx_span(c),
         ExprContextAll::RepeatContext(c) => ctx_span(c),
         ExprContextAll::UpdateContext(c) => ctx_span(c),
@@ -687,6 +954,9 @@ fn binary_op(text: &str) -> Option<(ast::BinaryOp, &'static str)> {
         ">=" => (Ge, ">="),
         "and" | "&&" => (And, "and"),
         "or" | "||" => (Or, "or"),
+        // With any space between the two words.
+        text if text.starts_with("and") && text.ends_with("then") => (AndThen, "and then"),
+        text if text.starts_with("or") && text.ends_with("else") => (OrElse, "or else"),
         "xor" => (Xor, "xor"),
         "=>" => (Implies, "=>"),
         "->" => (Arrow, "->"),

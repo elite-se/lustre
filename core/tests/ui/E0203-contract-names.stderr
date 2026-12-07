@@ -1,0 +1,25 @@
+error[E0203]: name `g` is already declared
+ --> E0203-contract-names.lus:9:7
+  |
+8 |   var g: int = 1;
+  |       - first declared here
+9 |   var g: int = 2;
+  |       ^ declared again here
+
+error[E0203]: mode `a` is already declared
+  --> E0203-contract-names.lus:11:8
+   |
+10 |   mode a (require x > 0;);
+   |        - first declared here
+11 |   mode a (require x < 0;);
+   |        ^ declared again here
+
+error[E0203]: contract `spec` is imported twice
+  --> E0203-contract-names.lus:13:10
+   |
+12 |   import spec(x) returns (y);
+   |          ---- first imported here
+13 |   import spec(x) returns (z);
+   |          ^^^^ imported again here
+   |
+   = note: as in Kind 2, a contract is imported once: `::c::m` names its modes by the contract

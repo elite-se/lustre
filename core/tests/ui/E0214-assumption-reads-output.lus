@@ -1,0 +1,17 @@
+contract positive(a: int) returns (b: int);
+let
+  assume b > 0;
+tel
+
+node clamp(x: int) returns (y, z: int);
+(*@contract
+  var d: int = y - x;
+  assume y >= 0;
+  assume d = 0;
+  assume true -> pre y >= 0;
+  import positive(z) returns (y);
+*)
+let
+  y = if x > 10 then 10 else x;
+  z = y;
+tel

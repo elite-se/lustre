@@ -1,0 +1,7 @@
+error[E0208]: mode `a` is defined in terms of itself
+ --> E0208-mode-cycle.lus:3:8
+  |
+3 |   mode a (require not ::b;);
+  |        ^ this mode    --- read here
+  |
+  = note: `::a` reads `::b` reads `::c` reads `::a`

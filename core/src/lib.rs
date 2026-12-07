@@ -6,6 +6,7 @@
 
 mod causality;
 pub mod codes;
+pub mod contract;
 mod encode;
 pub mod graph;
 mod interp;
@@ -49,6 +50,13 @@ impl Default for Options {
 }
 
 impl Options {
+    /// Whether `feature` of the `kind2` dialect is on.
+    pub fn kind2(&self, feature: kind2::Feature) -> bool {
+        match self {
+            Options::Kind2(features) => features.is_enabled(feature),
+        }
+    }
+
     /// The dialect with its default feature settings.
     pub fn for_dialect(dialect: Dialect) -> Self {
         match dialect {
@@ -138,6 +146,10 @@ impl std::error::Error for UnknownFeature {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Analysis {
     pub program: ast::Program,
+    /// The dialect and its feature flags that the program was read with.
+    pub options: Options,
+    /// Every contract, as a node without a body (see [`contract`]).
+    pub contracts: contract::Contracts,
     /// The resolved names. Complete only if there are no errors.
     pub symbols: Symbols,
     /// Every problem found, in source order.
@@ -171,10 +183,17 @@ pub fn analyze(source: &str, options: &Options) -> Analysis {
     match options {
         Options::Kind2(features) => kind2::check(&parsed.program, features, &mut diagnostics),
     }
+    let contracts = contract::Contracts::of(&parsed.program);
     let mut symbols = Symbols::default();
     if complete {
-        symbols = typecheck::check(&parsed.program, source, &mut diagnostics);
-        causality::check(&parsed.program, &symbols, &mut diagnostics);
+        symbols = typecheck::check(
+            &parsed.program,
+            &contracts,
+            options,
+            source,
+            &mut diagnostics,
+        );
+        causality::check(&parsed.program, &contracts, &symbols, &mut diagnostics);
     }
 
     diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
@@ -182,6 +201,8 @@ pub fn analyze(source: &str, options: &Options) -> Analysis {
     diagnostics.dedup();
     Analysis {
         program: parsed.program,
+        options: options.clone(),
+        contracts,
         symbols,
         diagnostics,
     }

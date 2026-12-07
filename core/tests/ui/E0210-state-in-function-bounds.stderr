@@ -1,0 +1,17 @@
+error[E0210]: `->` cannot be used in a bound of a function
+ --> E0210-state-in-function-bounds.lus:2:38
+  |
+2 | function f(k: int; x: subrange [0, 0 -> pre k] of int) returns (y: int);
+  |                                      ^^ needs memory from one step to the next
+  |
+  = note: feature `state-in-function-bounds` of dialect `kind2` is off
+  = note: Kind 2 accepts it: the bound then has memory, as in a node
+
+error[E0210]: `pre` cannot be used in a bound of a function
+ --> E0210-state-in-function-bounds.lus:2:41
+  |
+2 | function f(k: int; x: subrange [0, 0 -> pre k] of int) returns (y: int);
+  |                                         ^^^ needs memory from one step to the next
+  |
+  = note: feature `state-in-function-bounds` of dialect `kind2` is off
+  = note: Kind 2 accepts it: the bound then has memory, as in a node

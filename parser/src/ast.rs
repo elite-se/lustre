@@ -18,6 +18,16 @@ impl Program {
             })
     }
 
+    /// The contracts declared on their own, in source order.
+    pub fn contracts(&self) -> impl Iterator<Item = &ContractDecl> {
+        self.declarations
+            .iter()
+            .filter_map(|declaration| match declaration {
+                Declaration::Contract(contract) => Some(contract),
+                _ => None,
+            })
+    }
+
     /// The global constants, in source order.
     pub fn constants(&self) -> impl Iterator<Item = &ConstDecl> {
         self.declarations
@@ -34,9 +44,15 @@ impl Program {
         for constant in self.constants() {
             constant.value.iter().for_each(|value| value.walk(visit));
         }
+        for contract in self.contracts() {
+            contract.contract.for_each_expr(visit);
+        }
         for node in self.nodes() {
             for constant in &node.constants {
                 constant.value.iter().for_each(|value| value.walk(visit));
+            }
+            if let Some(contract) = &node.contract {
+                contract.for_each_expr(visit);
             }
             for item in &node.body {
                 match item {
@@ -55,6 +71,7 @@ pub enum Declaration {
     Const(ConstDecl),
     Type(TypeDecl),
     Node(Node),
+    Contract(ContractDecl),
 }
 
 /// `include "file.lus"`.
@@ -104,6 +121,9 @@ pub struct Node {
     /// Whether the node carries the annotation that makes it the one to
     /// analyse (`--%MAIN;` in the `kind2` dialect).
     pub is_main: bool,
+    /// `node imported`: a node without a body, known only by its contract.
+    pub imported: bool,
+    pub contract: Option<Contract>,
     pub span: Span,
 }
 
@@ -127,6 +147,128 @@ impl Node {
         }
         out
     }
+}
+
+/// What a node assumes of its inputs and guarantees of its outputs:
+/// `(*@contract ... *)` after its signature, in the `kind2` dialect.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Contract {
+    pub items: Vec<ContractItem>,
+    pub span: Span,
+}
+
+impl Contract {
+    /// Calls `visit` on every expression of the contract, parents before
+    /// children.
+    pub fn for_each_expr<'a>(&'a self, visit: &mut impl FnMut(&'a Expr)) {
+        for item in &self.items {
+            match item {
+                ContractItem::Ghost(ghost) => ghost.value.walk(visit),
+                ContractItem::Assume(condition) | ContractItem::Guarantee(condition) => {
+                    condition.expr.walk(visit);
+                }
+                ContractItem::Mode(mode) => {
+                    for condition in mode.requires.iter().chain(&mode.ensures) {
+                        condition.expr.walk(visit);
+                    }
+                }
+                ContractItem::Import(import) => {
+                    import.arguments.iter().for_each(|arg| arg.walk(visit));
+                }
+            }
+        }
+    }
+
+    /// The modes, in source order.
+    pub fn modes(&self) -> impl Iterator<Item = &Mode> {
+        self.items.iter().filter_map(|item| match item {
+            ContractItem::Mode(mode) => Some(mode),
+            _ => None,
+        })
+    }
+
+    /// The imported contracts, in source order.
+    pub fn imports(&self) -> impl Iterator<Item = &Import> {
+        self.items.iter().filter_map(|item| match item {
+            ContractItem::Import(import) => Some(import),
+            _ => None,
+        })
+    }
+
+    /// The ghost variables and constants, in source order.
+    pub fn ghosts(&self) -> impl Iterator<Item = &Ghost> {
+        self.items.iter().filter_map(|item| match item {
+            ContractItem::Ghost(ghost) => Some(ghost),
+            _ => None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContractItem {
+    Ghost(Ghost),
+    /// `assume e;`: what the node expects of its inputs.
+    Assume(Condition),
+    /// `guarantee e;`: what the node promises, while the assumptions hold.
+    Guarantee(Condition),
+    Mode(Mode),
+    Import(Import),
+}
+
+/// `var x: int = e;` or `const c = e;`: a stream that only the contract sees.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ghost {
+    pub name: Ident,
+    /// Always there for a `var`; a `const` may leave it out.
+    pub ty: Option<Type>,
+    pub value: Expr,
+    pub constant: bool,
+    pub span: Span,
+}
+
+/// An assumption, a guarantee, or a `require` or `ensure` of a mode.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Condition {
+    /// The name given to it, without the quotes.
+    pub name: Option<String>,
+    /// `weakly assume` and `weakly guarantee`. Kind 2 treats them like the
+    /// others when it proves.
+    pub weakly: bool,
+    pub expr: Expr,
+    pub span: Span,
+}
+
+/// `mode m (require r; ensure e;);`: while every `require` holds, every
+/// `ensure` must.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mode {
+    pub name: Ident,
+    pub requires: Vec<Condition>,
+    pub ensures: Vec<Condition>,
+    pub span: Span,
+}
+
+/// `import c(x, y) returns (z);`: the items of contract `c`, with its inputs
+/// and outputs standing for these expressions and names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Import {
+    pub contract: Ident,
+    /// The inputs, then the returned names as expressions: what the
+    /// contract's parameters stand for, in the order of its parameters.
+    pub arguments: Vec<Expr>,
+    /// How many of the arguments are inputs.
+    pub inputs: usize,
+    pub span: Span,
+}
+
+/// `contract c(x: int) returns (y: int); let ... tel`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContractDecl {
+    pub name: Ident,
+    pub inputs: Vec<VarDecl>,
+    pub outputs: Vec<VarDecl>,
+    pub contract: Contract,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,6 +351,33 @@ pub struct Expr {
 }
 
 impl Expr {
+    /// The expressions directly inside this one, in source order.
+    pub fn children(&self) -> Vec<&Expr> {
+        match &self.kind {
+            ExprKind::Unary { operand, .. } => vec![operand],
+            ExprKind::Binary { lhs, rhs, .. } => vec![lhs, rhs],
+            ExprKind::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => vec![condition, then_branch, else_branch],
+            ExprKind::Call { args: elements, .. }
+            | ExprKind::Tuple(elements)
+            | ExprKind::Array(elements) => elements.iter().collect(),
+            ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
+                vec![a, b]
+            }
+            ExprKind::Field { record, .. } => vec![record],
+            ExprKind::Record { fields, .. } => fields.iter().map(|(_, value)| value).collect(),
+            ExprKind::Bool(_)
+            | ExprKind::Int(_)
+            | ExprKind::Real(_)
+            | ExprKind::Name(_)
+            | ExprKind::ModeRef(_)
+            | ExprKind::Error => Vec::new(),
+        }
+    }
+
     /// Calls `visit` on this expression and then on everything inside it.
     pub fn walk<'a>(&'a self, visit: &mut impl FnMut(&'a Expr)) {
         visit(self);
@@ -244,6 +413,7 @@ impl Expr {
             | ExprKind::Int(_)
             | ExprKind::Real(_)
             | ExprKind::Name(_)
+            | ExprKind::ModeRef(_)
             | ExprKind::Error => {}
         }
     }
@@ -303,6 +473,9 @@ pub enum ExprKind {
         name: Ident,
         fields: Vec<(Ident, Expr)>,
     },
+    /// `::m` or `::c::m`: whether mode `m` is active, that is, all its
+    /// `require`s hold. Before the mode, the imports that lead to it.
+    ModeRef(Vec<Ident>),
     /// Stands in for an expression that could not be parsed. A diagnostic has
     /// already been reported for it.
     Error,
@@ -369,6 +542,10 @@ pub enum BinaryOp {
     Ge,
     And,
     Or,
+    /// `a and then b`: `and`, with operands that have no state, as in Kind 2.
+    AndThen,
+    /// `a or else b`: `or`, with operands that have no state.
+    OrElse,
     Xor,
     Implies,
     /// `a -> b`: `a` in the first step, `b` afterwards.

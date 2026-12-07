@@ -1,0 +1,17 @@
+-- `f` is called, and nothing checked reads the result: Kind 2 slices it away,
+-- its property and its assertion with it.
+node f(a: int) returns (b: int);
+let
+  b = a;
+  assert a > 0;
+  check "f's own" b = a + 1;
+tel
+
+node n(x: int) returns (z: int);
+var
+  _unused: int;
+let
+  _unused = f(x);
+  z = x;
+  check "positive" z > 0;
+tel

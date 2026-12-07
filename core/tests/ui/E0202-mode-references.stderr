@@ -1,0 +1,42 @@
+error[E0202]: unknown mode `pso`
+  --> E0202-mode-references.lus:10:15
+   |
+10 |   guarantee ::pso => y > 0;
+   |               ^^^ not declared
+   |
+   = note: in the mode reference `::pso`
+help: a mode with a similar name exists
+   |
+10 -   guarantee ::pso => y > 0;
+10 +   guarantee ::pos => y > 0;
+   |
+
+error[E0202]: unknown mode `down`
+  --> E0202-mode-references.lus:11:21
+   |
+11 |   guarantee ::spec::down => y > 0;
+   |                     ^^^^ not declared
+   |
+   = note: in the mode reference `::spec::down`
+
+error[E0202]: unknown imported contract `other`
+  --> E0202-mode-references.lus:12:15
+   |
+12 |   guarantee ::other::up => y > 0;
+   |               ^^^^^ not declared
+   |
+   = note: in the mode reference `::other::up`
+
+error[E0202]: unknown contract `nope`
+  --> E0202-mode-references.lus:13:10
+   |
+13 |   import nope(x) returns (y);
+   |          ^^^^ not declared
+
+error[E0202]: `::pos` names a mode, outside a contract
+  --> E0202-mode-references.lus:16:10
+   |
+16 |   y = if ::pos then x else 0;
+   |          ^^^^^ only a contract can read its modes
+   |
+   = help: compute the condition in the body, or move this into the contract

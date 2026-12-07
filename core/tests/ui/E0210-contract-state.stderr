@@ -1,0 +1,35 @@
+error[E0210]: `->` cannot be used in a function
+ --> E0210-contract-state.lus:7:28
+  |
+7 | (*@contract guarantee true -> y >= pre y; *)
+  |                            ^^ needs memory from one step to the next
+  |
+  = note: the outputs of a function depend only on its inputs in the same step
+  = help: declare it with `node` instead of `function`
+
+error[E0210]: `pre` cannot be used in a function
+ --> E0210-contract-state.lus:7:36
+  |
+7 | (*@contract guarantee true -> y >= pre y; *)
+  |                                    ^^^ needs memory from one step to the next
+  |
+  = note: the outputs of a function depend only on its inputs in the same step
+  = help: declare it with `node` instead of `function`
+
+error[E0210]: `pre` cannot be an operand of `and then`
+  --> E0210-contract-state.lus:14:18
+   |
+14 |   y = a and then pre b;
+   |                  ^^^ keeps state
+   |
+   = note: as in Kind 2, the operands of `and then` have no state: a function may be called, a node may not
+   = help: use `and`, which has no such limit
+
+error[E0210]: a call of node `Prev` cannot be an operand of `or else`
+  --> E0210-contract-state.lus:15:17
+   |
+15 |   z = a or else Prev(1) = 1;
+   |                 ^^^^ keeps state
+   |
+   = note: as in Kind 2, the operands of `or else` have no state: a function may be called, a node may not
+   = help: use `or`, which has no such limit

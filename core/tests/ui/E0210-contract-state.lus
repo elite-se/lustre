@@ -1,0 +1,16 @@
+node Prev(x: int) returns (y: int);
+let
+  y = x -> pre x;
+tel
+
+function f(x: int) returns (y: int);
+(*@contract guarantee true -> y >= pre y; *)
+let
+  y = x;
+tel
+
+node n(a, b: bool) returns (y, z: bool);
+let
+  y = a and then pre b;
+  z = a or else Prev(1) = 1;
+tel

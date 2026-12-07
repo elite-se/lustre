@@ -136,7 +136,8 @@ assertion
 // that the parser can name the Lustre operator and carry on; the lowering
 // code reports them as errors. So is the update `a with .x = e`, which Kind 2
 // reserves but does not support, and a record value without the name of its
-// type, `{ x = 1 }`.
+// type, `{ x = 1 }`. A mode reference, `::m`, is only for contracts; the
+// lowering code reports one anywhere else.
 expr
     : expr '[' index=expr ']'                                          # index
     | expr '.' field=IDENT                                             # field
@@ -144,6 +145,7 @@ expr
     | kind=IDENT? '{' (fieldValue (';' fieldValue)* ';'?)? '}'         # record
     | '(' expr (',' expr)* ')'                                         # paren
     | '[' expr (',' expr)* ']'                                         # array
+    | '::' IDENT ('::' IDENT)*                                         # modeRef
     | value=(BOOL | INT | REAL)                                        # literal
     | IDENT                                                            # name
     | op=('not' | '!' | 'pre' | 'int' | 'real') expr                   # unary
@@ -154,8 +156,8 @@ expr
     | op='-' expr                                                      # unary
     | expr op=('+' | '-') expr                                         # binary
     | expr op=('=' | '<>' | '<' | '<=' | '>' | '>=' | '==' | '!=') expr  # binary
-    | expr op=('and' | '&&') expr                                      # binary
-    | expr op=('or' | 'xor' | '||') expr                               # binary
+    | expr op=('and' | '&&' | AND_THEN) expr                           # binary
+    | expr op=('or' | 'xor' | '||' | OR_ELSE) expr                     # binary
     | <assoc=right> expr op='=>' expr                                  # binary
     | <assoc=right> expr op='->' expr                                  # binary
     | 'if' expr 'then' expr 'else' expr                                # ite
@@ -164,6 +166,10 @@ expr
     ;
 
 BOOL       : 'true' | 'false' ;
+// `a and then b` and `a or else b`, as in Kind 2: `and` and `or` whose
+// operands have no state.
+AND_THEN   : 'and' [ \t\r\n]+ 'then' ;
+OR_ELSE    : 'or' [ \t\r\n]+ 'else' ;
 MACHINE_TYPE
            : 'int8' | 'int16' | 'int32' | 'int64'
            | 'uint8' | 'uint16' | 'uint32' | 'uint64'

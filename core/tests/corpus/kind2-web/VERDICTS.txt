@@ -15,8 +15,8 @@
   node `Mystery`:
   node `Mystery` has no properties
   node `CounterObs`:
-  unknown    property at 5810.lus:162:3: no counterexample of up to 21 steps exists, and the property is not 20-inductive
-  unknown    property at 5810.lus:163:3: no counterexample of up to 21 steps exists, and the property is not 20-inductive
+  unknown    property at 5810.lus:162:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  unknown    property at 5810.lus:163:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
   node `ReqSwitch`:
   valid      property at 5810.lus:217:3 (0-inductive)
   falsified  property at 5810.lus:218:3: false in step 0 of this run
@@ -39,35 +39,75 @@ Abs
   valid      property at Abs.lus:6:4 (0-inductive)
 Array
   valid      property at Array.lus:4:5 (1-inductive)
+BacteriaPopulation
+  valid      guarantee of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:36:4 (1-inductive)
+  valid      guarantee of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:39:4 (0-inductive)
+  valid      guarantee of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:44:4 (2-inductive)
+  valid      guarantee of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:52:4 (2-inductive)
+  valid      ensure of mode `increasing` of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:63:5 (1-inductive)
+  reachable  mode `increasing` of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:57:4: active in step 0 of a run
+  valid      ensure of mode `decreasing` of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:72:5 (1-inductive)
+  reachable  mode `decreasing` of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:66:5: active in step 0 of a run
+  valid      ensure of mode `stable` of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:80:5 (1-inductive)
+  reachable  mode `stable` of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:75:5: active in step 0 of a run
+  reachable  mode `increasing` of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:57:4 (contract alone): active in step 0 of a run
+  reachable  mode `decreasing` of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:66:5 (contract alone): active in step 0 of a run
+  reachable  mode `stable` of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:75:5 (contract alone): active in step 0 of a run
+  valid      one mode active of contract `bacteriaPopulationSpec` at BacteriaPopulation.lus:24:1 (contract alone) (1-inductive)
 Car
-  node `check_CruiseController2` has no properties
-  stderr: warning[W0006]: this contract is ignored
-  stderr:    --> Car.lus:113:1
-  stderr:     |
-  stderr: 113 | (*@contract 
-  stderr:     | ^^^^^^^^^^^ contracts are not supported yet
-  stderr:     |
-  stderr:     = note: Kind 2 reads this comment as a contract of the node
-  stderr:     = note: its assumptions are not used, and its guarantees are not checked
-  stderr: 
-  stderr: warning[W0006]: this contract is ignored
-  stderr:    --> Car.lus:259:1
-  stderr:     |
-  stderr: 259 | (*@contract 
-  stderr:     | ^^^^^^^^^^^ contracts are not supported yet
-  stderr:     |
-  stderr:     = note: Kind 2 reads this comment as a contract of the node
-  stderr:     = note: its assumptions are not used, and its guarantees are not checked
-  stderr: 
-  stderr: Car.lus: 2 warnings
+  unknown    guarantee "Accelerating" at Car.lus:268:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  unknown    guarantee "Bounded speed" at Car.lus:272:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  unknown    guarantee "Sprinting" at Car.lus:275:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
 Const123
   valid      property at Const123.lus:24:1 (2-inductive)
+CruiseController
+  valid      assumption at CruiseController.lus:62:3 in CruiseControllerSystem_Impl/SetSpeed@6095 (0-inductive)
+  valid      assumption at CruiseController.lus:63:3 in CruiseControllerSystem_Impl/SetSpeed@6095 (0-inductive)
+  valid      assumption at CruiseController.lus:77:3 in CruiseControllerSystem_Impl/ControlSpeed@6197 (0-inductive)
+  unknown    guarantee "1. Cruise Controller System is enabled only if desired speed is within Cruise Controller minimum and maximun speed" at CruiseController.lus:99:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  valid      guarantee "2. Cruise Controller System is disabled initially" at CruiseController.lus:100:3 (0-inductive)
+  valid      guarantee "3. When Cruise Controller System is disabled, the desired speed does not get changed" at CruiseController.lus:101:3 (1-inductive)
+  valid      guarantee "4. When Cruise Controller System is enabled and speed increase request does not exceed the maximum cruise controller speed, the desired speed is then increased accordingly" at CruiseController.lus:102:3 (1-inductive)
+  valid      guarantee "5. When Cruise Controller System is enabled and speed decrease request does not make desired speed become less than the minimum cruise controller speed, the desired speed is then decreased accordingly" at CruiseController.lus:103:3 (1-inductive)
+  valid      guarantee "6. When Cruise Controller System is enabled and no button is pressed, the desired speed does not get changed" at CruiseController.lus:104:3 (1-inductive)
+  valid      guarantee "7. Force is zero if Cruise Controller System is enabled and the desired speed is not greater than the current speed" at CruiseController.lus:105:3 (1-inductive)
+  valid      guarantee "8. Force is positive if Cruise Controller System is enabled and the desired speed is greater than the current speed" at CruiseController.lus:106:3 (1-inductive)
 DownCounter
   node `DownCounter` has no properties
 DownCounters
   node `DownCounters` has no properties
 EdgeReq
   valid      property at EdgeReq.lus:41:1 (1-inductive)
+ElevatorSpec
+  valid      ensure of mode `blocked` of contract `ControlSpec` at ElevatorSpec.lus:124:5 (0-inductive)
+  valid      ensure of mode `blocked` of contract `ControlSpec` at ElevatorSpec.lus:125:5 (0-inductive)
+  reachable  mode `blocked` of contract `ControlSpec` at ElevatorSpec.lus:122:3: active in step 0 of a run
+  valid      ensure of mode `dispatching1` of contract `ControlSpec` at ElevatorSpec.lus:131:5 (1-inductive)
+  valid      ensure of mode `dispatching1` of contract `ControlSpec` at ElevatorSpec.lus:132:5 (1-inductive)
+  reachable  mode `dispatching1` of contract `ControlSpec` at ElevatorSpec.lus:128:3: active in step 2 of a run
+  valid      ensure of mode `dispatching2` of contract `ControlSpec` at ElevatorSpec.lus:139:5 (1-inductive)
+  valid      ensure of mode `dispatching2` of contract `ControlSpec` at ElevatorSpec.lus:140:5 (1-inductive)
+  reachable  mode `dispatching2` of contract `ControlSpec` at ElevatorSpec.lus:135:3: active in step 0 of a run
+  valid      ensure of mode `ready` of contract `ControlSpec` at ElevatorSpec.lus:147:5 (1-inductive)
+  valid      ensure of mode `ready` of contract `ControlSpec` at ElevatorSpec.lus:148:5 (1-inductive)
+  reachable  mode `ready` of contract `ControlSpec` at ElevatorSpec.lus:143:3: active in step 0 of a run
+  valid      guarantee "ME" of contract `ControlSpec` at ElevatorSpec.lus:180:3 (0-inductive)
+  valid      guarantee "R1" of contract `ControlSpec` at ElevatorSpec.lus:184:3 (0-inductive)
+  valid      guarantee "R1eq" of contract `ControlSpec` at ElevatorSpec.lus:186:3 (0-inductive)
+  valid      guarantee "R2a" of contract `ControlSpec` at ElevatorSpec.lus:189:3 (0-inductive)
+  valid      guarantee "R2b" of contract `ControlSpec` at ElevatorSpec.lus:190:3 (0-inductive)
+  valid      guarantee "R3" of contract `ControlSpec` at ElevatorSpec.lus:196:3 (1-inductive)
+  valid      guarantee "R4a" of contract `ControlSpec` at ElevatorSpec.lus:203:3 (1-inductive)
+  valid      guarantee "R4b" of contract `ControlSpec` at ElevatorSpec.lus:204:3 (1-inductive)
+  valid      guarantee "R5" of contract `ControlSpec` at ElevatorSpec.lus:207:3 (0-inductive)
+  valid      guarantee "R6" of contract `ControlSpec` at ElevatorSpec.lus:210:3 (1-inductive)
+  unknown    guarantee "R7a" of contract `ControlSpec` at ElevatorSpec.lus:214:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  unknown    guarantee "R7b" of contract `ControlSpec` at ElevatorSpec.lus:215:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  reachable  mode `blocked` of contract `ControlSpec` at ElevatorSpec.lus:122:3 (contract alone): active in step 0 of a run
+  reachable  mode `dispatching1` of contract `ControlSpec` at ElevatorSpec.lus:128:3 (contract alone): active in step 2 of a run
+  reachable  mode `dispatching2` of contract `ControlSpec` at ElevatorSpec.lus:135:3 (contract alone): active in step 0 of a run
+  reachable  mode `ready` of contract `ControlSpec` at ElevatorSpec.lus:143:3 (contract alone): active in step 0 of a run
+  valid      one mode active of contract `ControlSpec` at ElevatorSpec.lus:98:1 (contract alone) (0-inductive)
 EvensFrom
   node `EvensFrom` has no properties
 Factorial
@@ -81,7 +121,7 @@ Fibonacci
 First
   node `First` has no properties
 RailroadController
-  unknown    "No crashes" at RailroadController.lus:84:3: no counterexample of up to 21 steps exists, and the property is not 20-inductive
+  unknown    "No crashes" at RailroadController.lus:84:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
   stderr: warning[W0201]: local variable `signal_E` is never read
   stderr:    --> RailroadController.lus:113:7
   stderr:     |
@@ -157,6 +197,24 @@ SinceIncl
   node `SinceIncl` has no properties
 Sofar
   node `Sofar` has no properties
+StopwatchSpec
+  valid      guarantee "I1" of contract `stopwatchSpec` at StopwatchSpec.lus:20:3 (1-inductive)
+  valid      guarantee "I2" of contract `stopwatchSpec` at StopwatchSpec.lus:21:3 (1-inductive)
+  valid      guarantee "T1" of contract `stopwatchSpec` at StopwatchSpec.lus:23:3 (1-inductive)
+  unknown    guarantee "T2" of contract `stopwatchSpec` at StopwatchSpec.lus:27:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  unknown    guarantee "T3" of contract `stopwatchSpec` at StopwatchSpec.lus:31:3: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  valid      ensure of mode `resetting` of contract `stopwatchSpec` at StopwatchSpec.lus:41:5 (0-inductive)
+  reachable  mode `resetting` of contract `stopwatchSpec` at StopwatchSpec.lus:39:3: active in step 0 of a run
+  unknown    ensure of mode `running` of contract `stopwatchSpec` at StopwatchSpec.lus:50:5: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  reachable  mode `running` of contract `stopwatchSpec` at StopwatchSpec.lus:47:3: active in step 0 of a run
+  unknown    ensure of mode `stopped` of contract `stopwatchSpec` at StopwatchSpec.lus:59:5: no counterexample of up to 11 steps exists, and the property is not 10-inductive
+  reachable  mode `stopped` of contract `stopwatchSpec` at StopwatchSpec.lus:56:3: active in step 0 of a run
+  valid      guarantee "M1" of contract `stopwatchSpec` at StopwatchSpec.lus:63:1 (0-inductive)
+  valid      guarantee "M2" of contract `stopwatchSpec` at StopwatchSpec.lus:65:1 (0-inductive)
+  reachable  mode `resetting` of contract `stopwatchSpec` at StopwatchSpec.lus:39:3 (contract alone): active in step 0 of a run
+  reachable  mode `running` of contract `stopwatchSpec` at StopwatchSpec.lus:47:3 (contract alone): active in step 0 of a run
+  reachable  mode `stopped` of contract `stopwatchSpec` at StopwatchSpec.lus:56:3 (contract alone): active in step 0 of a run
+  valid      one mode active of contract `stopwatchSpec` at StopwatchSpec.lus:6:1 (contract alone) (0-inductive)
 Sum
   node `sum` has no properties
 Switch
@@ -171,6 +229,28 @@ SwitchReq
   valid      property at SwitchReq.lus:98:1 (1-inductive)
 Switches
   node `Switch` has no properties
+Thermostat
+  valid      assumption of contract `SetDesiredTemperatureCon` at Thermostat.lus:33:3 in ThermostatController/SetDesiredTemperature@5988 (0-inductive)
+  valid      guarantee "Setpoint increment" of contract `SetDesiredTemperatureCon` at Thermostat.lus:35:3 in ThermostatController/SetDesiredTemperature@5988 (1-inductive)
+  valid      guarantee "Setpoint decrement" of contract `SetDesiredTemperatureCon` at Thermostat.lus:36:3 in ThermostatController/SetDesiredTemperature@5988 (1-inductive)
+  valid      guarantee "Setpoint invariance" of contract `SetDesiredTemperatureCon` at Thermostat.lus:37:3 in ThermostatController/SetDesiredTemperature@5988 (1-inductive)
+  valid      guarantee "R1" of contract `ThermostatControllerCon` at Thermostat.lus:105:3 (0-inductive)
+  valid      guarantee "R2" of contract `ThermostatControllerCon` at Thermostat.lus:107:3 (0-inductive)
+  valid      guarantee "R3" of contract `ThermostatControllerCon` at Thermostat.lus:109:3 (0-inductive)
+  valid      guarantee "R4" of contract `ThermostatControllerCon` at Thermostat.lus:111:3 (0-inductive)
+  valid      guarantee "R5" of contract `ThermostatControllerCon` at Thermostat.lus:113:3 (0-inductive)
+  valid      guarantee "R6" of contract `ThermostatControllerCon` at Thermostat.lus:115:3 (0-inductive)
+  valid      guarantee "R7" of contract `ThermostatControllerCon` at Thermostat.lus:117:3 (1-inductive)
+  valid      guarantee "R8" of contract `ThermostatControllerCon` at Thermostat.lus:119:3 (1-inductive)
+  valid      guarantee "R9" of contract `ThermostatControllerCon` at Thermostat.lus:121:3 (1-inductive)
+  valid      guarantee "R10" of contract `ThermostatControllerCon` at Thermostat.lus:123:3 (1-inductive)
+  valid      guarantee "R11" of contract `ThermostatControllerCon` at Thermostat.lus:125:3 (1-inductive)
+  valid      guarantee "R12" of contract `ThermostatControllerCon` at Thermostat.lus:127:3 (0-inductive)
+  valid      guarantee "R13" of contract `ThermostatControllerCon` at Thermostat.lus:129:3 (0-inductive)
+  valid      guarantee "R14" of contract `ThermostatControllerCon` at Thermostat.lus:131:3 (0-inductive)
+  valid      guarantee "R15" of contract `ThermostatControllerCon` at Thermostat.lus:133:3 (0-inductive)
+  valid      guarantee "R16" of contract `ThermostatControllerCon` at Thermostat.lus:135:3 (1-inductive)
+  valid      guarantee "R17" of contract `ThermostatControllerCon` at Thermostat.lus:137:3 (1-inductive)
 TrafficLight1
   node `TrafficLight` has no properties
 TrafficLight2

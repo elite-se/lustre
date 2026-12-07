@@ -1,0 +1,29 @@
+warning[W0204]: field `value` is declared twice
+ --> W0204-duplicate-field.lus:1:37
+  |
+1 | type reading = struct { value: int; value: bool };
+  |                         -----       ^^^^^ declared again here
+  |                         |
+  |                         `.value` reads this one
+  |
+  = note: as in Kind 2, a value given for `value` must fit both declarations
+  = help: remove one of them, or give it another name
+
+warning[W0204]: field `x` is declared twice
+ --> W0204-duplicate-field.lus:2:30
+  |
+2 | type same = struct { x: int; x: int };
+  |                      -       ^ declared again here
+  |                      |
+  |                      `.x` reads this one
+  |
+  = note: as in Kind 2, a value given for `x` must fit both declarations
+  = help: remove one of them, or give it another name
+
+error[E0201]: mismatched types
+ --> W0204-duplicate-field.lus:8:25
+  |
+8 |   t = reading { value = i };
+  |                 -----   ^ expected `bool`, found `int`
+  |                 |
+  |                 field `value` is `bool`

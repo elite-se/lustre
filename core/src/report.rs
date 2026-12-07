@@ -13,7 +13,7 @@ use serde::Serialize;
 #[cfg(feature = "typescript")]
 use ts_rs::TS;
 
-use crate::prove::{Outcome, Replay, Verdict};
+use crate::prove::{Kind, Outcome, Replay, Verdict};
 use crate::trace::{Role, Run, Trace};
 use crate::types::Type;
 use crate::value::Value;
@@ -231,6 +231,7 @@ pub struct PropertyRunReport {
     pub place: Place,
     /// The name the property is given in the source, if any.
     pub name: Option<String>,
+    pub kind: KindReport,
     /// The first step in which the property was false.
     pub violated_at: Option<usize>,
     /// The first step in which the property had no value.
@@ -241,8 +242,11 @@ pub struct PropertyRunReport {
 #[cfg_attr(feature = "typescript", derive(TS))]
 pub struct AssertionReport {
     pub place: Place,
-    /// For the subrange of an input: `x in [0, 10]`.
+    /// For the subrange of an input: `x in [0, 10]`. For an assumption of
+    /// the node's contract: its name, if it has one.
     pub name: Option<String>,
+    /// Whether it is an assumption of the node's contract.
+    pub contract: bool,
     /// The first step in which the assertion was false.
     pub step: usize,
 }
@@ -267,6 +271,7 @@ impl RunReport {
                 .map(|property| PropertyRunReport {
                     place: Place::of(property.span, source),
                     name: property.name.clone(),
+                    kind: (&property.kind).into(),
                     violated_at: property.violated_at,
                     undefined_at: property.undefined_at,
                 })
@@ -277,6 +282,7 @@ impl RunReport {
                 .map(|assertion| AssertionReport {
                     place: Place::of(assertion.span, source),
                     name: assertion.name.clone(),
+                    contract: assertion.contract,
                     step: assertion.step,
                 })
                 .collect(),
@@ -312,16 +318,64 @@ pub enum VerdictReport {
         /// Why the interpreter could not confirm the run, if it could not.
         note: Option<String>,
     },
+    /// A mode is active in step `step` of the run in `trace`.
+    Reachable { step: usize, trace: TraceReport },
+    /// A mode is active in no step of any run.
+    Unreachable,
     /// Neither proved nor refuted.
     Unknown { reason: String },
 }
 
+/// What a property is about.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum KindReport {
+    /// `check e;` or `--%PROPERTY e;`.
+    Property,
+    /// A variable of a subrange type stays in its range.
+    Subrange,
+    /// An assumption of a called node's contract, checked at the call.
+    Assumption,
+    Guarantee,
+    /// An `ensure` of a mode.
+    Ensure {
+        mode: String,
+    },
+    /// Whether a mode is active in some step.
+    ModeReachable {
+        mode: String,
+    },
+    /// One of the modes is active in every step.
+    OneModeActive,
+}
+
+impl From<&Kind> for KindReport {
+    fn from(kind: &Kind) -> Self {
+        match kind {
+            Kind::Property => KindReport::Property,
+            Kind::Subrange => KindReport::Subrange,
+            Kind::Assumption => KindReport::Assumption,
+            Kind::Guarantee => KindReport::Guarantee,
+            Kind::Ensure { mode } => KindReport::Ensure { mode: mode.clone() },
+            Kind::ModeReachable { mode } => KindReport::ModeReachable { mode: mode.clone() },
+            Kind::OneModeActive => KindReport::OneModeActive,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[serde(rename_all = "camelCase")]
 pub struct OutcomeReport {
     pub node: String,
     pub place: Place,
     pub name: Option<String>,
+    pub kind: KindReport,
+    /// For an item of a contract: the contract, such as "contract `spec`".
+    pub contract: Option<String>,
+    /// Whether the node's contract was analysed alone, without its body.
+    pub contract_alone: bool,
     /// For a property of a called node: the chain of calls to its instance.
     pub instance: Option<String>,
     pub verdict: VerdictReport,
@@ -331,6 +385,11 @@ impl OutcomeReport {
     pub fn of(node: &str, outcome: &Outcome, source: &str) -> Self {
         let verdict = match &outcome.verdict {
             Verdict::Valid { depth } => VerdictReport::Valid { depth: *depth },
+            Verdict::Reachable { step, trace } => VerdictReport::Reachable {
+                step: *step,
+                trace: trace.into(),
+            },
+            Verdict::Unreachable => VerdictReport::Unreachable,
             Verdict::Unknown(reason) => VerdictReport::Unknown {
                 reason: reason.clone(),
             },
@@ -358,6 +417,9 @@ impl OutcomeReport {
             node: node.to_owned(),
             place: Place::of(outcome.span, source),
             name: outcome.name.clone(),
+            kind: (&outcome.kind).into(),
+            contract: outcome.contract.clone(),
+            contract_alone: outcome.contract_alone,
             instance: outcome.instance.clone(),
             verdict,
         }

@@ -1,0 +1,35 @@
+-- A rate limiter: its output follows the input, but changes by at most
+-- `step` from one step to the next. Its contract says so, with a mode for
+-- each way the output can move.
+const step: int = 2;
+
+contract limiterSpec(x: int) returns (y: int);
+let
+  var before: int = 0 -> pre y;
+  assume "the input moves by at most 10" true -> (x - pre x <= 10 and pre x - x <= 10);
+  guarantee "the output moves by at most the step" y - before <= step and before - y <= step;
+  mode rising (
+    require x > before + step;
+    ensure y = before + step;
+  );
+  mode falling (
+    require x < before - step;
+    ensure y = before - step;
+  );
+  mode following (
+    require not ::rising;
+    require not ::falling;
+    ensure y = x;
+  );
+tel
+
+node limiter(x: int) returns (y: int);
+(*@contract import limiterSpec(x) returns (y); *)
+var
+  before: int;
+let
+  before = 0 -> pre y;
+  y = if x > before + step then before + step
+      else if x < before - step then before - step
+      else x;
+tel

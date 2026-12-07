@@ -1,15 +1,15 @@
 5810	ok
 Abs	ok
-Alur	line 30: [E0002] expected `(`, found `bool_choose`
+Alur	line 56: [E0002] expected one of `)`, `const`, or an identifier, found `in`
 Array	ok
-BacteriaPopulation	line 24: [E0002] expected a declaration or end of file, found `contract`
+BacteriaPopulation	ok
 Car	ok
 Const123	ok
-CruiseController	line 41: [E0002] expected `(`, found `SetSpeed`
+CruiseController	ok
 DownCounter	ok
 DownCounters	ok
 EdgeReq	ok
-ElevatorSpec	line 98: [E0002] expected a declaration or end of file, found `contract`
+ElevatorSpec	ok
 EvensFrom	ok
 Factorial	ok
 FallingEdge	ok
@@ -28,12 +28,12 @@ SimpleSwitch	ok
 Since	ok
 SinceIncl	ok
 Sofar	ok
-StopwatchSpec	line 6: [E0002] expected a declaration or end of file, found `contract`
+StopwatchSpec	ok
 Sum	ok
 Switch	ok
 SwitchReq	ok
 Switches	ok
-Thermostat	line 27: [E0002] expected a declaration or end of file, found `contract`
+Thermostat	ok
 TrafficLight1	ok
 TrafficLight2	ok
 TrafficLight3	ok

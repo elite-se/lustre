@@ -1,0 +1,19 @@
+node a(x: int) returns (y: int);
+(*@contract promise y = x; *)
+let
+  y = x;
+tel
+
+node b(x: int) returns (y: int);
+(*@contract mode m (ensure y = x; require x > 0;); *)
+let
+  y = x;
+tel
+
+node c(x: int) returns (y: int);
+var z: int;
+(*@contract guarantee y = x; *)
+let
+  z = x;
+  y = z;
+tel

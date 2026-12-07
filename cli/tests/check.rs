@@ -83,7 +83,7 @@ fn an_unknown_feature_names_the_known_ones() {
     assert_eq!(
         stderr(&output),
         "error: dialect `kind2` has no feature `no-such-feature`; \
-         its features are: fby\n"
+         its features are: fby, slicing, duplicate-fields, state-in-function-bounds\n"
     );
 }
 

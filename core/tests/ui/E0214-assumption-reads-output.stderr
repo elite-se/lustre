@@ -1,0 +1,35 @@
+error[E0214]: an assumption cannot read output `b`
+ --> E0214-assumption-reads-output.lus:3:10
+  |
+3 |   assume b > 0;
+  |          ^ the output's value in the same step
+  |
+  = note: an assumption is about the inputs: it must hold before the node computes its outputs
+  = help: an output of the step before may be read, with `pre`
+
+error[E0214]: an assumption cannot read output `y`
+ --> E0214-assumption-reads-output.lus:9:10
+  |
+9 |   assume y >= 0;
+  |          ^ the output's value in the same step
+  |
+  = note: an assumption is about the inputs: it must hold before the node computes its outputs
+  = help: an output of the step before may be read, with `pre`
+
+error[E0214]: an assumption cannot read `d`, which reads output `y`
+  --> E0214-assumption-reads-output.lus:10:10
+   |
+10 |   assume d = 0;
+   |          ^ reads `y` in the same step
+   |
+   = note: an assumption is about the inputs: it must hold before the node computes its outputs
+   = help: an output of the step before may be read, with `pre`
+
+error[E0214]: an argument of an imported contract cannot read output `z`
+  --> E0214-assumption-reads-output.lus:12:19
+   |
+12 |   import positive(z) returns (y);
+   |                   ^ the output's value in the same step
+   |
+   = note: an assumption is about the inputs: it must hold before the node computes its outputs
+   = help: an output of the step before may be read, with `pre`

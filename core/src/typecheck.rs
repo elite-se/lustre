@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
 
+use crate::Options;
+use crate::contract::{self, Contracts};
+use crate::kind2::{Feature, feature_is_off};
 use crate::types::{Enum, Range, Record, Size, Type};
 use crate::{Diagnostic, Span, codes};
 
@@ -50,10 +53,20 @@ pub struct Symbols {
     pub expressions: HashMap<Span, Type>,
 }
 
-pub(crate) fn check(program: &ast::Program, source: &str, out: &mut Vec<Diagnostic>) -> Symbols {
+pub(crate) fn check(
+    program: &ast::Program,
+    contracts: &Contracts,
+    options: &Options,
+    source: &str,
+    out: &mut Vec<Diagnostic>,
+) -> Symbols {
     let mut checker = Checker {
         out,
         source,
+        options,
+        duplicates: BTreeMap::new(),
+        contracts,
+        modes: None,
         constant_values: BTreeMap::new(),
         expressions: HashMap::new(),
         resolving: Vec::new(),
@@ -110,6 +123,8 @@ enum VarKind {
     Constant,
     /// The index of an indexed definition, `i` in `A[i] = e`.
     Index,
+    /// A ghost variable or constant of a contract.
+    Ghost,
 }
 
 #[derive(Clone)]
@@ -123,6 +138,29 @@ struct Var {
 struct Scope<'a> {
     node: &'a ast::Node,
     vars: BTreeMap<String, Var>,
+}
+
+/// The modes of a contract, and the contracts it imports, whose modes are
+/// `::c::m`.
+#[derive(Clone)]
+struct ModeScope {
+    modes: Vec<String>,
+    imports: Vec<String>,
+}
+
+impl ModeScope {
+    fn of(contract: &ast::Contract) -> Self {
+        ModeScope {
+            modes: contract
+                .modes()
+                .map(|mode| mode.name.name.clone())
+                .collect(),
+            imports: contract
+                .imports()
+                .map(|import| import.contract.name.clone())
+                .collect(),
+        }
+    }
 }
 
 /// Where an expression stands, which decides what it may contain.
@@ -139,6 +177,16 @@ struct Checker<'a> {
     out: &'a mut Vec<Diagnostic>,
     /// The program's text, to tell where it has parentheses.
     source: &'a str,
+    options: &'a Options,
+    /// For a record type that declares a field more than once (feature
+    /// `duplicate-fields`): the types of the later declarations, by record
+    /// and field. The record type itself keeps the first.
+    duplicates: BTreeMap<(String, String), Vec<ast::Type>>,
+    /// Every contract, as a node without a body.
+    contracts: &'a Contracts,
+    /// The modes that `::m` may name: those of the contract being checked.
+    /// `None` outside a contract.
+    modes: Option<ModeScope>,
     /// The value of each global constant that has one, for array sizes.
     constant_values: BTreeMap<String, ast::Expr>,
     /// The type of every expression checked so far, by its place.
@@ -190,7 +238,16 @@ impl Checker<'_> {
                         );
                     }
                 }
-                ast::Declaration::Const(_) | ast::Declaration::Node(_) => {}
+                ast::Declaration::Const(_)
+                | ast::Declaration::Node(_)
+                | ast::Declaration::Contract(_) => {}
+            }
+        }
+        // Contracts have names of their own, apart from the nodes.
+        let mut contract_names: BTreeMap<&str, Span> = BTreeMap::new();
+        for contract in program.contracts() {
+            if let Some(first) = contract_names.insert(&contract.name.name, contract.name.span) {
+                self.already_declared("contract", &contract.name, first);
             }
         }
         // Every record type, used or not, must not contain itself.
@@ -276,13 +333,47 @@ impl Checker<'_> {
         else {
             return;
         };
-        for (at, (field, _)) in fields.iter().enumerate() {
-            if let Some((first, _)) = fields[..at]
+        for (at, (field, ty_of_field)) in fields.iter().enumerate() {
+            let Some((first, _)) = fields[..at]
                 .iter()
                 .find(|(other, _)| other.name == field.name)
-            {
-                self.already_declared("field", field, first.span);
+            else {
+                continue;
+            };
+            if !self.options.kind2(Feature::DuplicateFields) {
+                let diagnostic = Diagnostic::error(
+                    codes::ALREADY_DECLARED,
+                    format!("field `{}` is already declared", field.name),
+                    field.span,
+                )
+                .label("declared again here")
+                .secondary(first.span, "first declared here")
+                .note(feature_is_off(Feature::DuplicateFields))
+                .note(
+                    "Kind 2 accepts it: `r.x` reads the first, and a value for `x` must fit both",
+                );
+                self.out.push(diagnostic);
+                continue;
             }
+            // As in Kind 2: the first one counts, the others constrain values.
+            self.out.push(
+                Diagnostic::warning(
+                    codes::DUPLICATE_FIELD,
+                    format!("field `{}` is declared twice", field.name),
+                    field.span,
+                )
+                .label("declared again here")
+                .secondary(first.span, "`.x` reads this one".replace('x', &field.name))
+                .note(format!(
+                    "as in Kind 2, a value given for `{}` must fit both declarations",
+                    field.name
+                ))
+                .help("remove one of them, or give it another name"),
+            );
+            self.duplicates
+                .entry((ty.name.name.clone(), field.name.clone()))
+                .or_default()
+                .push(ty_of_field.clone());
         }
     }
 
@@ -464,10 +555,15 @@ impl Checker<'_> {
         };
         let fields = fields.clone();
         self.resolving.push(name.to_owned());
-        let fields = fields
-            .iter()
-            .map(|(field, ty)| (field.name.clone(), self.resolve(ty)))
-            .collect();
+        // A field declared twice is one field, of the first type.
+        let mut resolved: Vec<(String, Type)> = Vec::new();
+        for (field, ty) in &fields {
+            let ty = self.resolve(ty);
+            if !resolved.iter().any(|(known, _)| *known == field.name) {
+                resolved.push((field.name.clone(), ty));
+            }
+        }
+        let fields = resolved;
         self.resolving.pop();
         Type::Record(Record {
             name: name.to_owned(),
@@ -702,14 +798,23 @@ impl Checker<'_> {
 
     fn check_bodies(&mut self, program: &ast::Program) -> BTreeMap<String, BTreeMap<String, Type>> {
         let mut variables = BTreeMap::new();
-        for node in program.nodes() {
+        let contracts = self.contracts;
+        for node in program.nodes().chain(contracts.nodes.values()) {
             let scope = self.scope_of(node);
             self.check_body(&scope);
-            let types = scope
+            let mut types: BTreeMap<String, Type> = scope
                 .vars
-                .into_iter()
-                .map(|(name, var)| (name, var.ty))
+                .iter()
+                .map(|(name, var)| (name.clone(), var.ty.clone()))
                 .collect();
+            // A contract is checked as the node that stands for it.
+            if let Some(contract) = node
+                .contract
+                .as_ref()
+                .filter(|_| contract::is_contract(&node.name.name))
+            {
+                types.extend(self.check_contract(&scope, contract));
+            }
             variables.entry(node.name.name.clone()).or_insert(types);
         }
         variables
@@ -827,7 +932,8 @@ impl Checker<'_> {
         }
 
         for (name, var) in &scope.vars {
-            let needs_equation = matches!(var.kind, VarKind::Output | VarKind::Local);
+            let needs_equation =
+                !node.imported && matches!(var.kind, VarKind::Output | VarKind::Local);
             if needs_equation && !defined.contains_key(name.as_str()) {
                 let what = if var.kind == VarKind::Output {
                     "output"
@@ -846,15 +952,502 @@ impl Checker<'_> {
             }
         }
 
-        // The bounds of subranges: `int` expressions of the node, as in Kind 2.
+        // The bounds of subranges: `int` expressions of the node, as in Kind 2,
+        // which also lets a function's bounds have state.
+        let state_off =
+            context == Context::Function && !self.options.kind2(Feature::StateInFunctionBounds);
         for bound in node.bounds() {
-            let found = self.infer(bound, Some(scope), context);
+            if state_off {
+                self.state_in_function_bound(bound);
+            }
+            let found = self.infer(bound, Some(scope), Context::Node);
             if !Type::Int.accepts(&found) {
                 self.mismatch(&Type::Int, &found, bound, None);
             }
         }
 
         self.unused_locals(scope);
+    }
+
+    // ---- contracts --------------------------------------------------------
+
+    /// Checks a contract, in the scope of the node that stands for it, and
+    /// returns the types of its ghosts. The contract sees its inputs and
+    /// outputs, which are those of its node, and its own ghosts.
+    fn check_contract(
+        &mut self,
+        scope: &Scope<'_>,
+        contract: &ast::Contract,
+    ) -> BTreeMap<String, Type> {
+        let node = scope.node;
+        let context = match node.kind {
+            ast::NodeKind::Node => Context::Node,
+            ast::NodeKind::Function => Context::Function,
+        };
+        let mut vars: BTreeMap<String, Var> = scope.vars.clone();
+        for ghost in contract.ghosts() {
+            // As in Kind 2, a ghost may have the name of an input or an
+            // output, which then hides it: the name reads the input or output.
+            if let Some(first) = scope.vars.get(&ghost.name.name).map(|var| var.span) {
+                self.out.push(
+                    Diagnostic::warning(
+                        codes::HIDDEN_GHOST,
+                        format!("ghost `{}` is never read", ghost.name.name),
+                        ghost.name.span,
+                    )
+                    .label("hidden by a parameter of the same name")
+                    .secondary(first, "the name reads this parameter")
+                    .note(
+                        "Kind 2 reads the parameter wherever the name stands, also in the contract",
+                    )
+                    .help("give the ghost a name of its own"),
+                );
+                // Its value is checked all the same.
+                self.infer(&ghost.value, Some(scope), Context::Node);
+                continue;
+            }
+            if let Some(first) = vars.get(&ghost.name.name).map(|var| var.span) {
+                self.already_declared("name", &ghost.name, first);
+                continue;
+            }
+            let ty = ghost.ty.as_ref().map_or(Type::Error, |ty| {
+                self.check_type(ty, Some(node));
+                self.resolve(ty)
+            });
+            vars.insert(
+                ghost.name.name.clone(),
+                Var {
+                    ty,
+                    kind: VarKind::Ghost,
+                    span: ghost.name.span,
+                },
+            );
+        }
+        let mut inner = Scope { node, vars };
+        let outer_modes = self.modes.replace(ModeScope::of(contract));
+
+        for ghost in contract.ghosts() {
+            let found = self.infer(&ghost.value, Some(&inner), context);
+            let Some(var) = inner.vars.get_mut(&ghost.name.name) else {
+                continue;
+            };
+            if var.kind != VarKind::Ghost || var.span != ghost.name.span {
+                continue;
+            }
+            match &ghost.ty {
+                // `const c = 1;`: the type of the value.
+                None => var.ty = found,
+                Some(ty) => {
+                    let expected = var.ty.clone();
+                    if !expected.accepts(&found) {
+                        self.mismatch(
+                            &expected,
+                            &found,
+                            &ghost.value,
+                            Some((ty.span, "declared here")),
+                        );
+                    }
+                }
+            }
+        }
+
+        // The ghosts that read an output in the same step, directly or
+        // through another ghost.
+        let mut reading: BTreeMap<String, (Span, String)> = BTreeMap::new();
+        loop {
+            let before = reading.len();
+            for ghost in contract.ghosts() {
+                if reading.contains_key(&ghost.name.name) {
+                    continue;
+                }
+                if let Some(found) = current_output(&ghost.value, &inner, &reading) {
+                    reading.insert(ghost.name.name.clone(), found);
+                }
+            }
+            if reading.len() == before {
+                break;
+            }
+        }
+
+        for item in &contract.items {
+            match item {
+                ast::ContractItem::Ghost(_) => {}
+                ast::ContractItem::Assume(condition) => {
+                    self.condition(condition, &inner, context);
+                    if let Some(found) = current_output(&condition.expr, &inner, &reading) {
+                        self.reads_output("an assumption", found, &reading);
+                    }
+                }
+                ast::ContractItem::Guarantee(condition) => {
+                    self.condition(condition, &inner, context);
+                }
+                ast::ContractItem::Mode(mode) => {
+                    for condition in mode.requires.iter().chain(&mode.ensures) {
+                        self.condition(condition, &inner, context);
+                    }
+                }
+                ast::ContractItem::Import(import) => {
+                    self.import(import, &inner, context, &reading);
+                }
+            }
+        }
+        self.check_modes(contract);
+        self.check_imports(contract);
+
+        self.modes = outer_modes;
+        inner
+            .vars
+            .into_iter()
+            .filter(|(_, var)| var.kind == VarKind::Ghost)
+            .map(|(name, var)| (name, var.ty))
+            .collect()
+    }
+
+    fn condition(&mut self, condition: &ast::Condition, scope: &Scope<'_>, context: Context) {
+        let found = self.infer(&condition.expr, Some(scope), context);
+        if !Type::Bool.accepts(&found) {
+            self.mismatch(&Type::Bool, &found, &condition.expr, None);
+        }
+    }
+
+    /// An assumption, or an argument of an import, that reads an output in
+    /// the same step. Kind 2 rejects it: an assumption is about the inputs.
+    fn reads_output(
+        &mut self,
+        what: &str,
+        (span, name): (Span, String),
+        reading: &BTreeMap<String, (Span, String)>,
+    ) {
+        let mut diagnostic = match reading.get(&name) {
+            Some((_, output)) => Diagnostic::error(
+                codes::READS_OUTPUT,
+                format!("{what} cannot read `{name}`, which reads output `{output}`"),
+                span,
+            )
+            .label(format!("reads `{output}` in the same step")),
+            None => Diagnostic::error(
+                codes::READS_OUTPUT,
+                format!("{what} cannot read output `{name}`"),
+                span,
+            )
+            .label("the output's value in the same step"),
+        };
+        diagnostic = diagnostic
+            .note("an assumption is about the inputs: it must hold before the node computes its outputs")
+            .help("an output of the step before may be read, with `pre`");
+        self.out.push(diagnostic);
+    }
+
+    /// `::m` or `::c::m`: a mode of the contract being checked, or of a
+    /// contract that it imports.
+    fn mode_ref(&mut self, path: &[ast::Ident], span: Span) {
+        let written = path
+            .iter()
+            .map(|part| format!("::{}", part.name))
+            .collect::<String>();
+        let Some(scope) = self.modes.clone() else {
+            self.out.push(
+                Diagnostic::error(
+                    codes::UNKNOWN_NAME,
+                    format!("`{written}` names a mode, outside a contract"),
+                    span,
+                )
+                .label("only a contract can read its modes")
+                .help("compute the condition in the body, or move this into the contract"),
+            );
+            return;
+        };
+        let (mut modes, mut imports) = (scope.modes, scope.imports);
+        let (last, steps) = path.split_last().expect("a mode reference names a mode");
+        for step in steps {
+            let Some(contract) = imports
+                .contains(&step.name)
+                .then(|| self.contracts.declared(&step.name))
+                .flatten()
+                .and_then(|node| node.contract.as_ref())
+            else {
+                let known: Vec<&str> = imports.iter().map(String::as_str).collect();
+                let diagnostic = unknown("imported contract", &step.name, step.span, &known);
+                self.out
+                    .push(diagnostic.note(format!("in the mode reference `{written}`")));
+                return;
+            };
+            let next = ModeScope::of(contract);
+            (modes, imports) = (next.modes, next.imports);
+        }
+        if !modes.contains(&last.name) {
+            let known: Vec<&str> = modes.iter().map(String::as_str).collect();
+            let diagnostic = unknown("mode", &last.name, last.span, &known);
+            self.out
+                .push(diagnostic.note(format!("in the mode reference `{written}`")));
+        }
+    }
+
+    /// The modes of a contract have different names, and no mode reads
+    /// itself through `::m`, directly or through other modes.
+    fn check_modes(&mut self, contract: &ast::Contract) {
+        let modes: Vec<&ast::Mode> = contract.modes().collect();
+        for (at, mode) in modes.iter().enumerate() {
+            if let Some(first) = modes[..at]
+                .iter()
+                .find(|other| other.name.name == mode.name.name)
+            {
+                self.already_declared("mode", &mode.name, first.name.span);
+            }
+        }
+        // `a` reads `b` if a `require` of `a` has `::b`.
+        let reads = |mode: &ast::Mode| -> Vec<(String, Span)> {
+            let mut found = Vec::new();
+            for condition in &mode.requires {
+                condition.expr.walk(&mut |expr| {
+                    if let ExprKind::ModeRef(path) = &expr.kind
+                        && let [only] = path.as_slice()
+                    {
+                        found.push((only.name.clone(), expr.span));
+                    }
+                });
+            }
+            found
+        };
+        // One report per cycle: a mode on a reported cycle is not reported
+        // again.
+        let mut reported: BTreeSet<String> = BTreeSet::new();
+        for mode in &modes {
+            if reported.contains(&mode.name.name) {
+                continue;
+            }
+            // Depth first from `mode`, until it comes back to itself.
+            let mut chain = vec![mode.name.name.clone()];
+            let mut stack: Vec<(String, Vec<String>)> = reads(mode)
+                .into_iter()
+                .map(|(name, _)| (name, chain.clone()))
+                .collect();
+            let mut seen = BTreeSet::new();
+            while let Some((name, path)) = stack.pop() {
+                if name == mode.name.name {
+                    chain = path;
+                    chain.push(name);
+                    reported.extend(chain.iter().cloned());
+                    let span = reads(mode)
+                        .into_iter()
+                        .map(|(_, span)| span)
+                        .next()
+                        .unwrap_or(mode.name.span);
+                    self.out.push(
+                        Diagnostic::error(
+                            codes::CAUSALITY_CYCLE,
+                            format!("mode `{}` is defined in terms of itself", mode.name.name),
+                            mode.name.span,
+                        )
+                        .label("this mode")
+                        .secondary(span, "read here")
+                        .note(
+                            chain
+                                .iter()
+                                .map(|name| format!("`::{name}`"))
+                                .collect::<Vec<_>>()
+                                .join(" reads "),
+                        ),
+                    );
+                    break;
+                }
+                if !seen.insert(name.clone()) {
+                    continue;
+                }
+                let Some(next) = modes.iter().find(|other| other.name.name == name) else {
+                    continue;
+                };
+                let mut path = path.clone();
+                path.push(name);
+                stack.extend(
+                    reads(next)
+                        .into_iter()
+                        .map(|(name, _)| (name, path.clone())),
+                );
+            }
+        }
+    }
+
+    /// A contract imports another one at most once, as in Kind 2: the
+    /// contract's name is what `::c::m` reads its modes by.
+    fn check_imports(&mut self, contract: &ast::Contract) {
+        let imports: Vec<&ast::Import> = contract.imports().collect();
+        for (at, import) in imports.iter().enumerate() {
+            if let Some(first) = imports[..at]
+                .iter()
+                .find(|other| other.contract.name == import.contract.name)
+            {
+                self.out.push(
+                    Diagnostic::error(
+                        codes::ALREADY_DECLARED,
+                        format!("contract `{}` is imported twice", import.contract.name),
+                        import.contract.span,
+                    )
+                    .label("imported again here")
+                    .secondary(first.contract.span, "first imported here")
+                    .note("as in Kind 2, a contract is imported once: `::c::m` names its modes by the contract"),
+                );
+            }
+        }
+    }
+
+    /// `import c(args) returns (names);`: as many arguments and names as `c`
+    /// has inputs and outputs, of their types.
+    fn import(
+        &mut self,
+        import: &ast::Import,
+        scope: &Scope<'_>,
+        context: Context,
+        reading: &BTreeMap<String, (Span, String)>,
+    ) {
+        let found: Vec<Type> = import
+            .arguments
+            .iter()
+            .map(|argument| self.infer(argument, Some(scope), context))
+            .collect();
+        for argument in &import.arguments[..import.inputs] {
+            if let Some(read) = current_output(argument, scope, reading) {
+                self.reads_output("an argument of an imported contract", read, reading);
+            }
+        }
+        let contracts = self.contracts;
+        let Some(contract) = contracts.declared(&import.contract.name) else {
+            let known = contracts.declared_names();
+            let mut diagnostic = unknown(
+                "contract",
+                &import.contract.name,
+                import.contract.span,
+                &known,
+            );
+            if self.nodes.contains_key(&import.contract.name) {
+                diagnostic = diagnostic
+                    .note(format!(
+                        "`{}` is a node, not a contract",
+                        import.contract.name
+                    ))
+                    .help(
+                        "declare the contract with `contract name(...) returns (...); let ... tel`",
+                    );
+            }
+            self.out.push(diagnostic);
+            return;
+        };
+        let (inputs, outputs) = (contract.inputs.len(), contract.outputs.len());
+        let given = (import.inputs, import.arguments.len() - import.inputs);
+        if given != (inputs, outputs) {
+            let count =
+                |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+            self.out.push(
+                Diagnostic::error(
+                    codes::WRONG_ARGUMENT_COUNT,
+                    format!(
+                        "contract `{}` has {} and {}, and this import gives {} and {}",
+                        import.contract.name,
+                        count(inputs, "input"),
+                        count(outputs, "output"),
+                        count(given.0, "argument"),
+                        count(given.1, "returned name")
+                    ),
+                    import.span,
+                )
+                .label("this import")
+                .secondary(contract.name.span, "declared here"),
+            );
+            return;
+        }
+        let params = contract.inputs.iter().chain(&contract.outputs);
+        for ((param, found), argument) in params.zip(&found).zip(&import.arguments) {
+            let expected = self.resolve(&param.ty);
+            if !expected.accepts(found) {
+                let reason = format!(
+                    "`{}` of contract `{}` is `{expected}`",
+                    param.name.name, import.contract.name
+                );
+                self.mismatch(&expected, found, argument, Some((param.name.span, &reason)));
+            }
+        }
+    }
+
+    /// The operands of `and then` and `or else` have no state and call no
+    /// node, as in Kind 2: the right one may not be computed at all.
+    fn stateless_operands(&mut self, symbol: &str, lhs: &ast::Expr, rhs: &ast::Expr) {
+        let mut found = None;
+        let mut visit = |expr: &ast::Expr| {
+            if found.is_some() {
+                return;
+            }
+            found = match &expr.kind {
+                ExprKind::Unary {
+                    op: UnaryOp::Pre,
+                    op_span,
+                    ..
+                } => Some((*op_span, "`pre`".to_owned())),
+                ExprKind::Binary {
+                    op: op @ (BinaryOp::Arrow | BinaryOp::Fby),
+                    op_span,
+                    ..
+                } => Some((*op_span, format!("`{}`", binary_symbol(*op)))),
+                ExprKind::Call { callee, .. }
+                    if self
+                        .nodes
+                        .get(&callee.name)
+                        .is_some_and(|signature| signature.kind == ast::NodeKind::Node) =>
+                {
+                    Some((callee.span, format!("a call of node `{}`", callee.name)))
+                }
+                _ => None,
+            };
+        };
+        lhs.walk(&mut visit);
+        rhs.walk(&mut visit);
+        if let Some((span, what)) = found {
+            self.out.push(
+                Diagnostic::error(
+                    codes::STATE_IN_FUNCTION,
+                    format!("{what} cannot be an operand of `{symbol}`"),
+                    span,
+                )
+                .label("keeps state")
+                .note(format!(
+                    "as in Kind 2, the operands of `{symbol}` have no state: a function may be called, a node may not"
+                ))
+                .help(format!(
+                    "use `{}`, which has no such limit",
+                    symbol.split(' ').next().unwrap_or(symbol)
+                )),
+            );
+        }
+    }
+
+    /// With feature `state-in-function-bounds` off: no `pre`, `->` or `fby`
+    /// in a bound of a subrange of a function.
+    fn state_in_function_bound(&mut self, bound: &ast::Expr) {
+        let mut found = Vec::new();
+        bound.walk(&mut |part| match &part.kind {
+            ExprKind::Unary {
+                op: UnaryOp::Pre,
+                op_span,
+                ..
+            } => found.push((*op_span, "pre")),
+            ExprKind::Binary {
+                op: op @ (BinaryOp::Arrow | BinaryOp::Fby),
+                op_span,
+                ..
+            } => found.push((*op_span, binary_symbol(*op))),
+            _ => {}
+        });
+        for (span, symbol) in found {
+            self.out.push(
+                Diagnostic::error(
+                    codes::STATE_IN_FUNCTION,
+                    format!("`{symbol}` cannot be used in a bound of a function"),
+                    span,
+                )
+                .label("needs memory from one step to the next")
+                .note(feature_is_off(Feature::StateInFunctionBounds))
+                .note("Kind 2 accepts it: the bound then has memory, as in a node"),
+            );
+        }
     }
 
     /// The type of a variable on the left-hand side of an equation.
@@ -883,6 +1476,7 @@ impl Checker<'_> {
             }
             VarKind::Constant => self.cannot_define(target, "a constant", Some(var.span)),
             VarKind::Index => self.cannot_define(target, "an index", Some(var.span)),
+            VarKind::Ghost => self.cannot_define(target, "a ghost variable", Some(var.span)),
             VarKind::Output | VarKind::Local => {
                 if let Some(first) = defined.insert(target.name.as_str(), target.span) {
                     self.out.push(
@@ -1004,6 +1598,10 @@ impl Checker<'_> {
             ExprKind::Real(_) => Type::Real,
             ExprKind::Error => Type::Error,
             ExprKind::Name(name) => self.name(name, expr.span, scope, context),
+            ExprKind::ModeRef(path) => {
+                self.mode_ref(path, expr.span);
+                Type::Bool
+            }
             ExprKind::Tuple(elements) => Type::Tuple(
                 elements
                     .iter()
@@ -1188,14 +1786,24 @@ impl Checker<'_> {
                     given.push(&field.name);
                     match declared.field(&field.name) {
                         Some(expected) => {
-                            if !expected.accepts(&found) {
-                                let reason = format!("field `{}` is `{expected}`", field.name);
-                                self.mismatch(
-                                    &expected.clone(),
-                                    &found,
-                                    value,
-                                    Some((field.span, &reason)),
-                                );
+                            // A field declared twice takes a value that fits
+                            // both declarations, as in Kind 2.
+                            let key = (declared.name.clone(), field.name.clone());
+                            let later: Vec<ast::Type> =
+                                self.duplicates.get(&key).cloned().unwrap_or_default();
+                            let mut types = vec![expected.clone()];
+                            types.extend(later.iter().map(|ty| self.resolve(ty)));
+                            for expected in types {
+                                if !expected.accepts(&found) {
+                                    let reason = format!("field `{}` is `{expected}`", field.name);
+                                    self.mismatch(
+                                        &expected,
+                                        &found,
+                                        value,
+                                        Some((field.span, &reason)),
+                                    );
+                                    break;
+                                }
                             }
                         }
                         None => {
@@ -1602,6 +2210,9 @@ impl Checker<'_> {
     ) -> Type {
         use BinaryOp::*;
         let symbol = binary_symbol(op);
+        if matches!(op, AndThen | OrElse) {
+            self.stateless_operands(symbol, lhs, rhs);
+        }
         if matches!(op, Lsh | Rsh) {
             return self.shift(symbol, op_span, (lhs, left), (rhs, right));
         }
@@ -1616,7 +2227,9 @@ impl Checker<'_> {
             IntDiv | Mod => ("two `int` operands", None),
             Lt | Le | Gt | Ge => ("two `int` or two `real` operands", None),
             Eq | Ne => ("two operands of the same type", Some(Type::Bool)),
-            And | Or | Xor | Implies => ("two `bool` operands", Some(Type::Bool)),
+            And | AndThen | Or | OrElse | Xor | Implies => {
+                ("two `bool` operands", Some(Type::Bool))
+            }
             Arrow | Fby | Lsh | Rsh => ("two operands of the same type", None),
         };
         let result = match op {
@@ -1627,7 +2240,7 @@ impl Checker<'_> {
             Add | Sub | Mul | Lt | Le | Gt | Ge => ty.is_number(),
             Div => ty.is_numeric(),
             IntDiv | Mod => Type::Int.accepts(ty) || machine(ty),
-            And | Or | Xor | Implies => Type::Bool.accepts(ty),
+            And | AndThen | Or | OrElse | Xor | Implies => Type::Bool.accepts(ty),
             Eq | Ne | Arrow | Fby | Lsh | Rsh => true,
         };
 
@@ -1748,8 +2361,16 @@ impl Checker<'_> {
     ) -> Type {
         let Some(signature) = self.nodes.get(&callee.name).cloned() else {
             let known: Vec<&str> = self.nodes.keys().map(String::as_str).collect();
-            self.out
-                .push(unknown("node", &callee.name, callee.span, &known));
+            let mut diagnostic = unknown("node", &callee.name, callee.span, &known);
+            if self.contracts.declared(&callee.name).is_some() {
+                diagnostic = diagnostic
+                    .note(format!("`{}` is a contract, not a node", callee.name))
+                    .help(format!(
+                        "a node uses it with `import {}(...) returns (...);` in its contract",
+                        callee.name
+                    ));
+            }
+            self.out.push(diagnostic);
             return Type::Error;
         };
 
@@ -1845,6 +2466,36 @@ fn unknown(what: &str, name: &str, span: Span, known: &[&str]) -> Diagnostic {
     }
 }
 
+/// The first place where `expr` reads an output of the node in the same
+/// step, directly or through a ghost in `reading`: not under `pre`, and not
+/// on the right of `fby`. The name read, and its place.
+fn current_output(
+    expr: &ast::Expr,
+    scope: &Scope<'_>,
+    reading: &BTreeMap<String, (Span, String)>,
+) -> Option<(Span, String)> {
+    match &expr.kind {
+        ExprKind::Unary {
+            op: UnaryOp::Pre, ..
+        } => None,
+        ExprKind::Binary {
+            op: BinaryOp::Fby,
+            lhs,
+            ..
+        } => current_output(lhs, scope, reading),
+        ExprKind::Name(name) => {
+            let var = scope.vars.get(name)?;
+            let read = var.kind == VarKind::Output
+                || (var.kind == VarKind::Ghost && reading.contains_key(name));
+            read.then(|| (expr.span, name.clone()))
+        }
+        _ => expr
+            .children()
+            .into_iter()
+            .find_map(|child| current_output(child, scope, reading)),
+    }
+}
+
 /// How to write the literal `expr` so that it has type `wanted`, if `expr` is
 /// a literal of the other numeric type and nothing is lost.
 fn literal_as(expr: &ast::Expr, wanted: &Type) -> Option<(Span, String)> {
@@ -1877,7 +2528,9 @@ fn binary_symbol(op: BinaryOp) -> &'static str {
         BinaryOp::Gt => ">",
         BinaryOp::Ge => ">=",
         BinaryOp::And => "and",
+        BinaryOp::AndThen => "and then",
         BinaryOp::Or => "or",
+        BinaryOp::OrElse => "or else",
         BinaryOp::Xor => "xor",
         BinaryOp::Implies => "=>",
         BinaryOp::Arrow => "->",

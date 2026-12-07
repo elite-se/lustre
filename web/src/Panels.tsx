@@ -27,6 +27,7 @@ import { cn } from "@/lib/utils";
 import type { CheckResult, Diagnostic, Fix, Outcome, Place, Run, Trace } from "./engine";
 import { explain } from "./engine";
 import type { Cell } from "./inputs";
+import { describeProperty } from "./properties";
 import { TraceView } from "./TraceView";
 
 type Reveal = (place: Place) => void;
@@ -277,7 +278,10 @@ function Explanation({ code }: { code: string }) {
 
 const verdictStyle = {
   valid: "bg-emerald-600/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
+  reachable: "bg-emerald-600/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
   falsified: "bg-destructive/10 text-destructive dark:bg-destructive/20",
+  // A mode that is never active is a mistake in the contract, not in the node.
+  unreachable: "bg-amber-500/10 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300",
   unknown: "bg-amber-500/10 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300",
 };
 
@@ -300,18 +304,32 @@ export function ProofPanel({ outcomes, reveal }: { outcomes: Outcome[]; reveal: 
               className="text-left text-sm"
               onClick={() => reveal(outcome.place)}
             >
-              <Badge className={cn("mr-2 w-20 justify-center", verdictStyle[verdict.kind])}>
+              <Badge className={cn("mr-2 w-24 justify-center", verdictStyle[verdict.kind])}>
                 {verdict.kind}
               </Badge>
               <Where place={outcome.place} />
-              {outcome.name ? `"${outcome.name}"` : "property"} of{" "}
+              <Rich text={describeProperty(outcome.kind, outcome.name, outcome.contract)} /> of{" "}
               <code className="font-mono">{outcome.node}</code>
               {outcome.instance && (
                 <span className="text-muted-foreground"> in {outcome.instance}</span>
               )}
+              {outcome.contractAlone && (
+                <span className="text-muted-foreground">, with its contract alone</span>
+              )}
             </button>
-            <div className="mt-1 ml-22 text-sm text-muted-foreground">
+            <div className="mt-1 ml-26 text-sm text-muted-foreground">
               {verdict.kind === "valid" && <p>Holds in every step ({verdict.depth}-inductive).</p>}
+              {verdict.kind === "unreachable" && (
+                <p>
+                  Active in no step of any run: its <Rich text="`require`" />s never hold together.
+                </p>
+              )}
+              {verdict.kind === "reachable" && (
+                <>
+                  <p>Active in step {verdict.step} of this run.</p>
+                  <TraceView trace={verdict.trace} highlight={verdict.step} />
+                </>
+              )}
               {verdict.kind === "unknown" && <p>{verdict.reason}</p>}
               {verdict.kind === "falsified" && (
                 <>
@@ -445,7 +463,7 @@ export function SimulationPanel({
               <li key={index}>
                 <button type="button" className="text-left" onClick={() => reveal(property.place)}>
                   <Where place={property.place} />
-                  {property.name && `"${property.name}" `}
+                  <Rich text={describeProperty(property.kind, property.name, null)} />{" "}
                   {property.violatedAt !== null
                     ? `false in step ${property.violatedAt}`
                     : property.undefinedAt !== null
@@ -458,8 +476,12 @@ export function SimulationPanel({
               <li key={`a${index}`}>
                 <button type="button" className="text-left" onClick={() => reveal(assertion.place)}>
                   <Where place={assertion.place} />
-                  {assertion.name === null ? "assertion" : `assumption "${assertion.name}"`} false
-                  in step {assertion.step}: the inputs are outside what the node assumes
+                  {assertion.name !== null
+                    ? `assumption "${assertion.name}"`
+                    : assertion.contract
+                      ? "assumption"
+                      : "assertion"}{" "}
+                  false in step {assertion.step}: the inputs are outside what the node assumes
                 </button>
               </li>
             ))}

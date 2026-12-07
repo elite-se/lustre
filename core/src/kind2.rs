@@ -20,15 +20,33 @@ pub enum Feature {
     /// The `fby` operator, which Kind 2 gains after release 3.0.0. Off: an
     /// error.
     Fby,
+    /// A call that no property, assertion or contract of the node analysed
+    /// reads is left out, as Kind 2 slices it away: its properties are not
+    /// checked, and its assertions not assumed. Off: every call counts.
+    Slicing,
+    /// A record type may declare a field twice, as Kind 2 accepts. Off: an
+    /// error.
+    DuplicateFields,
+    /// A bound of a subrange in a function may use `pre`, `->` or `fby`, as
+    /// Kind 2 accepts. Off: an error, as everywhere else in a function.
+    StateInFunctionBounds,
 }
 
 impl Feature {
-    pub const ALL: &[Feature] = &[Feature::Fby];
+    pub const ALL: &[Feature] = &[
+        Feature::Fby,
+        Feature::Slicing,
+        Feature::DuplicateFields,
+        Feature::StateInFunctionBounds,
+    ];
 
     /// The name used on the command line and in messages.
     pub fn name(self) -> &'static str {
         match self {
             Feature::Fby => "fby",
+            Feature::Slicing => "slicing",
+            Feature::DuplicateFields => "duplicate-fields",
+            Feature::StateInFunctionBounds => "state-in-function-bounds",
         }
     }
 
@@ -37,6 +55,15 @@ impl Feature {
         match self {
             Feature::Fby => {
                 "The `fby` operator: `a fby b` is `a` in the first step and the previous value of `b` afterwards. Kind 2 3.0.0 does not have it; its development version does."
+            }
+            Feature::Slicing => {
+                "As Kind 2 does by default, leave out every call that no property, assertion, contract or subrange of the node analysed reads: its properties are not checked, and its assertions not assumed. Off: every call is checked."
+            }
+            Feature::DuplicateFields => {
+                "A record type may declare a field twice, as Kind 2 accepts: `r.x` reads the first, and a value for `x` must fit both. Off: an error."
+            }
+            Feature::StateInFunctionBounds => {
+                "A bound of a subrange in a function may use `pre`, `->` or `fby`, as Kind 2 accepts. Off: an error, as anywhere else in a function."
             }
         }
     }
@@ -50,12 +77,20 @@ impl Feature {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Features {
     fby: bool,
+    slicing: bool,
+    duplicate_fields: bool,
+    state_in_function_bounds: bool,
 }
 
 impl Default for Features {
-    /// What Kind 2 3.0.0 accepts.
+    /// What Kind 2 3.0.0 does with its default options.
     fn default() -> Self {
-        Self { fby: false }
+        Self {
+            fby: false,
+            slicing: true,
+            duplicate_fields: true,
+            state_in_function_bounds: true,
+        }
     }
 }
 
@@ -63,12 +98,18 @@ impl Features {
     pub fn is_enabled(&self, feature: Feature) -> bool {
         match feature {
             Feature::Fby => self.fby,
+            Feature::Slicing => self.slicing,
+            Feature::DuplicateFields => self.duplicate_fields,
+            Feature::StateInFunctionBounds => self.state_in_function_bounds,
         }
     }
 
     pub fn set(&mut self, feature: Feature, enabled: bool) {
         match feature {
             Feature::Fby => self.fby = enabled,
+            Feature::Slicing => self.slicing = enabled,
+            Feature::DuplicateFields => self.duplicate_fields = enabled,
+            Feature::StateInFunctionBounds => self.state_in_function_bounds = enabled,
         }
     }
 }
@@ -90,7 +131,7 @@ pub(crate) fn check(program: &ast::Program, features: &Features, out: &mut Vec<D
 }
 
 /// The note that every diagnostic about a switched-off feature carries.
-fn feature_is_off(feature: Feature) -> String {
+pub(crate) fn feature_is_off(feature: Feature) -> String {
     format!(
         "feature `{}` of dialect `{}` is off",
         feature.name(),

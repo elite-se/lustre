@@ -37,7 +37,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     },
     Explanation {
         code: IGNORED_CONTRACT,
-        summary: "a contract written in a comment, which is not checked yet",
+        summary: "a contract in a line comment, which is not read",
         text: include_str!("explanations/W0006.md"),
     },
 ];

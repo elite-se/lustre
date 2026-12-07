@@ -1,0 +1,9 @@
+node n(x: int) returns (y: int);
+(*@contract
+  mode a (require not ::b;);
+  mode b (require ::c;);
+  mode c (require ::a;);
+*)
+let
+  y = x;
+tel

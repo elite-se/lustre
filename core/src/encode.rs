@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
 
+use crate::prove::Kind;
 use crate::smt::{Sort, Term, field_symbol, record_symbol, variant_symbol};
 use crate::types::{Enum, MachineType, Size, Type};
 use crate::value::parse_real;
@@ -31,13 +32,63 @@ pub(crate) enum Mode {
     Arbitrary,
 }
 
-/// One copy of a node: the root, or the target of one call.
+/// One copy of a node: the root, or the target of one call. The contract of
+/// a node, and every contract that it imports, is an instance as well (see
+/// [`crate::contract`]).
 struct Instance<'a> {
     path: String,
     node: &'a ast::Node,
-    /// For each call in the body: the place of the call, its arguments, and
-    /// the instance behind it.
+    /// For each call: the place of the call, its arguments, and the instance
+    /// behind it.
     calls: Vec<(Span, &'a [ast::Expr], usize)>,
+    /// For each contract that this instance has: what the contract's inputs
+    /// and outputs stand for, and its instance.
+    contracts: Vec<(&'a [ast::Expr], usize)>,
+    /// For a contract: the contracts it imports, by name, and their instances.
+    imports: Vec<(&'a str, usize)>,
+    /// The node instance that this instance belongs to: itself for a node,
+    /// the node whose contract it is part of for a contract.
+    owner: usize,
+    /// Whether the body counts: not for an imported node, nor for the root
+    /// when its contract is analysed alone.
+    body: bool,
+}
+
+impl Instance<'_> {
+    fn is_contract(&self) -> bool {
+        crate::contract::is_contract(&self.node.name.name)
+    }
+
+    /// The ghosts of a contract that a name can reach: not those that an
+    /// input or output of the same name hides.
+    fn ghosts(&self) -> impl Iterator<Item = &ast::Ghost> {
+        let node = self.node;
+        node.contract
+            .iter()
+            .filter(|_| self.is_contract())
+            .flat_map(|contract| contract.ghosts())
+            .filter(move |ghost| {
+                !node
+                    .inputs
+                    .iter()
+                    .chain(&node.outputs)
+                    .any(|decl| decl.name.name == ghost.name.name)
+            })
+    }
+}
+
+/// What the items of a contract do: it depends on the node they belong to
+/// (see [`crate::contract`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// The node analysed.
+    Root,
+    /// The node analysed, with its contract alone.
+    RootContract,
+    /// A node that is called, with its body.
+    Called,
+    /// An imported node that is called: its contract stands for its body.
+    Imported,
 }
 
 /// A property of the root node or of a node that it calls. A node that is
@@ -45,17 +96,29 @@ struct Instance<'a> {
 pub(crate) struct Property<'a> {
     pub span: Span,
     pub name: Option<String>,
-    /// The instance that the property belongs to; 0 is the root.
+    pub kind: Kind,
+    /// The instance whose terms the property reads.
     pub instance: usize,
+    /// The node instance that the property belongs to; 0 is the root.
+    pub owner: usize,
     check: Check<'a>,
 }
 
 /// What a property says.
 enum Check<'a> {
-    /// A property written in the program.
+    /// A property written in the program, or an assumption or a guarantee.
     Expr(&'a ast::Expr),
     /// A variable of a subrange type stays in its range.
     Range { variable: &'a str, ty: &'a Type },
+    /// While the mode is active, the `ensure` holds.
+    Ensure {
+        mode: &'a ast::Mode,
+        ensure: &'a ast::Expr,
+    },
+    /// The mode is never active: false in a run that reaches the mode.
+    Unreached(&'a ast::Mode),
+    /// One of the modes is active.
+    OneActive(Vec<&'a ast::Mode>),
 }
 
 /// A `pre` or `fby` of an instance, and the operand whose value it keeps.
@@ -76,6 +139,10 @@ pub(crate) struct System<'a> {
     analysis: &'a Analysis,
     instances: Vec<Instance<'a>>,
     pub properties: Vec<Property<'a>>,
+    /// Whether the root's contract is analysed alone, without its body.
+    contract_alone: bool,
+    /// For each instance: whether slicing leaves it out (feature `slicing`).
+    sliced: Vec<bool>,
 }
 
 /// What one position adds to the solver.
@@ -86,7 +153,19 @@ pub(crate) struct Position {
 }
 
 impl<'a> System<'a> {
+    /// The node `root` with everything it calls.
     pub(crate) fn new(analysis: &'a Analysis, root: &str) -> Result<Self, String> {
+        Self::build(analysis, root, false)
+    }
+
+    /// The node `root` without its body: only its contract constrains its
+    /// outputs. Its properties are the reachability of its modes and that one
+    /// of them is active.
+    pub(crate) fn contract_alone(analysis: &'a Analysis, root: &str) -> Result<Self, String> {
+        Self::build(analysis, root, true)
+    }
+
+    fn build(analysis: &'a Analysis, root: &str, contract_alone: bool) -> Result<Self, String> {
         let nodes: HashMap<&str, &ast::Node> = analysis
             .program
             .nodes()
@@ -100,28 +179,43 @@ impl<'a> System<'a> {
             analysis,
             instances: Vec::new(),
             properties: Vec::new(),
+            contract_alone,
+            sliced: Vec::new(),
         };
-        system.instantiate(&nodes, root, root.name.name.clone());
+        system.instantiate(&nodes, root, root.name.name.clone(), None);
+        system.sliced = vec![false; system.instances.len()];
+        if analysis.options.kind2(crate::kind2::Feature::Slicing) && !contract_alone {
+            system.slice();
+        }
         let mut properties: Vec<Property<'a>> = system
             .instances
             .iter()
             .enumerate()
+            .filter(|(_, each)| each.body)
             .flat_map(|(instance, each)| {
                 each.node.body.iter().filter_map(move |item| match item {
                     ast::Item::Property(property) => Some(Property {
                         span: property.span,
                         name: property.name.clone(),
+                        kind: Kind::Property,
                         instance,
+                        owner: instance,
                         check: Check::Expr(&property.expr),
                     }),
                     _ => None,
                 })
             })
             .collect();
+        system.contract_properties(&mut properties);
         // Subranges, as in Kind 2: the outputs and local variables of the
         // root, and the inputs and outputs of every call, stay in their
-        // ranges. The inputs of the root are assumed to (`position`).
+        // ranges. The inputs of the root are assumed to (`position`). A
+        // contract has the parameters of its node, and an imported node's
+        // contract stands for what it computes.
         for (instance, each) in system.instances.iter().enumerate() {
+            if !each.body {
+                continue;
+            }
             let node = each.node;
             let decls: Vec<&'a ast::VarDecl> = if instance == 0 {
                 node.outputs.iter().chain(&node.locals).collect()
@@ -142,27 +236,322 @@ impl<'a> System<'a> {
                 properties.push(Property {
                     span: decl.name.span,
                     name: Some(format!("{name} in {}", ty.range_text())),
+                    kind: Kind::Subrange,
                     instance,
+                    owner: instance,
                     check: Check::Range { variable: name, ty },
                 });
             }
+        }
+        // What slicing leaves out has no properties.
+        properties.retain(|property| !system.sliced[property.owner]);
+        // The contract alone is analysed for its modes, nothing else.
+        if contract_alone {
+            properties.retain(|property| {
+                property.owner == 0
+                    && matches!(
+                        property.kind,
+                        Kind::ModeReachable { .. } | Kind::OneModeActive
+                    )
+            });
         }
         system.properties = properties;
         Ok(system)
     }
 
+    /// Whether this is the root's contract alone, without its body.
+    pub(crate) fn is_contract_alone(&self) -> bool {
+        self.contract_alone || self.instances[0].node.imported
+    }
+
+    /// Leaves out every call of the root that nothing checked reads, as Kind
+    /// 2 slices: the root's properties, assertions, contract and subrange
+    /// checks are what is checked, and the equations they read, through any
+    /// number of other equations. A call that is left out is left out with
+    /// everything below it; a call that is kept is kept whole.
+    fn slice(&mut self) {
+        let root = self.instances[0].node;
+        let analysis = self.analysis;
+        let mut read: Vec<&str> = Vec::new();
+        let mut kept_spans: Vec<Span> = Vec::new();
+        let names_in = |expr: &'a ast::Expr, read: &mut Vec<&'a str>| {
+            expr.walk(&mut |part: &'a ast::Expr| {
+                if let ExprKind::Name(name) = &part.kind {
+                    read.push(name);
+                }
+            });
+        };
+        for item in &root.body {
+            match item {
+                ast::Item::Assert(ast::Assert { expr, span })
+                | ast::Item::Property(ast::Property { expr, span, .. }) => {
+                    names_in(expr, &mut read);
+                    kept_spans.push(*span);
+                }
+                ast::Item::Equation(_) => {}
+            }
+        }
+        for bound in root.bounds() {
+            names_in(bound, &mut read);
+            kept_spans.push(bound.span);
+        }
+        // The contract reads the root's inputs and outputs by name.
+        if let Some(contract) = &root.contract {
+            contract.for_each_expr(&mut |part: &'a ast::Expr| {
+                if let ExprKind::Name(name) = &part.kind {
+                    read.push(name);
+                }
+            });
+        }
+        // A subrange of an output or a local variable is checked.
+        let types = analysis.symbols.variables.get(&root.name.name);
+        for decl in root.outputs.iter().chain(&root.locals) {
+            if types
+                .and_then(|types| types.get(&decl.name.name))
+                .is_some_and(Type::has_range)
+            {
+                read.push(&decl.name.name);
+            }
+        }
+        // Every equation that defines something read, read in turn. As in
+        // Kind 2, a call of a node with an output in a subrange of constant
+        // bounds is always kept: the subrange is checked.
+        let equations: Vec<&'a ast::Equation> = root
+            .body
+            .iter()
+            .filter_map(|item| match item {
+                ast::Item::Equation(equation) => Some(equation),
+                _ => None,
+            })
+            .collect();
+        let ranged_output = |callee: &str| {
+            let node = self
+                .instances
+                .iter()
+                .map(|instance| instance.node)
+                .find(|node| node.name.name == callee);
+            let types = node.and_then(|node| analysis.symbols.variables.get(&node.name.name));
+            node.zip(types).is_some_and(|(node, types)| {
+                node.outputs
+                    .iter()
+                    .any(|decl| types.get(&decl.name.name).is_some_and(constant_range))
+            })
+        };
+        let mut kept = vec![false; equations.len()];
+        for (at, equation) in equations.iter().enumerate() {
+            let mut calls_ranged = false;
+            equation.rhs.walk(&mut |part| {
+                if let ExprKind::Call { callee, .. } = &part.kind
+                    && ranged_output(&callee.name)
+                {
+                    calls_ranged = true;
+                }
+            });
+            if calls_ranged {
+                kept[at] = true;
+                kept_spans.push(equation.span);
+                names_in(&equation.rhs, &mut read);
+            }
+        }
+        while let Some(name) = read.pop() {
+            for (at, equation) in equations.iter().enumerate() {
+                if !kept[at] && equation.lhs.iter().any(|target| target.name == name) {
+                    kept[at] = true;
+                    kept_spans.push(equation.span);
+                    names_in(&equation.rhs, &mut read);
+                }
+            }
+        }
+        // A call of the root outside everything kept is left out, with all
+        // that it calls.
+        let calls: Vec<(Span, usize)> = self.instances[0]
+            .calls
+            .iter()
+            .map(|(span, _, child)| (*span, *child))
+            .collect();
+        for (span, child) in calls {
+            let inside = kept_spans
+                .iter()
+                .any(|kept| kept.start <= span.start && span.end <= kept.end);
+            if !inside {
+                self.slice_below(child);
+            }
+        }
+    }
+
+    fn slice_below(&mut self, index: usize) {
+        self.sliced[index] = true;
+        let children: Vec<usize> = self.instances[index]
+            .calls
+            .iter()
+            .map(|(_, _, child)| *child)
+            .chain(
+                self.instances[index]
+                    .contracts
+                    .iter()
+                    .map(|(_, child)| *child),
+            )
+            .collect();
+        for child in children {
+            self.slice_below(child);
+        }
+    }
+
+    /// What the items of the contract of the node in instance `owner` do.
+    pub(crate) fn role(&self, owner: usize) -> Role {
+        if owner == 0 {
+            // An imported node has nothing but its contract.
+            if self.contract_alone || self.instances[0].node.imported {
+                Role::RootContract
+            } else {
+                Role::Root
+            }
+        } else if self.instances[owner].node.imported {
+            Role::Imported
+        } else {
+            Role::Called
+        }
+    }
+
+    /// The properties that contracts give, by the role of their node.
+    fn contract_properties(&self, properties: &mut Vec<Property<'a>>) {
+        for (instance, each) in self.instances.iter().enumerate() {
+            if !each.is_contract() {
+                continue;
+            }
+            let Some(contract) = &each.node.contract else {
+                continue;
+            };
+            let owner = each.owner;
+            let role = self.role(owner);
+            let checked = matches!(role, Role::Root | Role::Called);
+            let property =
+                |kind: Kind, span: Span, name: Option<String>, check: Check<'a>| Property {
+                    span,
+                    name,
+                    kind,
+                    instance,
+                    owner,
+                    check,
+                };
+            for item in &contract.items {
+                match item {
+                    ast::ContractItem::Assume(condition)
+                        if matches!(role, Role::Called | Role::Imported) =>
+                    {
+                        properties.push(property(
+                            Kind::Assumption,
+                            condition.span,
+                            condition.name.clone(),
+                            Check::Expr(&condition.expr),
+                        ));
+                    }
+                    ast::ContractItem::Guarantee(condition) if checked => {
+                        properties.push(property(
+                            Kind::Guarantee,
+                            condition.span,
+                            condition.name.clone(),
+                            Check::Expr(&condition.expr),
+                        ));
+                    }
+                    ast::ContractItem::Mode(mode) => {
+                        if checked {
+                            for ensure in &mode.ensures {
+                                properties.push(property(
+                                    Kind::Ensure {
+                                        mode: mode.name.name.clone(),
+                                    },
+                                    ensure.span,
+                                    ensure.name.clone(),
+                                    Check::Ensure {
+                                        mode,
+                                        ensure: &ensure.expr,
+                                    },
+                                ));
+                            }
+                        }
+                        // A mode without a `require` is always active.
+                        if role != Role::Imported && !mode.requires.is_empty() {
+                            properties.push(property(
+                                Kind::ModeReachable {
+                                    mode: mode.name.name.clone(),
+                                },
+                                mode.span,
+                                None,
+                                Check::Unreached(mode),
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let modes: Vec<&'a ast::Mode> = contract.modes().collect();
+            if role == Role::RootContract && !modes.is_empty() {
+                properties.push(property(
+                    Kind::OneModeActive,
+                    contract.span,
+                    None,
+                    Check::OneActive(modes),
+                ));
+            }
+        }
+    }
+
+    /// The contract instance that property `index` reads, as a user names
+    /// it: `None` for a property of a node.
+    pub(crate) fn contract_of(&self, index: usize) -> Option<String> {
+        let instance = &self.instances[self.properties[index].instance];
+        instance
+            .is_contract()
+            .then(|| crate::contract::describe(&instance.node.name.name))
+    }
+
+    /// Whether instance `index` is a contract, or is called by one.
+    pub(crate) fn in_contract(&self, index: usize) -> bool {
+        let path = &self.instances[index].path;
+        self.instances.iter().any(|instance| {
+            instance.is_contract()
+                && (path == &instance.path
+                    || path
+                        .strip_prefix(instance.path.as_str())
+                        .is_some_and(|rest| rest.starts_with('/')))
+        })
+    }
+
+    /// Whether the root's contract has modes, directly or through imports.
+    pub(crate) fn root_has_modes(&self) -> bool {
+        self.instances.iter().any(|instance| {
+            instance.owner == 0
+                && instance.is_contract()
+                && instance
+                    .node
+                    .contract
+                    .as_ref()
+                    .is_some_and(|contract| contract.modes().next().is_some())
+        })
+    }
+
+    /// Adds an instance of `node` and of everything it calls. `owner` is the
+    /// node instance whose contract `node` stands for, if it does.
     fn instantiate(
         &mut self,
         nodes: &HashMap<&str, &'a ast::Node>,
         node: &'a ast::Node,
         path: String,
+        owner: Option<usize>,
     ) -> usize {
         let index = self.instances.len();
+        let body = !node.imported && !(index == 0 && self.contract_alone);
         self.instances.push(Instance {
             path: path.clone(),
             node,
             calls: Vec::new(),
+            contracts: Vec::new(),
+            imports: Vec::new(),
+            owner: owner.unwrap_or(index),
+            body,
         });
+        let contracts = &self.analysis.contracts;
 
         let mut calls = Vec::new();
         let mut collect = |expr: &'a ast::Expr| {
@@ -170,21 +559,57 @@ impl<'a> System<'a> {
                 calls.push((expr.span, callee.name.as_str(), args.as_slice()));
             }
         };
-        for item in &node.body {
-            match item {
-                ast::Item::Equation(equation) => equation.rhs.walk(&mut collect),
-                ast::Item::Assert(assert) => assert.expr.walk(&mut collect),
-                ast::Item::Property(property) => property.expr.walk(&mut collect),
+        if body {
+            for item in &node.body {
+                match item {
+                    ast::Item::Equation(equation) => equation.rhs.walk(&mut collect),
+                    ast::Item::Assert(assert) => assert.expr.walk(&mut collect),
+                    ast::Item::Property(property) => property.expr.walk(&mut collect),
+                }
             }
         }
         for bound in node.bounds() {
             bound.walk(&mut collect);
         }
+        let is_contract = crate::contract::is_contract(&node.name.name);
+        if let Some(contract) = node.contract.as_ref().filter(|_| is_contract) {
+            contract.for_each_expr(&mut collect);
+        }
         for (span, callee, args) in calls {
             if let Some(target) = nodes.get(callee) {
-                let child =
-                    self.instantiate(nodes, target, format!("{path}/{callee}@{}", span.start));
+                let child = self.instantiate(
+                    nodes,
+                    target,
+                    format!("{path}/{callee}@{}", span.start),
+                    None,
+                );
                 self.instances[index].calls.push((span, args, child));
+            }
+        }
+
+        // The node's own contract, given the node's inputs and outputs.
+        if !is_contract && let Some((contract, arguments)) = contracts.of_node(&node.name.name) {
+            let child = self.instantiate(nodes, contract, format!("{path}/contract"), Some(index));
+            self.instances[index].contracts.push((arguments, child));
+        }
+        // The contracts that a contract imports.
+        if let Some(contract) = node.contract.as_ref().filter(|_| is_contract) {
+            let owner = self.instances[index].owner;
+            for import in contract.imports() {
+                let name = import.contract.name.as_str();
+                let Some(target) = contracts.declared(name) else {
+                    continue;
+                };
+                let child = self.instantiate(
+                    nodes,
+                    target,
+                    format!("{path}/{name}@{}", import.span.start),
+                    Some(owner),
+                );
+                self.instances[index]
+                    .contracts
+                    .push((&import.arguments, child));
+                self.instances[index].imports.push((name, child));
             }
         }
         index
@@ -203,8 +628,20 @@ impl<'a> System<'a> {
     pub(crate) fn delayed(&self) -> Vec<Delayed<'a>> {
         let mut delayed = Vec::new();
         for (instance, each) in self.instances.iter().enumerate() {
-            // The bounds of subranges are read in every step, like assertions.
+            // The bounds of subranges are read in every step, like assertions;
+            // so are the ghosts and the assumptions of a contract.
             let bounds = each.node.bounds().into_iter().map(|bound| (bound, None));
+            let contract = each
+                .node
+                .contract
+                .iter()
+                .filter(|_| each.is_contract())
+                .flat_map(|contract| &contract.items)
+                .filter_map(|item| match item {
+                    ast::ContractItem::Ghost(ghost) => Some((&ghost.value, None)),
+                    ast::ContractItem::Assume(condition) => Some((&condition.expr, None)),
+                    _ => None,
+                });
             let items = each.node.body.iter().filter_map(|item| match item {
                 ast::Item::Equation(equation) => Some((
                     &equation.rhs,
@@ -213,7 +650,8 @@ impl<'a> System<'a> {
                 ast::Item::Assert(assert) => Some((&assert.expr, None)),
                 ast::Item::Property(_) => None,
             });
-            for (expr, owner) in items.chain(bounds) {
+            let items = items.filter(|_| each.body);
+            for (expr, owner) in items.chain(bounds).chain(contract) {
                 expr.walk(&mut |expr: &'a ast::Expr| match &expr.kind {
                     ExprKind::Unary {
                         op: UnaryOp::Pre,
@@ -242,10 +680,10 @@ impl<'a> System<'a> {
         delayed
     }
 
-    /// Where the instance of a property sits, as a chain of calls from the
-    /// root: `top/counter@120`. `None` for the root itself.
+    /// Where the node of a property sits, as a chain of calls from the root:
+    /// `top/counter@120`. `None` for the root itself.
     pub(crate) fn path_of(&self, property: &Property<'_>) -> Option<&str> {
-        (property.instance != 0).then(|| self.instances[property.instance].path.as_str())
+        (property.owner != 0).then(|| self.instances[property.owner].path.as_str())
     }
 
     /// The abstract types of the program, each of which is a solver sort.
@@ -337,9 +775,10 @@ impl<'a> System<'a> {
                 .collect()
         };
         let node = root.node;
+        let locals: &[ast::VarDecl] = if root.body { &node.locals } else { &[] };
         (
             names(&mut node.inputs.iter()),
-            names(&mut node.outputs.iter().chain(&node.locals)),
+            names(&mut node.outputs.iter().chain(locals)),
         )
     }
 
@@ -350,6 +789,18 @@ impl<'a> System<'a> {
             .get(&instance.node.name.name)
             .and_then(|variables| variables.get(name))
             .or_else(|| symbols.constants.get(name))
+    }
+}
+
+/// Whether `ty` has a subrange whose bounds are constants: known, or open.
+fn constant_range(ty: &Type) -> bool {
+    match ty {
+        Type::Subrange(range) => [&range.low, &range.high]
+            .into_iter()
+            .all(|bound| !matches!(bound, Some(Size::Symbolic(..)))),
+        Type::Array(element, _) => constant_range(element),
+        Type::Record(record) => record.fields.iter().any(|(_, field)| constant_range(field)),
+        _ => false,
     }
 }
 
@@ -502,8 +953,16 @@ impl<'a> Unrolling<'a> {
 
         for (index, instance) in system.instances.iter().enumerate() {
             let node = instance.node;
-            for decl in node.inputs.iter().chain(&node.outputs).chain(&node.locals) {
-                let name = &decl.name.name;
+            let locals: &[ast::VarDecl] = if instance.body { &node.locals } else { &[] };
+            let ghosts = instance.ghosts().map(|ghost| &ghost.name.name);
+            let names = node
+                .inputs
+                .iter()
+                .chain(&node.outputs)
+                .chain(locals)
+                .map(|decl| &decl.name.name)
+                .chain(ghosts);
+            for name in names {
                 let sort = system
                     .variable_type(instance, name)
                     .and_then(sort_of)
@@ -512,8 +971,19 @@ impl<'a> Unrolling<'a> {
                     .declarations
                     .push((format!("{}.{name}@{k}", instance.path), sort));
             }
+            for ghost in instance.ghosts() {
+                let value = self.term(index, &ghost.value, k)?.into_iter().next();
+                let variable = Term::var(format!("{}.{}@{k}", instance.path, ghost.name.name));
+                position
+                    .constraints
+                    .push(variable.eq(value.ok_or("a ghost has no value")?));
+            }
+            position
+                .constraints
+                .extend(self.contract_constraints(index, k)?);
 
-            for item in &node.body {
+            let body: &[ast::Item] = if instance.body { &node.body } else { &[] };
+            for item in body {
                 match item {
                     ast::Item::Equation(equation) if !equation.indices.is_empty() => {
                         position
@@ -534,26 +1004,62 @@ impl<'a> Unrolling<'a> {
                             position.constraints.push(variable.eq(value));
                         }
                     }
-                    // An assertion is an assumption about the environment.
-                    ast::Item::Assert(assert) => {
+                    // An assertion is an assumption about the environment,
+                    // unless slicing leaves its node out, as Kind 2 does.
+                    ast::Item::Assert(assert) if !system.sliced[index] => {
                         position
                             .constraints
                             .extend(self.term(index, &assert.expr, k)?);
                     }
-                    ast::Item::Property(_) => {}
+                    ast::Item::Assert(_) | ast::Item::Property(_) => {}
                 }
             }
 
-            // The inputs of every called node are its arguments here.
-            for (_, args, child) in &instance.calls {
-                let child = &system.instances[*child];
-                for (input, arg) in child.node.inputs.iter().zip(*args) {
+            // The inputs of every called node are its arguments here; the
+            // inputs and outputs of a contract are what they stand for.
+            let calls = instance
+                .calls
+                .iter()
+                .map(|(_, args, child)| (*args, *child, false));
+            let contracts = instance
+                .contracts
+                .iter()
+                .map(|(args, child)| (*args, *child, true));
+            for (args, child, contract) in calls.chain(contracts) {
+                let child = &system.instances[child];
+                let outputs: &[ast::VarDecl] = if contract { &child.node.outputs } else { &[] };
+                for (param, arg) in child.node.inputs.iter().chain(outputs).zip(args) {
                     let value = self.term(index, arg, k)?.into_iter().next();
-                    let variable = Term::var(format!("{}.{}@{k}", child.path, input.name.name));
+                    let variable = Term::var(format!("{}.{}@{k}", child.path, param.name.name));
                     position
                         .constraints
                         .push(variable.eq(value.ok_or("an argument has no value")?));
                 }
+            }
+
+            // For a called imported node: whether its assumptions have held
+            // so far, in this step and every one before.
+            if index != 0 && system.role(index) == Role::Imported {
+                position
+                    .declarations
+                    .push((self.assumed(index, k), Sort::Bool));
+                let mut held = self.assumptions(index, k)?;
+                if node.kind == ast::NodeKind::Node {
+                    held.push(match (k, self.mode) {
+                        (0, Mode::Initial) => Term::Bool(true),
+                        (0, Mode::Arbitrary) => {
+                            let before = format!("{}.assumed@before", instance.path);
+                            if self.declared.insert(before.clone()) {
+                                position.declarations.push((before.clone(), Sort::Bool));
+                            }
+                            Term::var(before)
+                        }
+                        (k, _) => Term::var(self.assumed(index, k - 1)),
+                    });
+                }
+                position
+                    .constraints
+                    .push(Term::var(self.assumed(index, k)).eq(Term::and(held)));
             }
         }
 
@@ -580,6 +1086,139 @@ impl<'a> Unrolling<'a> {
 
         position.declarations.append(&mut self.pending);
         Ok(position)
+    }
+
+    /// The solver's name for whether the assumptions of the imported node in
+    /// instance `owner` have held up to step `k`.
+    fn assumed(&self, owner: usize, k: usize) -> String {
+        format!("{}.assumed@{k}", self.system.instances[owner].path)
+    }
+
+    /// For the step before position 0, in [`Mode::Arbitrary`]: whether the
+    /// assumptions of each called imported node have held so far. Once they
+    /// are proved to hold in every step, the induction may take them as true.
+    pub(crate) fn assumed_before(&self) -> Vec<(usize, Term)> {
+        let system = self.system;
+        (1..system.instances.len())
+            .filter(|&owner| {
+                system.role(owner) == Role::Imported
+                    && !system.instances[owner].is_contract()
+                    && system.instances[owner].node.kind == ast::NodeKind::Node
+            })
+            .map(|owner| {
+                let name = format!("{}.assumed@before", system.instances[owner].path);
+                (owner, Term::var(name))
+            })
+            .collect()
+    }
+
+    /// The assumptions of every contract of the node in instance `owner`,
+    /// at position `k`.
+    fn assumptions(&mut self, owner: usize, k: usize) -> Result<Vec<Term>, String> {
+        let system = self.system;
+        let mut terms = Vec::new();
+        for (index, instance) in system.instances.iter().enumerate() {
+            if instance.owner != owner || !instance.is_contract() {
+                continue;
+            }
+            for item in instance
+                .node
+                .contract
+                .iter()
+                .flat_map(|contract| &contract.items)
+            {
+                if let ast::ContractItem::Assume(condition) = item {
+                    terms.extend(self.term(index, &condition.expr, k)?);
+                }
+            }
+        }
+        Ok(terms)
+    }
+
+    /// What the contract in instance `index` constrains at position `k`,
+    /// rather than checks: what is assumed, by the role of its node.
+    fn contract_constraints(&mut self, index: usize, k: usize) -> Result<Vec<Term>, String> {
+        let system = self.system;
+        let instance = &system.instances[index];
+        let Some(contract) = instance
+            .node
+            .contract
+            .as_ref()
+            .filter(|_| instance.is_contract())
+        else {
+            return Ok(Vec::new());
+        };
+        let role = system.role(instance.owner);
+        // An imported node's guarantees hold while its assumptions have.
+        let guarded = |term: Term, this: &Self| match role {
+            Role::Imported => {
+                Term::App("=>", vec![Term::var(this.assumed(instance.owner, k)), term])
+            }
+            _ => term,
+        };
+        let mut terms = Vec::new();
+        for item in &contract.items {
+            match item {
+                ast::ContractItem::Assume(condition)
+                    if matches!(role, Role::Root | Role::RootContract) =>
+                {
+                    terms.extend(self.term(index, &condition.expr, k)?);
+                }
+                ast::ContractItem::Guarantee(condition)
+                    if matches!(role, Role::RootContract | Role::Imported) =>
+                {
+                    for term in self.term(index, &condition.expr, k)? {
+                        terms.push(guarded(term, self));
+                    }
+                }
+                ast::ContractItem::Mode(mode)
+                    if matches!(role, Role::RootContract | Role::Imported) =>
+                {
+                    let active = self.mode_active(index, mode, k)?;
+                    for ensure in &mode.ensures {
+                        for term in self.term(index, &ensure.expr, k)? {
+                            let term = Term::App("=>", vec![active.clone(), term]);
+                            terms.push(guarded(term, self));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(terms)
+    }
+
+    /// Whether `mode` of the contract in instance `index` is active at
+    /// position `k`: all its `require`s hold.
+    fn mode_active(&mut self, index: usize, mode: &'a ast::Mode, k: usize) -> Result<Term, String> {
+        let mut requires = Vec::new();
+        for require in &mode.requires {
+            requires.extend(self.term(index, &require.expr, k)?);
+        }
+        Ok(Term::and(requires))
+    }
+
+    /// `::m` or `::c::m`, read in instance `index`.
+    fn mode_ref(&mut self, index: usize, path: &[ast::Ident], k: usize) -> Result<Term, String> {
+        let system = self.system;
+        let mut at = index;
+        let (last, steps) = path.split_last().ok_or("an empty mode reference")?;
+        for step in steps {
+            at = system.instances[at]
+                .imports
+                .iter()
+                .find(|(name, _)| *name == step.name)
+                .map(|(_, child)| *child)
+                .ok_or_else(|| format!("no imported contract `{}`", step.name))?;
+        }
+        let mode = system.instances[at]
+            .node
+            .contract
+            .iter()
+            .flat_map(|contract| contract.modes())
+            .find(|mode| mode.name.name == last.name)
+            .ok_or_else(|| format!("no mode `{}`", last.name))?;
+        self.mode_active(at, mode, k)
     }
 
     /// `A[i][j] = e` at position `k`: one constraint per element if the sizes
@@ -758,12 +1397,26 @@ impl<'a> Unrolling<'a> {
     pub(crate) fn property(&mut self, index: usize, k: usize) -> Result<Term, String> {
         let property = &self.system.properties[index];
         let instance = property.instance;
-        match property.check {
+        match &property.check {
             Check::Expr(expr) => {
                 let term = self.term(instance, expr, k)?.into_iter().next();
                 term.ok_or_else(|| "a property has no value".to_owned())
             }
-            Check::Range { variable, ty } => {
+            Check::Ensure { mode, ensure } => {
+                let active = self.mode_active(instance, mode, k)?;
+                let holds = self.term(instance, ensure, k)?.into_iter().next();
+                let holds = holds.ok_or("an `ensure` has no value")?;
+                Ok(Term::App("=>", vec![active, holds]))
+            }
+            Check::Unreached(mode) => Ok(self.mode_active(instance, mode, k)?.negated()),
+            Check::OneActive(modes) => {
+                let mut active = Vec::new();
+                for mode in modes {
+                    active.push(self.mode_active(instance, mode, k)?);
+                }
+                Ok(Term::or(active))
+            }
+            &Check::Range { variable, ty } => {
                 let path = &self.system.instances[instance].path;
                 let value = Term::var(format!("{path}.{variable}@{k}"));
                 Ok(self
@@ -911,6 +1564,7 @@ impl<'a> Unrolling<'a> {
             ExprKind::Int(text) => one(Term::Int(text.parse().map_err(|_| "not an integer")?)),
             ExprKind::Real(text) => one(Term::Real(parse_real(text).ok_or("not a real number")?)),
             ExprKind::Error => Err("the program has errors".to_owned()),
+            ExprKind::ModeRef(path) => one(self.mode_ref(index, path, k)?),
             ExprKind::Name(name) if self.bound.iter().any(|(bound, _)| bound == name) => {
                 let (_, term) = self
                     .bound
@@ -978,7 +1632,8 @@ impl<'a> Unrolling<'a> {
                     .iter()
                     .chain(&node.outputs)
                     .chain(&node.locals)
-                    .any(|decl| &decl.name.name == name);
+                    .any(|decl| &decl.name.name == name)
+                    || instance.ghosts().any(|ghost| &ghost.name.name == name);
                 if is_variable {
                     return one(Term::var(format!("{}.{name}@{k}", instance.path)));
                 }
@@ -1102,8 +1757,8 @@ impl<'a> Unrolling<'a> {
                         BinaryOp::Le => "<=",
                         BinaryOp::Gt => ">",
                         BinaryOp::Ge => ">=",
-                        BinaryOp::And => "and",
-                        BinaryOp::Or => "or",
+                        BinaryOp::And | BinaryOp::AndThen => "and",
+                        BinaryOp::Or | BinaryOp::OrElse => "or",
                         BinaryOp::Xor => "xor",
                         BinaryOp::Implies => "=>",
                         BinaryOp::Lsh | BinaryOp::Rsh => {
@@ -1156,7 +1811,7 @@ impl<'a> Unrolling<'a> {
         let system = self.system;
         let instance = &system.instances[index];
         Ok(match &expr.kind {
-            ExprKind::Bool(_) => vec![Sort::Bool],
+            ExprKind::Bool(_) | ExprKind::ModeRef(_) => vec![Sort::Bool],
             ExprKind::Int(_) => vec![Sort::Int],
             ExprKind::Real(_) => vec![Sort::Real],
             ExprKind::Error => return Err("the program has errors".to_owned()),

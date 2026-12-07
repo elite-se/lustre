@@ -1,0 +1,10 @@
+contract spec(a: int) returns (b: int);
+let
+  guarantee b >= a;
+tel
+
+node n(x: int) returns (y: int);
+(*@contract import spec(x, x) returns (y); *)
+let
+  y = x;
+tel

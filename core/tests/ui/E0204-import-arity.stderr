@@ -1,0 +1,8 @@
+error[E0204]: contract `spec` has 1 input and 1 output, and this import gives 2 arguments and 1 returned name
+ --> E0204-import-arity.lus:7:13
+  |
+1 | contract spec(a: int) returns (b: int);
+  |          ---- declared here
+...
+7 | (*@contract import spec(x, x) returns (y); *)
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this import

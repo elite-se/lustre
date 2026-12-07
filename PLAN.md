@@ -1,6 +1,6 @@
 # Lustre toolchain: plan
 
-Status: M0 to M5 done; M6 (contracts) next. Last updated 2026-12-04.
+Status: M0 to M5 done; M6 (contracts) in review. Last updated 2026-12-04.
 
 ## 1. Goal
 
@@ -97,6 +97,11 @@ Flags of the `kind2` dialect:
 | Flag | Default | Effect when off | Why it is a flag |
 |---|---|---|---|
 | `fby` | off | Error `E0102` on `a fby b`. | Kind 2 3.0.0 has no `fby`; its development branch adds it. |
+| `slicing` | on | Every call is checked: its properties, and its assertions assumed. | Kind 2 leaves out a call that nothing checked reads (`--slice_nodes`), with its properties and assertions; checking every call finds more. |
+| `duplicate-fields` | on | Error `E0203` on a field declared twice. | Kind 2 accepts the type; one declaration can never be read. On: warning `W0204`. |
+| `state-in-function-bounds` | on | Error `E0210` on `pre`, `->` or `fby` in a subrange bound of a function. | Kind 2 accepts it, though a function has no state elsewhere. |
+
+**Every flag defaults to what Kind 2 3.0.0 does with its default options.**
 
 How a later dialect would fit, as a check on the design (not planned work): Luke
 treats `int` as a fixed bit width. A `luke` dialect would lower `int` to the machine
@@ -119,9 +124,13 @@ Not in the core for now: clocks (`when`, `current`, `merge`), arrays, static rec
 
 ### 4.3 The `kind2` dialect
 
-Compatibility rule: every program accepted by the `kind2` dialect with default flags
-is a valid Kind 2 program, and both tools give the same verdict. We do not promise to
-accept everything Kind 2 accepts.
+Compatibility rule: the `kind2` dialect with default flags behaves like Kind 2 3.0.0.
+For every feature it supports, it accepts what Kind 2 accepts, rejects what Kind 2
+rejects, and gives the same meaning and verdicts. Before a feature is built, Kind 2 is
+probed on its edge cases. A feature that is not built yet is rejected with a
+diagnostic that says so. Any other difference is listed with its reason in the
+milestone's results, and is allowed only where Kind 2's behaviour is unsound or
+comes from how it is built rather than from what the language means.
 
 Fixed rules of the dialect, which no flag changes because Kind 2 has no other
 behaviour:
@@ -140,7 +149,7 @@ Extensions over the core, in the order they are planned:
 | Machine integers `int8` `int16` `int32` `int64` `uint8` `uint16` `uint32` `uint64`, with explicit conversions | M5 | Machine integers, enums, records, arrays, subranges. Carried over: `include`. | Verdicts match Kind 2 on programs using them. |
 | Enums, records, arrays (no slices or concatenation, as in Kind 2) | M5 |
 | Subrange types | M5 |
-| Contracts: `assume`, `guarantee`, `mode`, contract nodes | M6 |
+| Contracts: `assume`, `guarantee`, `mode`, contract nodes, imported nodes | M6 ✓ |
 
 Undecided, to revisit after M6: `merge` / `activate` / `restart`, refinement types,
 `any`, quantifiers, `frame` and `if` blocks, polymorphic nodes.
@@ -536,18 +545,18 @@ The 40 example programs of the web interface at `kind.cs.uiowa.edu/app` are in
 `core/tests/corpus/kind2-web/`, copied unchanged from its API. They are what a new
 Kind 2 user meets first.
 
-**Accepted: 32 of 40.** `STATUS.tsv` records the result for each example, and a test
-fails when it changes. The eight that were not accepted needed features from later
-milestones:
+**Accepted: 39 of 40**, since M6. `STATUS.tsv` records the result for each example,
+and a test fails when it changes. The eight that were not accepted at first needed
+features from later milestones:
 
 | Example | Needs |
 |---|---|
-| `BacteriaPopulation`, `ElevatorSpec`, `StopwatchSpec` | contracts (M6) |
+| ~~`BacteriaPopulation`, `ElevatorSpec`, `StopwatchSpec`~~ | accepted since M6 (contracts) |
 | ~~`RailroadController`~~ | accepted since M5 (enums, `returns ()`) |
-| `Thermostat` | contracts (M6); its enums are supported since M5 |
+| ~~`Thermostat`~~ | accepted since M6 (contracts, imported nodes) |
 | ~~`Array`~~ | accepted since M5 (arrays) |
-| `CruiseController` | imported nodes |
-| `Alur` | imported nodes; Kind 2 3.0.0 itself rejects this example |
+| ~~`CruiseController`~~ | accepted since M6 (imported nodes) |
+| `Alur` | rejected, as by Kind 2 3.0.0: it names a variable `in`, a keyword |
 
 To get from 19 to 32, the `kind2` dialect gained four things that these examples
 use:
@@ -893,7 +902,7 @@ first (about 60 probes, kept with the scratch files):
 | Records are nominal: `p` and `q` with the same fields are different types; an alias `type r = p` is `p`. Field names may repeat across types. | Same. |
 | `p { y = true; x = 1 }`: the type's name, `;` between fields, any order, a trailing `;`; a missing or unknown field is an error. | Same (E0206, E0202 with a similar field as fix). Without the name, `{ x = 1 }`, one error says the name is missing. |
 | `r.x` binds as tightly as an index: `pre a.x`, `a[1].x`, `f(i).x`. | Same. |
-| Two fields of the same name are accepted silently. | An error (E0203): one of them could never be read. |
+| Two fields of the same name are accepted silently: `r.x` reads the first, and a value for `x` must fit both. | Same, with a warning (W0204); an error with the flag `duplicate-fields` off. |
 | A record that contains itself is an error. | Same, once per cycle, used or not; a cycle of several records says so. |
 | No update: `r with .x = e` is a syntax error, and `with` is reserved. | Same, as one error that says how to write the whole value. |
 | Kind 2's interpreter reads and prints a record as one stream per field: `a.x`, `a.y`. | Records are written `{x = 1; y = true}`, in traces and inputs. |
@@ -923,12 +932,12 @@ done.
 | Kind 2 3.0.0 | `kind2` dialect |
 |---|---|
 | `subrange [low, high] of int`, inline or as a named type; `*` leaves a side open. `of real`, `of int8` and enumerations are syntax errors; `subrange` and `of` are reserved. | Same; the error notes that a subrange is of `int` only. |
-| At a variable, a bound is any `int` expression of the node: inputs (also declared later), outputs, locals, `pre`, `->`, calls, even the variable itself. In a named type, constants only. | Same; a bound is read in each step. `pre` in a bound of a function is an error (E0210), as everywhere in a function. |
+| At a variable, a bound is any `int` expression of the node: inputs (also declared later), outputs, locals, `pre`, `->`, calls, even the variable itself. In a named type, constants only. | Same; a bound is read in each step. `pre` in a bound of a function has memory, as in Kind 2; with the flag `state-in-function-bounds` off, it is an error (E0210). |
 | `subrange [0, 3] of int ^ 2` is an array of two subranges; a subrange may be a record field. | Same. |
 | An empty range `[5, 2]` is an error; a constant's value must be inside its range. | Same (E0213, E0201). |
 | A subrange is an `int` in every expression. | Same. |
 | The inputs of the analysed node are assumed in range; its outputs and local variables are checked (`SubRange[...]`). | Same; the property is named `y in [0, 3]` and placed at the variable. |
-| In a call, the callee's inputs and outputs are checked (`f[...].SubRange[...]`), not assumed; its local variables are neither. Kind 2 leaves out a call that no property reads. | Same, as properties of the call's instance; every call is checked. |
+| In a call, the callee's inputs and outputs are checked (`f[...].SubRange[...]`), not assumed; its local variables are neither. Kind 2 leaves out a call that no property reads. | Same, as properties of the call's instance. A call that nothing checked reads is left out (flag `slicing`), except a call of a node with an output in a subrange of constant bounds, as in Kind 2. |
 
 - **Prover**: `int` in the solver; the range of an input is a constraint of every
   step, the others are properties. Arrays are checked element by element within
@@ -945,6 +954,73 @@ done.
 - **Web**: `ShapeReport` has a `subrange` kind with its bounds; generated inputs lie
   in the range, read from the inputs before them where a bound names one, and an
   input that gives a bound is a small positive number.
+
+### 7.14 M6 results: contracts
+
+**Contracts work end to end**, probed in Kind 2 3.0.0 first: about 110 probes of
+contracts, 80 of reserved words and 20 of lexical forms. The probes, Kind 2's
+answers and the comparison scripts are kept with the scratch files.
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| A contract in `(*@contract ... *)`, `/*@contract ... */` or `con ... noc`, right after the signature, one per node. `--@contract` is a comment. | Same; a contract after `var` says where it goes; `--@contract` warns (W0006) that it is a comment. |
+| Items: `var x: T = e;` and `const c [: T] = e;` (ghosts), `[weakly] assume ["name"] e;`, `[weakly] guarantee ["name"] e;`, `mode m (require ["name"] e; ... ensure ["name"] e; ...);`, `import c(args) returns (names);`. `requires` come before `ensures`. `weakly` changes no verdict. | Same. |
+| `contract c(...) returns (...); let ... tel`, imported by contracts and nodes; a contract is imported once; arguments and returned names match in number and type. | Same (E0203, E0204, E0201). |
+| `::m`, `::c::m`: a mode is active; only in contracts; no mode reads itself. | Same (E0202, E0208). |
+| A contract sees inputs, outputs, ghosts and constants, not local variables. An assumption, and an argument of an import, may not read a current output, also through a ghost. | Same (E0202, E0214). |
+| A ghost named like an input or output is accepted and never read: the name reads the parameter. | Same, with a warning (W0203). |
+| A function's contract has no state. | Same (E0210). |
+| `node imported f(...) returns (...);`, with or without a contract; no body. | Same; a body, or a missing one on another node, is an error. |
+| `assume`, `guarantee`, `mode`, `require`, `ensure` and `weakly` are names elsewhere; `contract`, `import`, `con`, `noc` and 36 other words are reserved (`in`, `when`, `merge`, `forall`, ...). `include` is a name unless a string follows. | Same; a reserved word says it is a keyword of Kind 2. |
+| `//` comments; `(*%PROPERTY "p" e; *)` and `(*%MAIN *)` in block comments; `a and then b`, `a or else b`, whose operands have no `pre`, `->`, `fby` or node call. | Same. Before M6, a block annotation was a comment, and its property was lost. |
+
+What a contract item does depends on its node, as in Kind 2 with its default options
+(`--compositional false`, `--modular false`, `--check_modes true`,
+`--check_reach true`):
+
+| | assumption | guarantee, `ensure` | mode reachable | one mode active |
+|---|---|---|---|---|
+| the node analysed | assumed | checked | checked | |
+| the same, contract alone | assumed | assumed | checked | checked |
+| a called node | checked at the call | checked | checked | |
+| a called `imported` node | checked at the call | assumed while the assumptions have held | | |
+
+- **Encoding**: every contract is a node without a body (`core/src/contract.rs`): the
+  contract of a node is an instance of its own, given the node's inputs and outputs,
+  and so is every imported contract. Ghosts never meet the node's local variables.
+  An imported node's guarantees hold while its assumptions have held in every step
+  so far (in the current step, for a function); the induction may take them to have
+  held before once they are proved.
+- **Prover**: two systems, as in Kind 2: the node with everything it calls, and, if
+  its contract has modes, the contract alone (outputs free). Mode reachability is a
+  property of its own: `reachable` with a run, or `unreachable`. An imported node
+  analysed on its own has its contract only.
+- **Interpreter**: the contract of the node run: an assumption is like an `assert`, a
+  guarantee and an `ensure` are properties of the run. An imported node cannot run.
+- **Slicing** (flag `slicing`, on by default): as Kind 2 does, a call of the node
+  analysed is left out unless what is checked reads it: the node's properties,
+  assertions, contract and subrange checks, and the equations they read, through any
+  number of others. A call that is left out loses its properties and its assertions;
+  a call of a node with an output in a subrange of constant bounds is always kept.
+- **Comparison**: on all the probes, every property that Kind 2 reports is reported
+  with the same verdict and at the same line, except one that needs invariants (M7)
+  and the subrange checks that Kind 2 makes candidates (below). On the web examples every
+  decided verdict agrees; ten properties that Kind 2 proves with invariant generation
+  or IC3 are unknown here (M7), and proving them deeper costs minutes, so the
+  verdict test now stops at depth 10. M7 is done when these ten are decided.
+- **Open: subrange checks that Kind 2 makes candidates.** Kind 2 checks the subrange of
+  an output or a local variable as a property only when its interval analysis finds
+  the declared bounds; otherwise the check is a mere candidate, and a violation goes
+  unreported: `y = 5` for `y: subrange [0, 3] of int`, `if c then 1 else 5`, `1 + 4`.
+  Matching it needs Kind 2's abstract interpretation; undecided.
+- **Corpus**: `limiter.lus`, a rate limiter with an imported contract and three
+  modes; every verdict agrees with Kind 2, and its 40-step trace with Kind 2's
+  interpreter.
+- **Graph**: what a contract remembers is not part of the node's states; its
+  assumptions constrain the steps.
+- **Web**: proof outcomes name what they check (`guarantee "T1" of contract
+  `spec``, `mode `running``), with the verdicts `reachable` and `unreachable`; the
+  simulation lists guarantees and `ensure`s.
 
 ## 8. Risks
 

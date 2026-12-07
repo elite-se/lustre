@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
 
+use crate::contract::{self, Contracts};
 use crate::typecheck::Symbols;
 use crate::{Diagnostic, Span, codes};
 
@@ -20,9 +21,15 @@ type Summary = Vec<BTreeSet<usize>>;
 /// A scalar has one component, a tuple one per element.
 type Needs = Vec<BTreeSet<String>>;
 
-pub(crate) fn check(program: &ast::Program, symbols: &Symbols, out: &mut Vec<Diagnostic>) {
+pub(crate) fn check(
+    program: &ast::Program,
+    contracts: &Contracts,
+    symbols: &Symbols,
+    out: &mut Vec<Diagnostic>,
+) {
     let nodes: BTreeMap<&str, &ast::Node> = program
         .nodes()
+        .chain(contracts.nodes.values())
         .map(|node| (node.name.name.as_str(), node))
         .collect();
 
@@ -94,12 +101,50 @@ impl Pass<'_> {
                 recursive = true;
             }
         }
+        // Nor does a contract, except its ghosts. A ghost cannot need itself.
+        // A contract is analysed as the node that stands for it.
+        if let Some(contract) = node
+            .contract
+            .as_ref()
+            .filter(|_| contract::is_contract(name))
+        {
+            let mut parts = Vec::new();
+            contract.for_each_expr(&mut |expr| parts.push(expr));
+            for part in parts {
+                if let ExprKind::Call { .. } = part.kind
+                    && self.needs(part).is_none()
+                {
+                    recursive = true;
+                }
+            }
+            for ghost in contract.ghosts() {
+                let Some(needs) = self.needs(&ghost.value) else {
+                    recursive = true;
+                    continue;
+                };
+                edges
+                    .entry(ghost.name.name.clone())
+                    .or_default()
+                    .extend(needs.into_iter().flatten());
+                defined_at
+                    .entry(ghost.name.name.clone())
+                    .or_insert(ghost.name.span);
+            }
+        }
         self.in_progress.pop();
 
         let summary = if recursive {
             None
         } else {
             self.report_cycles(&edges, &defined_at);
+            // As in Kind 2, every output of an imported node needs every
+            // input: its body, which would say otherwise, is unknown.
+            if node.imported {
+                return self.summarised(
+                    name,
+                    Some(vec![(0..node.inputs.len()).collect(); node.outputs.len()]),
+                );
+            }
             Some(
                 node.outputs
                     .iter()
@@ -115,6 +160,10 @@ impl Pass<'_> {
                     .collect(),
             )
         };
+        self.summarised(name, summary)
+    }
+
+    fn summarised(&mut self, name: &str, summary: Option<Summary>) -> Option<Summary> {
         self.summaries.insert(name.to_owned(), summary.clone());
         summary
     }
@@ -124,7 +173,11 @@ impl Pass<'_> {
         let merged =
             |parts: Vec<Needs>| -> Needs { vec![parts.into_iter().flatten().flatten().collect()] };
         Some(match &expr.kind {
-            ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Real(_) | ExprKind::Error => {
+            ExprKind::Bool(_)
+            | ExprKind::Int(_)
+            | ExprKind::Real(_)
+            | ExprKind::ModeRef(_)
+            | ExprKind::Error => {
                 vec![BTreeSet::new()]
             }
             ExprKind::Name(name) => vec![BTreeSet::from([name.clone()])],
@@ -390,7 +443,8 @@ fn earlier_only(expr: &ast::Expr, array: &str, indices: &[ast::Ident]) -> bool {
                 }
             }
         }
-        _ => children(expr)
+        _ => expr
+            .children()
             .into_iter()
             .all(|part| earlier_only(part, array, indices)),
     }
@@ -420,30 +474,4 @@ fn before(chain: &[&ast::Expr], indices: &[ast::Ident]) -> bool {
         }
     }
     false
-}
-
-/// The direct parts of an expression.
-fn children(expr: &ast::Expr) -> Vec<&ast::Expr> {
-    match &expr.kind {
-        ExprKind::Unary { operand, .. } => vec![operand],
-        ExprKind::Binary { lhs, rhs, .. } => vec![lhs, rhs],
-        ExprKind::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => vec![condition, then_branch, else_branch],
-        ExprKind::Call { args: parts, .. } | ExprKind::Tuple(parts) | ExprKind::Array(parts) => {
-            parts.iter().collect()
-        }
-        ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
-            vec![a, b]
-        }
-        ExprKind::Field { record, .. } => vec![record],
-        ExprKind::Record { fields, .. } => fields.iter().map(|(_, value)| value).collect(),
-        ExprKind::Bool(_)
-        | ExprKind::Int(_)
-        | ExprKind::Real(_)
-        | ExprKind::Name(_)
-        | ExprKind::Error => Vec::new(),
-    }
 }

@@ -1,0 +1,9 @@
+type reading = struct { value: int; value: bool };
+type same = struct { x: int; x: int };
+
+node n(i: int; r: reading) returns (v: int; s: same; t: reading);
+let
+  v = r.value;
+  s = same { x = i };
+  t = reading { value = i };
+tel

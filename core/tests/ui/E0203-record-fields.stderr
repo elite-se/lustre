@@ -1,13 +1,16 @@
 error[E0203]: field `x` is already declared
- --> E0203-record-fields.lus:1:31
+ --> E0203-record-fields.lus:2:31
   |
-1 | type point = struct { x: int; x: bool };
+2 | type point = struct { x: int; x: bool };
   |                       -       ^ declared again here
   |                       |
   |                       first declared here
+  |
+  = note: feature `duplicate-fields` of dialect `kind2` is off
+  = note: Kind 2 accepts it: `r.x` reads the first, and a value for `x` must fit both
 
 error[E0203]: field `a` is given twice
- --> E0203-record-fields.lus:6:21
+ --> E0203-record-fields.lus:7:21
   |
-6 |   q = pair { a = i; a = i; b = 0 };
+7 |   q = pair { a = i; a = i; b = 0 };
   |                     ^ given again here

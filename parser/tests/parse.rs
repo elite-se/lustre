@@ -69,6 +69,7 @@ fn sexp(expr: &Expr) -> String {
                 .collect();
             format!("({} {{{}}})", name.name, fields.join(" "))
         }
+        ExprKind::ModeRef(path) => path.iter().map(|part| format!("::{}", part.name)).collect(),
         ExprKind::Error => "<error>".to_owned(),
     }
 }
@@ -267,6 +268,7 @@ tel
                     .map_or("?".to_owned(), |ty| format!("{:?}", ty.kind)),
             ),
             Declaration::Node(node) => format!("{:?} {}", node.kind, node.name.name),
+            Declaration::Contract(contract) => format!("contract {}", contract.name.name),
         })
         .collect();
     assert_eq!(
@@ -475,6 +477,117 @@ fn subranges_take_the_syntax_of_kind2() {
     assert_eq!(
         messages("node n(subrange: int) returns (y: int); let y = 1; tel"),
         ["expected one of `)`, `const`, or an identifier, found `subrange`"]
+    );
+}
+
+/// Checked against Kind 2 3.0.0: the three ways to write a contract, its
+/// items, mode references, contracts of their own, and imported nodes.
+#[test]
+fn contracts_take_the_syntax_of_kind2() {
+    use lustre_parser::ast::ContractItem;
+    for (open, close) in [("(*@contract", "*)"), ("/*@contract", "*/"), ("con", "noc")] {
+        let parsed = parse_ok(&format!(
+            "node n(x: int) returns (y: int); {open} assume x > 0; guarantee y > 0; {close} \
+             let y = x; tel"
+        ));
+        let contract = nodes(&parsed.program)[0]
+            .contract
+            .as_ref()
+            .expect("a contract");
+        assert_eq!(contract.items.len(), 2, "{open}");
+    }
+
+    let parsed = parse_ok(
+        "contract spec(a: int) returns (b: int); \
+         let mode up (require a > 0; ensure b > 0;); tel \
+         node n(x: int) returns (y: int); \
+         (*@contract var g: int = x - 1; const c = 2; weakly assume \"pos\" x > 0; \
+           guarantee ::spec::up => y > g; import spec(x + c) returns (y); \
+           mode m (require \"r\" x > 1; ensure y > 1;); *) \
+         let y = x; tel \
+         node imported f(x: int) returns (y: int);",
+    );
+    let contract = nodes(&parsed.program)[0]
+        .contract
+        .as_ref()
+        .expect("a contract");
+    let kinds: Vec<&str> = contract
+        .items
+        .iter()
+        .map(|item| match item {
+            ContractItem::Ghost(ghost) if ghost.constant => "const",
+            ContractItem::Ghost(_) => "var",
+            ContractItem::Assume(condition) if condition.weakly => "weakly assume",
+            ContractItem::Assume(_) => "assume",
+            ContractItem::Guarantee(_) => "guarantee",
+            ContractItem::Mode(_) => "mode",
+            ContractItem::Import(_) => "import",
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "var",
+            "const",
+            "weakly assume",
+            "guarantee",
+            "import",
+            "mode"
+        ]
+    );
+    let ContractItem::Guarantee(guarantee) = &contract.items[3] else {
+        panic!("expected a guarantee");
+    };
+    assert_eq!(sexp(&guarantee.expr), "(Implies ::spec::up (Gt y g))");
+    let ContractItem::Import(import) = &contract.items[4] else {
+        panic!("expected an import");
+    };
+    let arguments: Vec<String> = import.arguments.iter().map(sexp).collect();
+    assert_eq!(
+        (arguments, import.inputs),
+        (vec!["(Add x c)".to_owned(), "y".to_owned()], 1)
+    );
+    let ContractItem::Mode(mode) = &contract.items[5] else {
+        panic!("expected a mode");
+    };
+    assert_eq!(mode.requires[0].name.as_deref(), Some("r"));
+    let imported = nodes(&parsed.program)[1];
+    assert!(imported.imported && imported.body.is_empty());
+
+    assert_eq!(
+        messages("node n(x: int) returns (y: int); (*@contract promise y = x; *) let y = x; tel"),
+        ["expected `assume`, `guarantee`, `mode`, `var`, `const` or `import`, found `promise`"]
+    );
+    assert_eq!(
+        messages(
+            "node n(x: int) returns (y: int); let y = x; tel node imported f(x: int) returns (y: int); let y = x; tel"
+        ),
+        ["the imported node `f` has a body"]
+    );
+}
+
+/// Checked against Kind 2 3.0.0: `//` comments, annotations in block
+/// comments, `and then` and `or else`, the words Kind 2 reserves, and
+/// `include` as a name.
+#[test]
+fn the_lexical_forms_of_kind2() {
+    let parsed = parse_ok(
+        "node n(a, include: bool) returns (y: bool); // a comment\n\
+         let y = a and then include or else a; (*%PROPERTY \"p\" y; *) (*!MAIN *) tel",
+    );
+    let node = nodes(&parsed.program)[0];
+    assert!(node.is_main);
+    assert_eq!(names(&node.inputs), ["a", "include"]);
+    let Item::Equation(equation) = &node.body[0] else {
+        panic!("expected an equation");
+    };
+    assert_eq!(sexp(&equation.rhs), "(OrElse (AndThen a include) a)");
+    assert!(
+        matches!(&node.body[1], Item::Property(property) if property.name.as_deref() == Some("p"))
+    );
+    assert_eq!(
+        messages("node n(in: int) returns (y: int); let y = in; tel")[0],
+        "expected one of `)`, `const`, or an identifier, found `in`"
     );
 }
 

@@ -1,0 +1,11 @@
+warning[W0203]: ghost `x` is never read
+ --> W0203-hidden-ghost.lus:3:7
+  |
+1 | node n(x: int) returns (y: int);
+  |        - the name reads this parameter
+2 | (*@contract
+3 |   var x: int = 1;
+  |       ^ hidden by a parameter of the same name
+  |
+  = note: Kind 2 reads the parameter wherever the name stands, also in the contract
+  = help: give the ghost a name of its own

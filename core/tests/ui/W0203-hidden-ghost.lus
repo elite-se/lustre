@@ -1,0 +1,8 @@
+node n(x: int) returns (y: int);
+(*@contract
+  var x: int = 1;
+  guarantee x = 1;
+*)
+let
+  y = x;
+tel

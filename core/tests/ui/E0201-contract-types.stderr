@@ -1,0 +1,22 @@
+error[E0201]: mismatched types
+ --> E0201-contract-types.lus:8:17
+  |
+8 |   var g: bool = x;
+  |          ----   ^ expected `bool`, found `int`
+  |          |
+  |          declared here
+
+error[E0201]: mismatched types
+ --> E0201-contract-types.lus:9:10
+  |
+9 |   assume x;
+  |          ^ expected `bool`, found `int`
+
+error[E0201]: mismatched types
+  --> E0201-contract-types.lus:10:15
+   |
+ 1 | contract spec(a: bool) returns (b: int);
+   |               - `a` of contract `spec` is `bool`
+...
+10 |   import spec(x) returns (y);
+   |               ^ expected `bool`, found `int`

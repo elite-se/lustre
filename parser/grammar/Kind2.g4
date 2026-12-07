@@ -3,6 +3,61 @@ grammar Kind2;
 
 import LustreCore;
 
+// `include "file.lus"`, as one token: without the file, `include` is a name,
+// as in Kind 2.
+include
+    : directive=INCLUDE ';'?
+    ;
+
+declaration
+    : constDecl
+    | typeDecl
+    | nodeDecl
+    | contractDecl
+    ;
+
+// As in Kind 2: a contract comes after the signature and before the local
+// variables; an `imported` node has no body, only a signature and perhaps a
+// contract. The lowering code reports a body that is missing or too much.
+nodeDecl
+    : kind=('node' | 'function') imported='imported'? name=IDENT
+      '(' inputs=paramList? ')' 'returns' '(' outputs=paramList? ')' ';'?
+      contract?
+      (localDecl* body='let' bodyItem* 'tel' ';'?)?
+    ;
+
+// `(*@contract ... *)` and `/*@contract ... */`, or `con ... noc`.
+contract
+    : CONTRACT_OPEN contractItem+ BLOCK_CLOSE
+    | 'con' contractItem+ 'noc'
+    ;
+
+// A contract of its own, for nodes to import.
+contractDecl
+    : 'contract' name=IDENT
+      '(' inputs=paramList? ')' 'returns' '(' outputs=paramList? ')' ';'
+      'let' contractItem+ 'tel' ';'?
+    ;
+
+// `assume`, `guarantee`, `weakly`, `mode`, `require` and `ensure` are no
+// keywords in Kind 2: a variable may have such a name. So the items that
+// start with them are told apart by their shape, and the lowering code checks
+// the words.
+contractItem
+    : 'var' name=IDENT ':' typeName '=' expr ';'                          # ghostVar
+    | 'const' name=IDENT (':' typeName)? '=' expr ';'                     # ghostConst
+    | 'import' name=IDENT '(' (expr (',' expr)*)? ')'
+      'returns' '(' (IDENT (',' IDENT)*)? ')' ';'                         # importContract
+    | word=IDENT label=STRING? expr ';'                                   # condition
+    | weak=IDENT word=IDENT label=STRING? expr ';'                        # weakCondition
+    | word=IDENT name=IDENT '(' modeItem* ')' ';'                         # modeDecl
+    ;
+
+// `require` or `ensure`.
+modeItem
+    : word=IDENT label=STRING? expr ';'
+    ;
+
 // An input can be marked `const`: its value is fixed for the whole run.
 paramGroup
     : constant='const'? IDENT (',' IDENT)* ':' typeName
@@ -34,13 +89,16 @@ bodyItem
     | mainAnnotation
     ;
 
+// Also in a block comment, one property each: `(*%PROPERTY e; *)`.
 property
     : ('check' | PROPERTY) name=STRING? expr ';'
+    | PROPERTY_BLOCK name=STRING? expr ';' BLOCK_CLOSE
     ;
 
 // Marks the node as the one to analyse.
 mainAnnotation
     : MAIN (':' value=BOOL)? ';'
+    | MAIN_BLOCK (':' value=BOOL)? ';'? BLOCK_CLOSE
     ;
 
 // Kind 2 writes some annotations inside line comments. A line that starts with
@@ -48,6 +106,45 @@ mainAnnotation
 // ordinary comment otherwise.
 PROPERTY   : '--' [%!] 'PROPERTY' ;
 MAIN       : '--' [%!] 'MAIN' ;
+PROPERTY_BLOCK : ('(*' | '/*') [%!] 'PROPERTY' ;
+MAIN_BLOCK     : ('(*' | '/*') [%!] 'MAIN' ;
+
+CONTRACT_OPEN : '(*@contract' | '/*@contract' ;
+BLOCK_CLOSE   : '*)' | '*/' ;
+
+// Also with a string that the line ends in: the lowering code reports it.
+INCLUDE : 'include' [ \t\r\n]* '"' ~["\r\n]* '"'? ;
+
+// Words that Kind 2 reserves for features that the dialect does not have
+// yet. No rule uses them, so they are never names.
+RESERVED
+    : 'in' | 'when' | 'current' | 'condact' | 'activate' | 'restart' | 'every'
+    | 'merge' | 'initial' | 'default' | 'frame' | 'any' | 'choose' | 'forall'
+    | 'exists' | 'at' | 'within' | 'from' | 'provided' | 'reachable'
+    | 'invariant' | 'assumption_vars' | 'opaque' | 'transparent' | 'elsif'
+    | 'fi' | 'cond' | 'otherwise' | 'end' | 'uint' | 'sint' | 'subtype'
+    | 'history' | 'map' | 'set' | 'param'
+    ;
+
+// A block comment, unless a contract or an annotation starts it:
+// `(*@contract`, `(*%PROPERTY`, `(*!MAIN`.
+ML_COMMENT
+    : ( '(*' NOT_BLOCK_START .*? '*)'
+      | '/*' NOT_BLOCK_START .*? '*/'
+      | '(**)'
+      | '/**/'
+      ) -> channel(HIDDEN)
+    ;
+
+fragment NOT_BLOCK_START
+    : ~[@%!]
+    | '@' ~'c' | '@c' ~'o' | '@co' ~'n' | '@con' ~'t' | '@cont' ~'r'
+    | '@contr' ~'a' | '@contra' ~'c' | '@contrac' ~'t'
+    | [%!] ~[PM]
+    | [%!] ('P' ~'R' | 'PR' ~'O' | 'PRO' ~'P' | 'PROP' ~'E' | 'PROPE' ~'R'
+           | 'PROPER' ~'T' | 'PROPERT' ~'Y')
+    | [%!] ('M' ~'A' | 'MA' ~'I' | 'MAI' ~'N')
+    ;
 
 // ANTLR has no "anything but these words", so the comment rule spells it out:
 // the text after `--%` either differs from every keyword at some character
@@ -55,7 +152,8 @@ MAIN       : '--' [%!] 'MAIN' ;
 // (ANNOTATION_PREFIX). A complete keyword is longer than any of these
 // matches, so the annotation tokens above win.
 SL_COMMENT
-    : ( '--' (~[%!\r\n] ~[\r\n]*)?
+    : ( '//' ~[\r\n]*
+      | '--' (~[%!\r\n] ~[\r\n]*)?
       | '--' [%!] NOT_ANNOTATION ~[\r\n]*
       | '--' [%!] ANNOTATION_PREFIX?
       ) -> channel(HIDDEN)

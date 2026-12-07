@@ -57,6 +57,26 @@ pub enum Replay {
     Contradicted,
 }
 
+/// What a property is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// `check e;` or `--%PROPERTY e;`.
+    Property,
+    /// A variable of a subrange type stays in its range.
+    Subrange,
+    /// An assumption of a called node's contract, checked at the call.
+    Assumption,
+    /// A guarantee of a contract.
+    Guarantee,
+    /// An `ensure` of mode `mode`: it holds whenever the mode is active.
+    Ensure { mode: String },
+    /// Whether mode `mode` is active in some step of some run. Its verdict is
+    /// [`Verdict::Reachable`] or [`Verdict::Unreachable`].
+    ModeReachable { mode: String },
+    /// In every step, one of the modes of the contract is active.
+    OneModeActive,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
     /// The property holds in every step of every run. It is `depth`-inductive.
@@ -68,6 +88,10 @@ pub enum Verdict {
         trace: Trace,
         replay: Replay,
     },
+    /// A mode is active in step `step` of the run in `trace`.
+    Reachable { step: usize, trace: Trace },
+    /// A mode is active in no step of any run.
+    Unreachable,
     /// Neither proved nor refuted, for the reason given.
     Unknown(String),
 }
@@ -77,6 +101,12 @@ pub struct Outcome {
     /// Where the property is written.
     pub span: Span,
     pub name: Option<String>,
+    pub kind: Kind,
+    /// For an item of a contract: the contract, as a user names it, such as
+    /// "contract `spec`" or "the contract of `n`".
+    pub contract: Option<String>,
+    /// Whether the node's contract was analysed alone, without its body.
+    pub contract_alone: bool,
     /// For a property of a called node: the chain of calls that leads to its
     /// instance, such as `top/counter@120`.
     pub instance: Option<String>,
@@ -118,58 +148,133 @@ pub async fn prove<B: SolverSession, S: SolverSession>(
     if analysis.has_errors() {
         return Err(ProveError("the program has errors".to_owned()));
     }
-    let system = System::new(analysis, node)?;
+    // As in Kind 2: the node with everything it calls, and, if its contract
+    // has modes, the contract alone. An imported node has its contract only.
+    let whole = System::new(analysis, node)?;
+    let imported = analysis
+        .program
+        .nodes()
+        .any(|each| each.name.name == node && each.imported);
+    let mut systems = Vec::new();
+    if !imported {
+        systems.push(whole);
+    }
+    let alone = System::contract_alone(analysis, node)?;
+    if alone.root_has_modes() {
+        systems.push(alone);
+    }
+    systems.retain(|system| !system.properties.is_empty());
+    let Some(first) = systems.first() else {
+        return Ok(Vec::new());
+    };
+
+    let mut base = Solver::start(base).await?;
+    let mut step = Solver::start(step).await?;
+    for sort in first.sorts() {
+        base.declare_sort(&sort).await?;
+        step.declare_sort(&sort).await?;
+    }
+    for enumeration in first.enums() {
+        base.declare_enum(&enumeration.name, &enumeration.variants)
+            .await?;
+        step.declare_enum(&enumeration.name, &enumeration.variants)
+            .await?;
+    }
+    for (record, fields) in first.records() {
+        base.declare_record(&record, &fields).await?;
+        step.declare_record(&record, &fields).await?;
+    }
+    for (_, solver_name, sort) in first.free_constants() {
+        base.declare(&solver_name, &sort).await?;
+        step.declare(&solver_name, &sort).await?;
+    }
+
+    let mut outcomes = Vec::new();
+    for system in &systems {
+        // Each system in a scope of its own, so that nothing of one is
+        // assumed in the next.
+        base.push().await?;
+        step.push().await?;
+        outcomes.extend(check_system(analysis, node, system, &mut base, &mut step, options).await?);
+        base.pop().await?;
+        step.pop().await?;
+    }
+    Ok(outcomes)
+}
+
+/// Tries to prove or refute every property of `system`, by bounded model
+/// checking and k-induction.
+async fn check_system<B: SolverSession, S: SolverSession>(
+    analysis: &Analysis,
+    node: &str,
+    system: &System<'_>,
+    base: &mut Solver<B>,
+    step: &mut Solver<S>,
+    options: &ProveOptions,
+) -> Result<Vec<Outcome>, ProveError> {
     let mut verdicts: Vec<Option<Verdict>> = vec![None; system.properties.len()];
     let outcomes = |verdicts: Vec<Option<Verdict>>, fallback: &dyn Fn() -> Verdict| {
         system
             .properties
             .iter()
             .zip(verdicts)
-            .map(|(property, verdict)| Outcome {
-                span: property.span,
-                name: property.name.clone(),
-                instance: system.path_of(property).map(str::to_owned),
-                verdict: verdict.unwrap_or_else(fallback),
+            .enumerate()
+            .map(|(index, (property, verdict))| {
+                let verdict = verdict.unwrap_or_else(fallback);
+                // A mode is reachable if "it is never active" is false.
+                let verdict = match (&property.kind, verdict) {
+                    (Kind::ModeReachable { .. }, Verdict::Falsified { step, trace, .. }) => {
+                        Verdict::Reachable { step, trace }
+                    }
+                    (Kind::ModeReachable { .. }, Verdict::Valid { .. }) => Verdict::Unreachable,
+                    (_, verdict) => verdict,
+                };
+                Outcome {
+                    span: property.span,
+                    name: property.name.clone(),
+                    kind: property.kind.clone(),
+                    contract: system.contract_of(index),
+                    contract_alone: system.is_contract_alone(),
+                    instance: system.path_of(property).map(str::to_owned),
+                    verdict,
+                }
             })
             .collect()
     };
-    if system.properties.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let mut base = Solver::start(base).await?;
-    let mut step = Solver::start(step).await?;
-    let mut base_run = Unrolling::new(&system, Mode::Initial);
-    let mut step_run = Unrolling::new(&system, Mode::Arbitrary);
-
-    for sort in system.sorts() {
-        base.declare_sort(&sort).await?;
-        step.declare_sort(&sort).await?;
-    }
-    for enumeration in system.enums() {
-        base.declare_enum(&enumeration.name, &enumeration.variants)
-            .await?;
-        step.declare_enum(&enumeration.name, &enumeration.variants)
-            .await?;
-    }
-    for (record, fields) in system.records() {
-        base.declare_record(&record, &fields).await?;
-        step.declare_record(&record, &fields).await?;
-    }
-    for (_, solver_name, sort) in system.free_constants() {
-        base.declare(&solver_name, &sort).await?;
-        step.declare(&solver_name, &sort).await?;
-    }
+    let mut base_run = Unrolling::new(system, Mode::Initial);
+    let mut step_run = Unrolling::new(system, Mode::Arbitrary);
 
     // The properties that are proved, to be assumed in the step session.
     let mut proved: Vec<usize> = Vec::new();
+    // The called imported nodes whose assumptions are not proved yet: until
+    // they are, the step session cannot take them to have held before.
+    let mut doubted: Vec<(usize, Term)> = step_run.assumed_before();
 
     for k in 0..=options.max_depth {
-        add_position(&mut base, base_run.position(k)?).await?;
-        add_position(&mut step, step_run.position(k)?).await?;
+        add_position(base, base_run.position(k)?).await?;
+        add_position(step, step_run.position(k)?).await?;
+        // An imported node's assumptions, once they hold in every step, held
+        // before the steps that the induction looks at.
+        let mut settled = Vec::new();
+        for (owner, before) in &doubted {
+            let open = system
+                .properties
+                .iter()
+                .enumerate()
+                .any(|(index, property)| {
+                    property.owner == *owner
+                        && property.kind == Kind::Assumption
+                        && !proved.contains(&index)
+                });
+            if !open {
+                step.assert(before).await?;
+                settled.push(*owner);
+            }
+        }
+        doubted.retain(|(owner, _)| !settled.contains(owner));
         for &index in &proved {
             let holds = step_run.property(index, k)?;
-            declare_pending(&mut step, &mut step_run).await?;
+            declare_pending(step, &mut step_run).await?;
             step.assert(&holds).await?;
         }
 
@@ -179,17 +284,17 @@ pub async fn prove<B: SolverSession, S: SolverSession>(
             .collect();
         for index in open {
             let holds = base_run.property(index, k)?;
-            declare_pending(&mut base, &mut base_run).await?;
+            declare_pending(base, &mut base_run).await?;
             base.note(&format!(
                 "base case, step {k}, {}: sat means the property is false in step {k} of a run",
-                describe(&system, index)
+                describe(system, index)
             ));
             base.push().await?;
             base.assert(&holds.clone().negated()).await?;
             match base.check().await? {
                 Satisfiability::Sat => {
                     verdicts[index] =
-                        Some(counterexample(analysis, node, &system, &mut base, index, k).await?);
+                        Some(counterexample(analysis, node, system, base, index, k).await?);
                     base.pop().await?;
                 }
                 Satisfiability::Unsat => {
@@ -218,10 +323,10 @@ pub async fn prove<B: SolverSession, S: SolverSession>(
                 assumed.push(step_run.property(index, earlier)?);
             }
             let holds = step_run.property(index, k)?;
-            declare_pending(&mut step, &mut step_run).await?;
+            declare_pending(step, &mut step_run).await?;
             step.note(&format!(
                 "inductive step, k = {k}, {}: unsat means the property is {k}-inductive",
-                describe(&system, index)
+                describe(system, index)
             ));
             step.push().await?;
             for earlier in &assumed {
@@ -505,21 +610,32 @@ async fn counterexample<S: SolverSession>(
 
     // The interpreter shares no code with the encoding. If it finds the
     // property false in the same step, the counterexample is real.
-    if system.properties[property].instance != 0 {
-        let replay = Replay::Undetermined(
-            "the property belongs to a called node, and the interpreter reports only the properties of the node it runs"
-                .to_owned(),
-        );
+    let checked = &system.properties[property];
+    let not_run = if system.is_contract_alone() {
+        Some("the run is of the contract alone, and the interpreter runs the node's body")
+    } else if checked.owner != 0 {
+        Some(
+            "the property belongs to a called node, and the interpreter reports only the properties of the node it runs",
+        )
+    } else if matches!(checked.kind, Kind::ModeReachable { .. }) {
+        Some("a mode is reached, and the interpreter reports properties only")
+    } else {
+        None
+    };
+    if let Some(reason) = not_run {
         return Ok(Verdict::Falsified {
             step: k,
             trace,
-            replay,
+            replay: Replay::Undetermined(reason.to_owned()),
         });
     }
     let replay = match simulate(analysis, node, &trace.inputs(), Some(k + 1), &constants) {
         Err(error) => Replay::Undetermined(format!("the interpreter could not run it: {error}")),
         Ok(run) => {
-            let result = run.properties.get(property);
+            let result = run
+                .properties
+                .iter()
+                .find(|result| result.span == checked.span);
             let first_false = result.and_then(|result| result.violated_at);
             let undefined = result.and_then(|result| result.undefined_at);
             if first_false == Some(k) {

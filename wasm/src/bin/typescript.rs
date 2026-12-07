@@ -40,6 +40,7 @@ fn main() {
         RunReport::decl(&config),
         ReplayReport::decl(&config),
         VerdictReport::decl(&config),
+        KindReport::decl(&config),
         OutcomeReport::decl(&config),
         MachineInstance::decl(&config),
         VariableKind::decl(&config),

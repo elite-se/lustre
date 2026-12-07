@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use lustre_parser::ast;
 
 use crate::interp::{SimError, Simulator};
+use crate::prove::Kind;
 use crate::types::Type;
 use crate::value::Value;
 use crate::{Analysis, Span};
@@ -70,6 +71,7 @@ pub struct PropertyResult {
     pub span: Span,
     /// The name the property is given in the source, if any.
     pub name: Option<String>,
+    pub kind: Kind,
     /// The first step in which the property was false, counted from 0.
     pub violated_at: Option<usize>,
     /// The first step in which the property had no value.
@@ -81,8 +83,11 @@ pub struct PropertyResult {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FailedAssertion {
     pub span: Span,
-    /// For a subrange: `x in [0, 10]`.
+    /// For a subrange: `x in [0, 10]`. For an assumption of the contract: its
+    /// name, if it has one.
     pub name: Option<String>,
+    /// Whether it is an assumption of the node's contract.
+    pub contract: bool,
     /// The first step in which it was false.
     pub step: usize,
 }
@@ -107,7 +112,69 @@ fn property_name(analysis: &Analysis, node: &str, span: Span) -> Option<String> 
             ast::Item::Property(property) if property.span == span => property.name.clone(),
             _ => None,
         });
-    written.or_else(|| range_name(analysis, node, span, false))
+    written
+        .or_else(|| contract_condition(analysis, span).and_then(|(_, name)| name))
+        .or_else(|| range_name(analysis, node, span, false))
+}
+
+/// What the property at `span` is: written in the body, an item of a
+/// contract, or the subrange of a variable.
+fn property_kind(analysis: &Analysis, span: Span) -> Kind {
+    let written = analysis
+        .program
+        .nodes()
+        .flat_map(|node| &node.body)
+        .any(|item| matches!(item, ast::Item::Property(property) if property.span == span));
+    if written {
+        return Kind::Property;
+    }
+    let contract_items = analysis
+        .contracts
+        .nodes
+        .values()
+        .filter_map(|node| node.contract.as_ref())
+        .flat_map(|contract| &contract.items);
+    for item in contract_items {
+        match item {
+            ast::ContractItem::Guarantee(condition) if condition.span == span => {
+                return Kind::Guarantee;
+            }
+            ast::ContractItem::Mode(mode)
+                if mode.ensures.iter().any(|ensure| ensure.span == span) =>
+            {
+                return Kind::Ensure {
+                    mode: mode.name.name.clone(),
+                };
+            }
+            _ => {}
+        }
+    }
+    Kind::Subrange
+}
+
+/// The item of a contract at `span`, a condition or an `ensure`: whether it
+/// is an assumption, and its name.
+fn contract_condition(analysis: &Analysis, span: Span) -> Option<(bool, Option<String>)> {
+    analysis
+        .contracts
+        .nodes
+        .values()
+        .filter_map(|node| node.contract.as_ref())
+        .flat_map(|contract| &contract.items)
+        .find_map(|item| match item {
+            ast::ContractItem::Assume(condition) if condition.span == span => {
+                Some((true, condition.name.clone()))
+            }
+            ast::ContractItem::Guarantee(condition) if condition.span == span => {
+                Some((false, condition.name.clone()))
+            }
+            ast::ContractItem::Mode(mode) => mode
+                .ensures
+                .iter()
+                .find(|ensure| ensure.span == span)
+                .map(|ensure| (false, ensure.name.clone())),
+            _ => None,
+        })
 }
 
 /// `x in [0, 3]` for the variable of `node` named at `span`: an input if
@@ -268,6 +335,7 @@ pub fn simulate(
             if properties.len() <= index {
                 properties.push(PropertyResult {
                     span,
+                    kind: property_kind(analysis, span),
                     name: property_name(analysis, node, span),
                     violated_at: None,
                     undefined_at: None,
@@ -282,9 +350,15 @@ pub fn simulate(
         }
         for span in result.failed_assertions {
             if !failed_assertions.iter().any(|seen| seen.span == span) {
+                let assumed =
+                    contract_condition(analysis, span).filter(|(assumption, _)| *assumption);
                 failed_assertions.push(FailedAssertion {
                     span,
-                    name: range_name(analysis, node, span, true),
+                    name: match &assumed {
+                        Some((_, name)) => name.clone(),
+                        None => range_name(analysis, node, span, true),
+                    },
+                    contract: assumed.is_some(),
                     step,
                 });
             }

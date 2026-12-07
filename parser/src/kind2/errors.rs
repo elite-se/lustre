@@ -130,8 +130,9 @@ impl<'a, T: Recognizer<'a>> ErrorListener<'a, T> for LexerErrors {
     }
 }
 
-/// Warns about every comment that Kind 2 would read as a contract. Staying
-/// silent would hide that the guarantees in it are not checked.
+/// Warns about every line comment that looks like a contract: Kind 2 reads
+/// `(*@contract ... *)` as one, and `--@contract` as a comment, without a
+/// word. The guarantees in it would silently go unchecked.
 pub(super) fn ignored_contracts(source: &str) -> Vec<Diagnostic> {
     let mut lexer = Kind2Lexer::new(InputStream::new(source));
     lexer.remove_error_listeners();
@@ -142,23 +143,16 @@ pub(super) fn ignored_contracts(source: &str) -> Vec<Diagnostic> {
             return diagnostics;
         }
         let text = token.get_text();
-        let is_contract = token.get_channel() != TOKEN_DEFAULT_CHANNEL
-            && ["(*@", "/*@", "--@"]
-                .iter()
-                .any(|start| text.starts_with(start));
-        if is_contract {
-            // Underline the first line only; a contract can be long.
+        if token.get_channel() != TOKEN_DEFAULT_CHANNEL && text.starts_with("--@contract") {
             let start = span_from(token.get_start(), token.get_stop()).start;
-            let first_line = text.lines().next().unwrap_or(text).trim_end();
+            let line = text.trim_end();
+            let span = Span::new(start, start + line.len());
+            let replacement = format!("(*@contract{} *)", &line["--@contract".len()..]);
             diagnostics.push(
-                Diagnostic::warning(
-                    codes::IGNORED_CONTRACT,
-                    "this contract is ignored",
-                    Span::new(start, start + first_line.len()),
-                )
-                .label("contracts are not supported yet")
-                .note("Kind 2 reads this comment as a contract of the node")
-                .note("its assumptions are not used, and its guarantees are not checked"),
+                Diagnostic::warning(codes::IGNORED_CONTRACT, "this contract is ignored", span)
+                    .label("a line comment, not a contract")
+                    .note("Kind 2 reads `--@contract` as a comment too")
+                    .suggest("write the contract in a block comment", span, replacement),
             );
         }
     }
@@ -299,6 +293,21 @@ fn syntax_error(
                     .note("an enumeration can only be the definition of a named type")
                     .help("declare it with `type name = enum { ... };`, and write `name` here");
             }
+            if found_span.text(source).starts_with("(*@contract")
+                || found_span.text(source).starts_with("/*@contract")
+            {
+                return diagnostic.note(
+                    "a contract comes right after the node's signature, before its local variables",
+                );
+            }
+            if RESERVED.contains(&found_span.text(source)) {
+                return diagnostic
+                    .note(format!(
+                        "`{}` is a keyword of Kind 2, for a feature that this dialect does not have yet",
+                        found_span.text(source)
+                    ))
+                    .help("choose another name");
+            }
             if expected == "`int`" && source[..found_span.start].trim_end().ends_with("of") {
                 return diagnostic.note("as in Kind 2, a subrange is a range of `int` only");
             }
@@ -384,8 +393,8 @@ const GROUPS: &[Group] = &[
             "INT",
         ],
         // A conversion to a machine integer, `int8 e`; an array, `[a, b]`;
-        // a record without its type's name, which is reported.
-        optional: &["MACHINE_TYPE", "'['", "'{'"],
+        // a record without its type's name, which is reported; a mode, `::m`.
+        optional: &["MACHINE_TYPE", "'['", "'{'", "'::'"],
     },
     Group {
         description: "a type",
@@ -398,17 +407,23 @@ const GROUPS: &[Group] = &[
             "'*'", "'/'", "'div'", "'mod'", "'+'", "'-'", "'='", "'<>'", "'<'", "'<='", "'>'",
             "'>='", "'and'", "'or'", "'xor'", "'=>'", "'->'", "'fby'",
         ],
-        optional: &["'lsh'", "'rsh'", "'^'", "'['"],
+        optional: &["'lsh'", "'rsh'", "'^'", "'['", "AND_THEN", "OR_ELSE"],
     },
     Group {
         description: "an equation",
         required: &["'('", "IDENT", "'assert'"],
-        optional: &["'check'", "PROPERTY", "MAIN"],
+        optional: &[
+            "'check'",
+            "PROPERTY",
+            "MAIN",
+            "PROPERTY_BLOCK",
+            "MAIN_BLOCK",
+        ],
     },
     Group {
         description: "a declaration",
         required: &["'const'", "'type'", "'node'", "'function'"],
-        optional: &["'include'"],
+        optional: &["INCLUDE", "'contract'"],
     },
 ];
 
@@ -422,6 +437,46 @@ pub(super) fn is_weak_resume_point(display_name: &str) -> bool {
         group.required.contains(&display_name) || group.optional.contains(&display_name)
     }) || FOREIGN.contains(&display_name)
 }
+
+/// The words of the `RESERVED` token in `Kind2.g4`.
+const RESERVED: &[&str] = &[
+    "in",
+    "when",
+    "current",
+    "condact",
+    "activate",
+    "restart",
+    "every",
+    "merge",
+    "initial",
+    "default",
+    "frame",
+    "any",
+    "choose",
+    "forall",
+    "exists",
+    "at",
+    "within",
+    "from",
+    "provided",
+    "reachable",
+    "invariant",
+    "assumption_vars",
+    "opaque",
+    "transparent",
+    "elsif",
+    "fi",
+    "cond",
+    "otherwise",
+    "end",
+    "uint",
+    "sint",
+    "subtype",
+    "history",
+    "map",
+    "set",
+    "param",
+];
 
 /// Operators that the grammar accepts only to report them (see `lower.rs`).
 /// They must never be offered as something the parser expected.

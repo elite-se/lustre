@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use anstream::{eprintln, println};
 use clap::{Parser, Subcommand};
-use lustre_core::prove::{ProveOptions, Replay, Verdict};
+use lustre_core::prove::{Kind, ProveOptions, Replay, Verdict};
 use lustre_core::report::DiagnosticReport;
 use lustre_core::{Analysis, Dialect, Options, Severity, Style};
 use lustre_core::{text, trace};
@@ -371,9 +371,10 @@ fn sim(
 
     let steps = run.trace.len();
     for assertion in &run.failed_assertions {
-        let what = match &assertion.name {
-            Some(name) => format!("the assumption \"{name}\""),
-            None => "the assertion".to_owned(),
+        let what = match (&assertion.name, assertion.contract) {
+            (Some(name), _) => format!("the assumption \"{name}\""),
+            (None, true) => "the assumption".to_owned(),
+            (None, false) => "the assertion".to_owned(),
         };
         eprintln!(
             "note: {what} at {} is false in step {}; the inputs are outside what the node assumes",
@@ -383,10 +384,11 @@ fn sim(
     }
     let mut violated = false;
     for property in &run.properties {
-        let what = match &property.name {
-            Some(name) => format!("\"{name}\" at {}", place(property.span)),
-            None => format!("the property at {}", place(property.span)),
-        };
+        let mut what = what(&property.kind, property.name.as_deref(), None);
+        if !what.starts_with('"') {
+            what = format!("the {what}");
+        }
+        let what = format!("{what} at {}", place(property.span));
         match (property.violated_at, property.undefined_at) {
             (Some(step), _) => {
                 violated = true;
@@ -549,15 +551,26 @@ fn prove(
         }
         for outcome in &outcomes {
             let (line, column) = outcome.span.line_col(&source);
-            let mut title = match &outcome.name {
-                Some(title) => format!("\"{title}\" at {name}:{line}:{column}"),
-                None => format!("property at {name}:{line}:{column}"),
-            };
+            let described = what(
+                &outcome.kind,
+                outcome.name.as_deref(),
+                outcome.contract.as_deref(),
+            );
+            let mut title = format!("{described} at {name}:{line}:{column}");
             if let Some(instance) = &outcome.instance {
                 title.push_str(&format!(" in {instance}"));
             }
+            if outcome.contract_alone {
+                title.push_str(" (contract alone)");
+            }
             match &outcome.verdict {
                 Verdict::Valid { depth } => println!("valid      {title} ({depth}-inductive)"),
+                Verdict::Reachable { step, .. } => {
+                    println!("reachable  {title}: active in step {step} of a run");
+                }
+                Verdict::Unreachable => {
+                    println!("unreachable {title}: active in no step of any run");
+                }
                 Verdict::Unknown(reason) => {
                     unknown = true;
                     println!("unknown    {title}: {reason}");
@@ -593,6 +606,32 @@ fn prove(
         ExitCode::from(EXIT_UNKNOWN)
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+/// What a property is, as the start of its line: `"name"`,
+/// `guarantee "T1" of contract `spec``, `mode `running``.
+fn what(kind: &Kind, name: Option<&str>, contract: Option<&str>) -> String {
+    let named = |word: &str| match name {
+        Some(name) => format!("{word} \"{name}\""),
+        None => word.to_owned(),
+    };
+    // The contract of the node itself goes without saying.
+    let of_contract = contract
+        .filter(|contract| contract.starts_with("contract "))
+        .map(|contract| format!(" of {contract}"))
+        .unwrap_or_default();
+    match kind {
+        Kind::Property => match name {
+            Some(name) => format!("\"{name}\""),
+            None => "property".to_owned(),
+        },
+        Kind::Subrange => format!("\"{}\"", name.unwrap_or("subrange")),
+        Kind::Assumption => format!("{}{of_contract}", named("assumption")),
+        Kind::Guarantee => format!("{}{of_contract}", named("guarantee")),
+        Kind::Ensure { mode } => format!("{} of mode `{mode}`{of_contract}", named("ensure")),
+        Kind::ModeReachable { mode } => format!("mode `{mode}`{of_contract}"),
+        Kind::OneModeActive => format!("one mode active{of_contract}"),
     }
 }
 

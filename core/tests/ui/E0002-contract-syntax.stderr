@@ -1,0 +1,21 @@
+error[E0002]: expected `assume`, `guarantee`, `mode`, `var`, `const` or `import`, found `promise`
+ --> E0002-contract-syntax.lus:2:13
+  |
+2 | (*@contract promise y = x; *)
+  |             ^^^^^^^ expected `assume`, `guarantee`, `mode`, `var`, `const` or `import`
+
+error[E0002]: a `require` comes after an `ensure`
+ --> E0002-contract-syntax.lus:8:35
+  |
+8 | (*@contract mode m (ensure y = x; require x > 0;); *)
+  |                                   ^^^^^^^ after an `ensure` of this mode
+  |
+  = note: as in Kind 2, the `require`s of a mode come before its `ensure`s
+
+error[E0002]: expected one of `const`, `let`, or `var`, found `(*@contract`
+  --> E0002-contract-syntax.lus:15:1
+   |
+15 | (*@contract guarantee y = x; *)
+   | ^^^^^^^^^^^ expected one of `const`, `let`, or `var`
+   |
+   = note: a contract comes right after the node's signature, before its local variables

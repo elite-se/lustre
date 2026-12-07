@@ -1,3 +1,4 @@
+-- features: duplicate-fields=off
 type point = struct { x: int; x: bool };
 type pair = struct { a, b: int };
 

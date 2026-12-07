@@ -1,0 +1,24 @@
+-- A sensor known only by its contract, a filter with a contract and a
+-- body, and a node that uses both.
+node imported sensor(on: bool) returns (level: int);
+(*@contract
+  assume on;
+  guarantee 0 <= level and level <= 100;
+*)
+
+node halve(x: int) returns (y: int);
+(*@contract
+  assume x >= 0;
+  guarantee y <= x;
+  mode zero (require x = 0; ensure y = 0;);
+  mode never (require x < 0;);
+*)
+let
+  y = x div 2;
+tel
+
+node top(on: bool) returns (z: int);
+let
+  z = halve(sensor(on));
+  check "at most 50" z <= 50;
+tel

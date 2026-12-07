@@ -20,9 +20,13 @@ fn directory() -> PathBuf {
 
 /// The verdict lines for one example: everything `prove` prints except the
 /// rows of the counterexample runs, whose values the solver is free to choose.
+///
+/// Depth 10 decides every property that k-induction decides on these
+/// examples (the deepest proof is 9-inductive). The others need invariants
+/// (M7), and going deeper only costs minutes.
 fn verdicts_of(example: &str) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_lustre"))
-        .args(["prove", &format!("{example}.lus"), "--max-depth", "20"])
+        .args(["prove", &format!("{example}.lus"), "--max-depth", "10"])
         .current_dir(directory())
         .output()
         .expect("the lustre binary runs");

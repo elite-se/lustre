@@ -119,3 +119,53 @@ fn prove_reads_bounds_that_change_from_step_to_step() {
         "{stdout}"
     );
 }
+
+/// As in Kind 2: a called node's assumptions are checked at the call and its
+/// guarantees are checked too; an imported node's guarantees are assumed
+/// while its assumptions hold. A node analysed with its contract assumes
+/// the assumptions, and its contract alone must have one mode active.
+#[test]
+fn prove_checks_contracts_by_the_role_of_their_node() {
+    let top = text(&lustre(&["prove", "contracts.lus"]).stdout);
+    for line in [
+        "falsified  \"at most 50\" at contracts.lus:23:3: false in step 0 of this run",
+        "falsified  assumption at contracts.lus:11:3 in top/halve@465: false in step 0",
+        "falsified  assumption at contracts.lus:5:3 in top/sensor@471: false in step 0",
+        "valid      ensure of mode `zero` at contracts.lus:13:29 in top/halve@465 (0-inductive)",
+        "reachable  mode `never` at contracts.lus:14:3 in top/halve@465: active in step 0 of a run",
+    ] {
+        assert!(top.contains(line), "{line}\n\n{top}");
+    }
+    let halve = text(&lustre(&["prove", "contracts.lus", "--node", "halve"]).stdout);
+    for line in [
+        "valid      guarantee at contracts.lus:12:3 (0-inductive)",
+        "unreachable mode `never` at contracts.lus:14:3: active in no step of any run",
+        "unreachable mode `never` at contracts.lus:14:3 (contract alone): active in no step",
+        "falsified  one mode active at contracts.lus:10:1 (contract alone): false in step 0",
+    ] {
+        assert!(halve.contains(line), "{line}\n\n{halve}");
+    }
+}
+
+/// As in Kind 2, a call that nothing checked reads is left out, with its
+/// properties and assertions (feature `slicing`, on by default). Off, the
+/// call's assertion holds and its property is checked.
+#[test]
+fn prove_slices_like_kind2_unless_told_not_to() {
+    let sliced = text(&lustre(&["prove", "sliced.lus"]).stdout);
+    assert!(
+        sliced.starts_with("falsified  \"positive\" at sliced.lus:16:3"),
+        "{sliced}"
+    );
+    assert!(!sliced.contains("f's own"), "{sliced}");
+
+    let whole = text(&lustre(&["prove", "sliced.lus", "--feature", "slicing=off"]).stdout);
+    assert!(
+        whole.contains("valid      \"positive\" at sliced.lus:16:3"),
+        "{whole}"
+    );
+    assert!(
+        whole.contains("falsified  \"f's own\" at sliced.lus:7:3 in n/f@287"),
+        "{whole}"
+    );
+}

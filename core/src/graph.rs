@@ -178,7 +178,13 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
     let first_position = first.position(0)?;
     let step_position = step.position(0)?;
     let mut components: Vec<Component> = Vec::new();
-    for delayed in system.delayed() {
+    // What a contract remembers is for checking the node, not part of what
+    // the node does: its assumptions constrain the steps, nothing more.
+    for delayed in system
+        .delayed()
+        .into_iter()
+        .filter(|delayed| !system.in_contract(delayed.instance))
+    {
         // Inside an indexed definition, one value per element.
         let elements_of_owner = match delayed.owner {
             None => vec![Vec::new()],

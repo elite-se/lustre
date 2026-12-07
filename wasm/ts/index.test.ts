@@ -217,6 +217,47 @@ tel
   }
 });
 
+test("a contract is proved: guarantees, modes and their reachability, with Z3", async () => {
+  const source = `
+contract clampSpec(x: int) returns (y: int);
+let
+  assume x > -100;
+  guarantee "bounded" y <= 10;
+  mode high (require x > 10; ensure y = 10;);
+  mode low (require x <= 10; ensure y = x;);
+  mode impossible (require x < -100;);
+tel
+
+node clamp(x: int) returns (y: int);
+(*@contract import clampSpec(x) returns (y); *)
+let
+  y = if x > 10 then 10 else x;
+tel
+`;
+  expect(check(source).diagnostics).toEqual([]);
+  const outcomes = await prove(source, openSession);
+  const summary = outcomes.map((outcome) => [
+    outcome.kind.kind,
+    outcome.name,
+    outcome.contractAlone,
+    outcome.verdict.kind,
+  ]);
+  expect(summary).toContainEqual(["guarantee", "bounded", false, "valid"]);
+  expect(summary).toContainEqual(["ensure", null, false, "valid"]);
+  expect(summary).toContainEqual(["modeReachable", null, false, "reachable"]);
+  expect(summary).toContainEqual(["modeReachable", null, false, "unreachable"]);
+  expect(summary).toContainEqual(["oneModeActive", null, true, "valid"]);
+  expect(outcomes[0].contract).toBe("contract `clampSpec`");
+
+  const run = simulate(source, "clamp", "x\n3\n50\n-200\n");
+  expect(run.properties.map((property) => property.kind.kind)).toEqual([
+    "guarantee",
+    "ensure",
+    "ensure",
+  ]);
+  expect(run.failedAssertions).toMatchObject([{ step: 2, contract: true }]);
+});
+
 test("the state machine inlines calls and names the next state with a prime", () => {
   const source = readFileSync(new URL("../../core/tests/corpus/counter.lus", import.meta.url), "utf8");
   const machine = stateMachine(source, "counter_observer");

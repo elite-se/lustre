@@ -112,3 +112,38 @@ fn sim_reads_bounds_in_each_step() {
         "{stderr}"
     );
 }
+
+/// The contract of the node run: its assumptions are about the inputs, its
+/// guarantees and `ensure`s are properties of the run (here `-3 div 2` is
+/// `-2`, once the assumption is broken). An imported node has no body to run.
+#[test]
+fn sim_checks_the_contract_of_the_node_it_runs() {
+    let output = lustre(&[
+        "sim",
+        "contracts.lus",
+        "--node",
+        "halve",
+        "--input",
+        "halve.csv",
+    ]);
+    assert_eq!(
+        text(&output.stderr),
+        "note: the assumption at contracts.lus:11:3 is false in step 1; \
+         the inputs are outside what the node assumes\n\
+         error: the guarantee at contracts.lus:12:3 is false in step 1\n\
+         the ensure of mode `zero` at contracts.lus:13:29 holds in all 2 steps\n"
+    );
+    let output = lustre(&[
+        "sim",
+        "contracts.lus",
+        "--node",
+        "top",
+        "--input",
+        "top.csv",
+    ]);
+    assert!(
+        text(&output.stderr).contains("node `sensor` is imported: it has no body to run"),
+        "{}",
+        text(&output.stderr)
+    );
+}

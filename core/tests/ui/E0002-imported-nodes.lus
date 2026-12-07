@@ -1,0 +1,11 @@
+node imported f(x: int) returns (y: int);
+let
+  y = x;
+tel
+
+node g(x: int) returns (y: int);
+
+node n(in: int) returns (y: int);
+let
+  y = in;
+tel

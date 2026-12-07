@@ -1,0 +1,5 @@
+-- features: state-in-function-bounds=off
+function f(k: int; x: subrange [0, 0 -> pre k] of int) returns (y: int);
+let
+  y = x;
+tel
