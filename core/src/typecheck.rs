@@ -2219,7 +2219,7 @@ impl Checker<'_> {
         let machine = |ty: &Type| matches!(ty, Type::Machine(_));
         let machines = machine(&left) || machine(&right);
         let (wanted, result) = match op {
-            Add | Sub | Mul | Lt | Le | Gt | Ge if machines => {
+            Add | Sub | Mul | Div | Lt | Le | Gt | Ge if machines => {
                 ("two numbers of the same type", None)
             }
             Add | Sub | Mul | Div => ("two `int` or two `real` operands", None),
@@ -2238,7 +2238,8 @@ impl Checker<'_> {
         };
         let fits = |ty: &Type| match op {
             Add | Sub | Mul | Lt | Le | Gt | Ge => ty.is_number(),
-            Div => ty.is_numeric(),
+            // On machine integers, `/` is `div`, as in Kind 2.
+            Div => ty.is_number(),
             IntDiv | Mod => Type::Int.accepts(ty) || machine(ty),
             And | AndThen | Or | OrElse | Xor | Implies => Type::Bool.accepts(ty),
             Eq | Ne | Arrow | Fby | Lsh | Rsh => true,
@@ -2249,21 +2250,6 @@ impl Checker<'_> {
             let operands = if left == Type::Error { right } else { left };
             return result.unwrap_or(operands);
         }
-        // Kind 2 has no `/` for machine integers; it fails on one.
-        if op == Div && machine(&left) && left.accepts(&right) {
-            self.out.push(
-                Diagnostic::error(
-                    codes::MISMATCHED_TYPES,
-                    format!("`/` cannot be applied to `{left}`"),
-                    op_span,
-                )
-                .label("not for machine integers")
-                .note("Kind 2 3.0.0 fails on `/` with machine integers")
-                .suggest("divide with `div`", op_span, "div"),
-            );
-            return left;
-        }
-
         let mut diagnostic = Diagnostic::error(
             codes::MISMATCHED_TYPES,
             format!("`{symbol}` cannot be applied to `{left}` and `{right}`"),

@@ -133,6 +133,10 @@ diagnostic that says so. Any other difference is listed with its reason in the
 milestone's results, and is allowed only where Kind 2's behaviour is unsound or
 comes from how it is built rather than from what the language means.
 
+Behaviour of Kind 2 that looks wrong, copied or not, is listed in
+[`kind2-caveats.md`](kind2-caveats.md), with a program that shows it, to be reported
+to the Kind 2 project.
+
 Fixed rules of the dialect, which no flag changes because Kind 2 has no other
 behaviour:
 
@@ -845,7 +849,7 @@ first (about 60 probes, kept with the scratch files):
 | A machine integer constant is a conversion: `int8 5`; a bare literal next to a machine integer is an error. | Same; the error offers `(int8 5)`. |
 | A conversion reaches as far right as it can: `int8 1 + x` is `int8 (1 + x)`. | Same. When an error comes out of such a conversion, a note says so and offers the parentheses. |
 | Arithmetic wraps around; `div` and `mod` round towards zero (`-7 div 2 = -3`, `-7 mod 2 = -1`), unlike `int`. | Same. |
-| `/` on machine integers makes Kind 2 fail. | An error that offers `div`. |
+| `/` on machine integers is `div`; between two constants it makes Kind 2 fail (caveat 3). | `/` is `div`, also between constants. |
 | Conversions from `int` wrap; between machine integers of the same sign they cut or extend; signed to unsigned and machine integer to `real` are errors; `int x` works. | Same, with the way through `int` as help. |
 | `lsh` and `rsh` bind tighter than `*` and do not chain; the amount is unsigned and of the same width; `rsh` keeps the sign. | Same. |
 | `!` flips every bit; on a `bool` it is an error. `land`, `lor`, `&`, `|` do not exist. | Same; `!` is now judged by the typechecker, with its operand's type. |

@@ -24,19 +24,6 @@ error[E0201]: `+` cannot be applied to `int8` and `int16`
   |
   = help: convert one operand, with `int` or `int8`
 
-error[E0201]: `/` cannot be applied to `int8`
- --> E0201-machine-integers.lus:5:9
-  |
-5 |   c = x / (int8 2);
-  |         ^ not for machine integers
-  |
-  = note: Kind 2 3.0.0 fails on `/` with machine integers
-help: divide with `div`
-  |
-5 -   c = x / (int8 2);
-5 +   c = x div (int8 2);
-  |
-
 error[E0201]: `lsh` cannot be applied to `int8` and `int8`
  --> E0201-machine-integers.lus:6:9
   |

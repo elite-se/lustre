@@ -1,0 +1,275 @@
+# Kind 2 caveats
+
+Behaviour of Kind 2 3.0.0 that looks wrong or odd, found while the `kind2` dialect was
+made to match it. Each entry has a program that shows it, what Kind 2 says, why it
+looks wrong, and what this toolchain does. They are here to be checked again and
+reported to the Kind 2 project; none is reported yet.
+
+The `kind2` dialect copies Kind 2's behaviour where it can. Where the behaviour is a
+choice, a feature flag switches it, and the flag's default is Kind 2's (PLAN.md,
+section 4.1). Where Kind 2 crashes, there is no behaviour to copy: the dialect gives
+the program its plain meaning.
+
+All entries were seen with `kind2 v3.0.0` and its default options.
+
+## Likely bugs
+
+### 1. A violated subrange of an output goes unreported
+
+```lustre
+node n(x: int) returns (y: subrange [0, 3] of int);
+let
+  y = 5;
+tel
+```
+
+Kind 2 reports no property. With `-json`, it lists `SubRange[L1C25]` only as a
+generated candidate, falsifiable.
+
+Kind 2 narrows the type of each variable by an interval analysis of its equation
+(`lustreAbstractInterpretation.ml`): here `y` becomes `[5, 3]`. The normalizer then
+emits two constraints for `y` (`mk_enum_range_expr` in `lustreAstNormalizer.ml`): the
+narrowed range as a candidate, and the declared range `0 <= y <= 3` as a real
+guarantee. Both get the name `SubRange[L1C25]`, and the candidate replaces the
+guarantee. The same happens for `y = 2`, `y = 1 + 4`, `if c then 1 else 5`, and
+`y = x` with `x: subrange [0, 2] of int`: whenever the analysis narrows an output of
+the node analysed. For a local variable, the real check survives the clash; a called
+node's checks are all real.
+
+This toolchain: feature `subrange-candidates`, on by default, leaves the same checks
+out (`core/src/intervals.rs` repeats the analysis). Off, every subrange is checked,
+and `y = 5` is falsified.
+
+### 2. The interval analysis subtracts bound from bound, and the result crashes
+
+```lustre
+node n(x: subrange [0, 2] of int) returns (y: subrange [0, 3] of int);
+let
+  y = 3 - x;
+tel
+```
+
+Kind 2 fails:
+
+```text
+Runtime failure in property directed reachability (QE): Falsified property 'SubRange[L1C44]' (l=1) was proven 1-true too!
+Runtime failure in inductive step: Property 'SubRange[L1C44]' proven invariant was falsified too!
+```
+
+`interpret_int_binary_expr` applies `+`, `-` and `*` to the lower bounds and to the
+upper bounds separately. For `3 - x` that gives `[3 - 0, 3 - 2] = [3, 1]`, an empty
+range, where `[1, 3]` is right. `*` has the same flaw with negative bounds. The empty
+candidate then makes the engines contradict each other.
+
+This toolchain repeats the analysis as it is, so that entry 1 matches; `y` is then
+not checked, and nothing is reported, as in Kind 2.
+
+### 3. `/` on two machine integer constants crashes
+
+```lustre
+node n(x: int8) returns (y: int8);
+let
+  y = (int8 7) / (int8 2);
+  check y = (int8 3);
+tel
+```
+
+Kind 2 fails while reading the program:
+
+```text
+Error opening input file '...': File "src/lustre/lustreExpr.ml", line 2352, characters 6-12: Assertion failed
+```
+
+With a variable on either side, `/` on machine integers works and means `div`:
+`a / b = a div b` is valid for `int8` and `uint8`.
+
+This toolchain: `/` on machine integers is `div`, also between constants.
+
+### 4. A machine integer division by a variable that may be zero crashes
+
+```lustre
+node n(x: int8) returns (y: int8);
+let
+  y = (int8 5) div x;
+  check x = (int8 0) => y = (int8 0);
+tel
+```
+
+Kind 2 fails:
+
+```text
+Runtime failure in inductive step: SMT solver failed: "line 124 column 58: Sorts (_ BitVec 64) and (_ BitVec 2) are incompatible"
+```
+
+Kind 2 builds an ill-sorted SMT term. With a constant zero divisor,
+`a div (int8 0)`, it reports `Caught exception in invariant generator:
+Division_by_zero` and goes on.
+
+This toolchain gives a division by zero the value that SMT-LIB gives it (`bvsdiv` and
+`bvudiv`: all ones for `bvudiv`, `-1` or `1` for `bvsdiv`), in the prover and the
+interpreter alike. Here the property is falsified with `x = 0`, `y = -1`.
+
+### 5. The interpreter loses the sign of `-0.5`
+
+Given the input `-0.5` for a `real`, Kind 2's interpreter reads `1/2`. A negative
+decimal with a zero before the point loses its sign; `-1.5` is read correctly.
+
+This toolchain reads `-0.5`. Traces compared with Kind 2 avoid such inputs.
+
+## Questionable behaviour
+
+### 6. Slicing drops the assertions of a call that nothing checked reads
+
+```lustre
+node f(a: int) returns (b: int);
+let
+  b = a;
+  assert a > 0;
+tel
+
+node n(x: int) returns (z: int);
+var w: int;
+let
+  w = f(x);
+  z = x;
+  check z > 0;
+tel
+```
+
+Kind 2 falsifies `z > 0`. Nothing checked reads `w`, so slicing (`--slice_nodes`, on
+by default) leaves out the call of `f`, and with it the assertion `a > 0`, which would
+make the property valid. Kind 2 also warns `Assertions are not checked; please
+consider using a contract assumption instead`.
+
+An assertion constrains the inputs whether or not its node's outputs are read. That
+slicing changes a verdict looks unintended.
+
+This toolchain: feature `slicing`, on by default, does the same. Off, every call
+counts, and `z > 0` is valid.
+
+### 7. Slicing keeps some calls and not others for no clear reason
+
+Slicing leaves out a call that nothing checked reads, with its properties and contract
+checks. A call of a node whose output has a subrange with constant bounds is kept, and
+its other properties are checked too:
+
+```lustre
+node f(a: int) returns (b: subrange [0, 3] of int);
+let
+  b = a;
+  check b = a + 1;
+tel
+
+node n(x: int) returns (z: int);
+var w: int;
+let
+  w = f(x);
+  z = x;
+  check true;
+tel
+```
+
+Kind 2 reports `f[...].SubRange[...]` and `f[...].InvProp[...]`, both falsifiable. With
+the bound `subrange [0, k] of int`, `k` an input of `f`, or with a contract guarantee
+on `b` instead of the subrange, the call is left out and nothing of `f` is reported.
+
+This toolchain: feature `slicing` keeps the same calls.
+
+### 8. A record type may declare a field twice
+
+```lustre
+type reading = struct { value: int; value: bool };
+```
+
+Kind 2 accepts the type without a word. `r.value` reads the first declaration, and a
+record value must give `value` something that fits both: `reading { value = 1 }` is a
+type error ("expect bool"), and so is `reading { value = true }` ("expect int"). No
+value of the type can be written.
+
+This toolchain: feature `duplicate-fields`, on by default, accepts the type with
+warning W0204. Off, it is error E0203.
+
+### 9. A ghost variable may have the name of an input or an output
+
+```lustre
+node n(x: int) returns (y: int);
+(*@contract
+  var x: int = 1;
+  guarantee x = 1;
+*)
+let
+  y = x;
+tel
+```
+
+Kind 2 accepts the ghost and reads the input wherever `x` stands: the guarantee is
+falsifiable, and the ghost is never read.
+
+This toolchain does the same, with warning W0203.
+
+### 10. A function's subrange bound may have state
+
+```lustre
+function f(k: int; x: subrange [0, pre k] of int) returns (y: int);
+let
+  y = x;
+tel
+```
+
+A function has no `pre`, `->` or `fby` anywhere else; Kind 2 rejects them in a
+function's body and contract (`Illegal arrow in expression, function contracts cannot
+have state`). In a bound it accepts them, with only the warning `Unguarded pre in
+expression (pre k)`, and the bound then has memory, as in a node.
+
+This toolchain: feature `state-in-function-bounds`, on by default, does the same. Off,
+it is error E0210.
+
+### 11. `--@contract` is a comment, without a word
+
+```lustre
+node n(x: int) returns (y: int);
+--@contract guarantee y > x;
+let
+  y = x;
+tel
+```
+
+Kind 2 reads `(*@contract ... *)` and `/*@contract ... */` as contracts, and
+`--@contract` as a comment. The guarantee, which is false, goes unchecked, and Kind 2
+says nothing.
+
+This toolchain does the same, with warning W0006.
+
+### 12. A subrange bound may read the variable itself
+
+```lustre
+node n(k: int) returns (y: subrange [0, y] of int);
+let
+  y = k;
+tel
+```
+
+Kind 2 accepts it and checks `(0 <= y) and (y <= y)`. The upper bound says nothing.
+
+This toolchain does the same.
+
+### 13. The text of a narrowed subrange check shows the narrowed bounds
+
+For `returns (y, w: subrange [0, 3] of int)` with `w = 0`, Kind 2 prints the check of
+`w` as `(0 <= w) and (w <= 0)`; for `y = if c then 1 else 5` with `y` in `[0, 3]`, as
+`(1 <= y) and (y <= 3)`. The declared range does not appear. This is entry 1 seen from
+the output.
+
+## Limitations of the interpreter
+
+### 14. No inputs of machine integer or array types
+
+Kind 2's interpreter (`--enable interpreter`) reads no machine integer inputs and no
+array inputs. Traces compared with it take such values from `int` inputs converted in
+the program.
+
+### 15. Records are read and printed by field
+
+The interpreter reads a record input as one column per field (`a.x`, `a.y`), and
+prints a record output as one stream per field. That is a format, not a fault; the
+comparison script converts.
