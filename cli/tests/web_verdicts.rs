@@ -20,13 +20,15 @@ fn directory() -> PathBuf {
 
 /// The verdict lines for one example: everything `prove` prints except the
 /// rows of the counterexample runs, whose values the solver is free to choose.
+/// In sequence, the engines give the same answers every time.
 ///
 /// Depth 10 decides every property that k-induction decides on these
-/// examples (the deepest proof is 9-inductive). The others need invariants
-/// (M7), and going deeper only costs minutes.
-fn verdicts_of(example: &str) -> String {
+/// examples (the deepest proof is 9-inductive); the invariants decide the
+/// others.
+fn verdicts_of(example: &str, mode: &[&str]) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_lustre"))
         .args(["prove", &format!("{example}.lus"), "--max-depth", "10"])
+        .args(mode)
         .current_dir(directory())
         .output()
         .expect("the lustre binary runs");
@@ -45,16 +47,42 @@ fn verdicts_of(example: &str) -> String {
     lines.iter().map(|line| format!("  {line}\n")).collect()
 }
 
-#[test]
-fn the_verdicts_on_the_web_examples_are_as_recorded() {
+/// The examples that `lustre check` accepts.
+fn accepted() -> Vec<String> {
     let status =
         fs::read_to_string(directory().join("STATUS.tsv")).expect("the status file exists");
+    status
+        .lines()
+        .filter_map(|line| match line.split_once('\t') {
+            Some((example, "ok")) => Some(example.to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A verdict line up to the place of its property, without how the verdict
+/// was reached: which engine proved it, and how deep.
+fn essence(line: &str) -> Option<String> {
+    let line = line.trim_start();
+    let verdict = ["valid", "falsified", "unknown", "reachable", "unreachable"]
+        .iter()
+        .any(|verdict| line.starts_with(&format!("{verdict} ")));
+    if !verdict {
+        return None;
+    }
+    let at = line.find(".lus:")? + ".lus:".len();
+    let place = line[at..]
+        .find(|c: char| !c.is_ascii_digit() && c != ':')
+        .map_or(line.len(), |end| at + end);
+    Some(line[..place].trim_end_matches(':').to_owned())
+}
+
+#[test]
+fn the_verdicts_on_the_web_examples_are_as_recorded() {
     let mut actual = String::new();
-    for line in status.lines() {
-        let Some((example, "ok")) = line.split_once('\t') else {
-            continue;
-        };
-        actual.push_str(&format!("{example}\n{}", verdicts_of(example)));
+    for example in accepted() {
+        let verdicts = verdicts_of(&example, &["--sequential"]);
+        actual.push_str(&format!("{example}\n{verdicts}"));
     }
 
     let recorded = directory().join("VERDICTS.txt");
@@ -67,4 +95,16 @@ fn the_verdicts_on_the_web_examples_are_as_recorded() {
         actual == expected,
         "the verdicts changed. If that is intended, run with BLESS=1.\n\n{actual}"
     );
+}
+
+#[test]
+fn the_engines_in_parallel_reach_the_recorded_verdicts() {
+    let recorded = fs::read_to_string(directory().join("VERDICTS.txt")).unwrap_or_default();
+    let expected: Vec<String> = recorded.lines().filter_map(essence).collect();
+    let mut actual = Vec::new();
+    for example in accepted() {
+        let verdicts = verdicts_of(&example, &[]);
+        actual.extend(verdicts.lines().filter_map(essence));
+    }
+    assert_eq!(actual, expected);
 }

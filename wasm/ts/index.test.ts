@@ -14,7 +14,7 @@ import {
   simulate,
   stateGraph,
   stateMachine,
-  type SolverSession,
+  type OpenSession,
 } from "./index.ts";
 import { z3Sessions } from "./z3.ts";
 
@@ -28,7 +28,9 @@ tel
 `;
 
 let z3: Awaited<ReturnType<typeof initZ3>>;
-let openSession: () => SolverSession;
+// Two more instances, for the engines to run at once.
+let others: Awaited<ReturnType<typeof initZ3>>[] = [];
+let openSession: OpenSession;
 
 beforeAll(async () => {
   await load(readFileSync(new URL("../pkg/lustre_wasm_bg.wasm", import.meta.url)));
@@ -38,7 +40,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   // Z3's worker threads would keep the process alive.
-  killThreads(z3.em);
+  for (const instance of [z3, ...others]) killThreads(instance.em);
 });
 
 test("check reports a syntax error with its place and fix", () => {
@@ -104,9 +106,9 @@ test("prove refutes one property and proves the other, with Z3 in WebAssembly", 
 test("prove closes every session it opens", async () => {
   let opened = 0;
   let closed = 0;
-  const counting = () => {
+  const counting: OpenSession = (node, role) => {
     opened += 1;
-    const session = openSession();
+    const session = openSession(node, role);
     return {
       exchange: session.exchange,
       close: () => {
@@ -118,6 +120,36 @@ test("prove closes every session it opens", async () => {
   await prove(counter, counting);
   expect(opened).toBe(2);
   expect(closed).toBe(2);
+});
+
+test("in parallel, the engines run on instances of their own and close every session", async () => {
+  others = [await initZ3(), await initZ3()];
+  const pool = z3Sessions([z3, ...others]);
+  const roles: string[] = [];
+  let closed = 0;
+  const counting: OpenSession = (node, role) => {
+    roles.push(role);
+    const session = pool(node, role);
+    return {
+      exchange: session.exchange,
+      close: () => {
+        closed += 1;
+        session.close();
+      },
+    };
+  };
+  // Not k-inductive on its own; an invariant proves it.
+  const climb = `
+node climb(up: bool) returns (x: int);
+let
+  x = 0 -> if up then pre x + 1 else pre x;
+  check "never -5" x <> -5;
+tel
+`;
+  const outcomes = await prove(climb, counting, { parallel: true });
+  expect(outcomes.map((outcome) => outcome.verdict.kind)).toEqual(["valid"]);
+  expect(roles).toContain("invariant");
+  expect(closed).toBe(roles.length);
 });
 
 test("prove handles a program that calls a node", async () => {
@@ -293,14 +325,14 @@ test("a recording keeps what the prover sent and Z3 answered, and Z3 runs it aga
   expect(transcript).toMatch(/\(get-value \(\|light\.go@0\|/);
   expect(transcript).toContain("; (set-option :print-success true)");
 
-  const session = openSession();
+  const session = openSession("light", "base");
   const replayed = await session.exchange(transcript);
   session.close();
   expect(replayed).not.toContain("error");
 });
 
 test("sessions survive long commands back to back", async () => {
-  const session = openSession();
+  const session = openSession("n", "base");
   try {
     expect(await session.exchange("(set-option :print-success true)")).toBe("success\n");
     for (let index = 0; index < 200; index++) {

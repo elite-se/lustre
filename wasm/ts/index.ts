@@ -81,20 +81,24 @@ export function simulate(
 
 /**
  * Proves the properties of `node`, or of the nodes that Kind 2 would analyse.
- * `openSession` is called twice per node, for the base case and the inductive
- * step, and once for each query that looks for invariants; the sessions are
- * closed afterwards.
+ * `openSession` is called for each engine of a proof, and for each query that
+ * looks for invariants; the sessions are closed afterwards.
+ *
+ * With `parallel`, the engines run at once, and calls of different sessions
+ * may overlap: only for sessions that can run side by side. Otherwise the
+ * engines take turns, and no two sessions are busy at once.
  */
 export async function prove(
   source: string,
   openSession: OpenSession,
-  options: { settings?: Settings; node?: string; maxDepth?: number } = {},
+  options: { settings?: Settings; node?: string; maxDepth?: number; parallel?: boolean } = {},
 ): Promise<Outcome[]> {
   const result = await raw.prove(
     source,
     JSON.stringify(options.settings ?? {}),
     options.node,
     options.maxDepth ?? 50,
+    options.parallel ?? false,
     openSession,
   );
   return JSON.parse(result);

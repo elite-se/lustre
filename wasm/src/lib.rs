@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 
 use js_sys::{Function, Promise, Reflect};
-use lustre_core::prove::{ProveOptions, prove as prove_node};
+use lustre_core::prove::{ProveOptions, SessionRole, prove as prove_node};
 use lustre_core::report::{DiagnosticReport, OutcomeReport, RunReport, ShapeReport};
 use lustre_core::smt::{SolverError, SolverSession};
 use lustre_core::trace::{nodes_to_prove, root_nodes, simulate as simulate_node};
@@ -173,16 +173,18 @@ pub fn simulate(
 }
 
 /// Proves the properties of `node`, or of the nodes that Kind 2 would analyse
-/// if `node` is not given. `open_session(node, role)` is called twice per
-/// node, for the base case and for the inductive step, and once for each
-/// query that looks for invariants, with the role `"invariant"`. Resolves to
-/// a list of outcome reports.
+/// if `node` is not given. `open_session(node, role)` is called for each
+/// engine, with the role `"base"` or `"step"`, and for each query that looks
+/// for invariants, with the role `"invariant"`. With `parallel`, the engines
+/// run at once, and so may the calls of their sessions; otherwise no two
+/// sessions are busy at once. Resolves to a list of outcome reports.
 #[wasm_bindgen]
 pub async fn prove(
     source: String,
     settings: String,
     node: Option<String>,
     max_depth: usize,
+    parallel: bool,
     open_session: Function,
 ) -> Result<String, JsError> {
     let analysis = usable(&source, &settings)?;
@@ -192,18 +194,16 @@ pub async fn prove(
     };
     let options = ProveOptions {
         max_depth,
+        parallel,
         ..ProveOptions::default()
     };
     let mut reports = Vec::new();
     for node in nodes {
-        let base = JsSession::open(&open_session, &node, "base")?;
-        let step = JsSession::open(&open_session, &node, "step")?;
-        // A fresh session for each query that looks for invariants.
-        let mut open = || {
-            JsSession::open(&open_session, &node, "invariant")
+        let open = |role: SessionRole| {
+            JsSession::open(&open_session, &node, role.name())
                 .map_err(|_| SolverError("cannot open a solver session".to_owned()))
         };
-        let outcomes = prove_node(&analysis, &node, base, step, &mut open, &options)
+        let outcomes = prove_node(&analysis, &node, &open, &options)
             .await
             .map_err(|error| JsError::new(&format!("node `{node}`: {error}")))?;
         reports.extend(

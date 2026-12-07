@@ -149,8 +149,11 @@ export function Workspace({ session, ready, solver, onSourceChange }: Props) {
     setTranscript(null);
     let recording: Recording | null = null;
     try {
-      recording = recordSessions(await loadSolver(), "Z3");
-      setOutcomes(await prove(source, recording.open, { settings, maxDepth }));
+      const z3 = await loadSolver();
+      recording = recordSessions(z3.open, "Z3");
+      setOutcomes(
+        await prove(source, recording.open, { settings, maxDepth, parallel: z3.parallel }),
+      );
     } catch (error) {
       setProofError(String(error));
     } finally {

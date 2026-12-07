@@ -101,7 +101,11 @@ Kind 2 fails:
 Runtime failure in inductive step: SMT solver failed: "line 124 column 58: Sorts (_ BitVec 64) and (_ BitVec 2) are incompatible"
 ```
 
-Kind 2 builds an ill-sorted SMT term. With a constant zero divisor,
+Kind 2 builds an ill-sorted SMT term. Whether a run shows the failure depends on
+timing: Kind 2 runs its engines in parallel, and when bounded model checking or IC3
+falsifies the property before the inductive step fails, the run ends with the
+property falsified and no error. The same holds for `a / b` with two `int8` inputs.
+With a constant zero divisor,
 `a div (int8 0)`, it reports `Caught exception in invariant generator:
 Division_by_zero` and goes on.
 

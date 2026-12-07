@@ -4,7 +4,7 @@
  * The caller loads Z3, because that differs between Node.js and browsers, and
  * passes in what `init()` returns.
  */
-import type { SolverSession } from "./index.ts";
+import type { OpenSession, SolverSession } from "./index.ts";
 
 /** The part of what z3-solver's `init()` returns that a session needs. */
 export interface Z3LowLevel {
@@ -13,6 +13,7 @@ export interface Z3LowLevel {
     del_config(config: unknown): void;
     mk_context_rc(config: unknown): unknown;
     del_context(context: unknown): void;
+    interrupt(context: unknown): void;
     eval_smtlib2_string(context: unknown, command: string): Promise<string>;
   };
   /** The Emscripten module. */
@@ -32,21 +33,63 @@ interface Emscripten {
  * SMT-LIB text. Z3 answers each command with one reply.
  *
  * Z3 solves on its own worker threads, so a session does not block the page.
- * Its calls must not overlap: run one proof at a time.
+ * An instance of Z3 runs one call at a time: the calls of its sessions wait
+ * for each other. Given several instances, the sessions of a proof go to them
+ * by role, the base case to the first, the inductive step to the second and
+ * the queries that look for invariants to the third, and run side by side.
  */
-export function z3Sessions({ Z3, em }: Z3LowLevel): () => SolverSession {
+export function z3Sessions(z3: Z3LowLevel | Z3LowLevel[]): OpenSession {
+  const instances = (Array.isArray(z3) ? z3 : [z3]).map(instance);
+  return (_node, role) => {
+    const at = role === "step" ? 1 : role === "invariant" ? 2 : 0;
+    return instances[at % instances.length]();
+  };
+}
+
+/**
+ * For each instance of Z3, its last call so far, of any session: the next one
+ * starts when it ends. A call can outlive its proof, when the proof is
+ * decided while a check of another engine still runs.
+ */
+const lastCalls = new WeakMap<object, Promise<unknown>>();
+
+/** Opens sessions on one instance of Z3, whose calls run one at a time. */
+function instance({ Z3, em }: Z3LowLevel): () => SolverSession {
   const evaluate = heapEvaluate(em) ?? Z3.eval_smtlib2_string;
   return () => {
     const config = Z3.mk_config();
     const context = Z3.mk_context_rc(config);
     Z3.del_config(config);
     let open = true;
+    // The last call of this session, and whether Z3 is working on it.
+    let own: Promise<unknown> = Promise.resolve();
+    let running = false;
     return {
-      exchange: (command) => evaluate(context, command),
+      exchange: (command) => {
+        const last = lastCalls.get(Z3) ?? Promise.resolve();
+        const reply = last.then(async () => {
+          if (!open) throw new Error("the session is closed");
+          running = true;
+          try {
+            return await evaluate(context, command);
+          } finally {
+            running = false;
+          }
+        });
+        own = reply.catch(() => undefined);
+        lastCalls.set(Z3, own);
+        return reply;
+      },
       close: () => {
         if (open) {
           open = false;
-          Z3.del_context(context);
+          // A check in progress, of an engine that is no longer needed, gives
+          // up, so that the next proof need not wait for it. The page may
+          // wait a moment for a lock of Z3's worker, and Emscripten warns
+          // about blocking the main thread; the worker never waits for the
+          // page while it solves. The context goes once the call has ended.
+          if (running) Z3.interrupt(context);
+          void own.then(() => Z3.del_context(context));
         }
       },
     };

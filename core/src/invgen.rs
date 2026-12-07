@@ -17,7 +17,7 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 
 use crate::encode::{Mode, System, Unrolling};
-use crate::prove::ProveError;
+use crate::prove::{ProveError, add_position, start_session};
 use crate::smt::{Satisfiability, Solver, SolverError, SolverSession, Sort, Term};
 use crate::value::{Value, parse_real};
 
@@ -57,7 +57,7 @@ impl Candidate {
 /// The candidates that hold in every step of every run of `system`.
 pub(crate) async fn invariants<H: SolverSession>(
     system: &System<'_>,
-    open_session: &mut dyn FnMut() -> Result<H, SolverError>,
+    open_session: &dyn Fn() -> Result<H, SolverError>,
     depth: usize,
 ) -> Result<Vec<Candidate>, ProveError> {
     let mut candidates = candidates(system)?;
@@ -66,11 +66,11 @@ pub(crate) async fn invariants<H: SolverSession>(
     }
 
     // Base: what a run makes false in its first steps goes.
-    let mut base = start(system, open_session()?).await?;
+    let mut base = start_session(system, open_session()?).await?;
     base.note("invariant generation, base: sat means a candidate is false in a run");
     let mut run = Unrolling::new(system, Mode::Initial);
     for k in 0..depth {
-        add_position(&mut base, &mut run, k).await?;
+        add_position(&mut base, run.position(k)?).await?;
         loop {
             if candidates.is_empty() {
                 return Ok(candidates);
@@ -83,11 +83,11 @@ pub(crate) async fn invariants<H: SolverSession>(
     }
 
     // Step: after `depth` steps in which all held, what can be false goes.
-    let mut step = start(system, open_session()?).await?;
+    let mut step = start_session(system, open_session()?).await?;
     step.note("invariant generation, step: unsat means the candidates are inductive");
     let mut run = Unrolling::new(system, Mode::Arbitrary);
     for k in 0..=depth {
-        add_position(&mut step, &mut run, k).await?;
+        add_position(&mut step, run.position(k)?).await?;
     }
     loop {
         if candidates.is_empty() {
@@ -144,40 +144,6 @@ async fn drop_false<S: SolverSession>(
             Ok(false)
         }
     }
-}
-
-async fn start<S: SolverSession>(system: &System<'_>, session: S) -> Result<Solver<S>, ProveError> {
-    let mut solver = Solver::start(session).await?;
-    for sort in system.sorts() {
-        solver.declare_sort(&sort).await?;
-    }
-    for enumeration in system.enums() {
-        solver
-            .declare_enum(&enumeration.name, &enumeration.variants)
-            .await?;
-    }
-    for (record, fields) in system.records() {
-        solver.declare_record(&record, &fields).await?;
-    }
-    for (_, name, sort) in system.free_constants() {
-        solver.declare(&name, &sort).await?;
-    }
-    Ok(solver)
-}
-
-async fn add_position<S: SolverSession>(
-    solver: &mut Solver<S>,
-    run: &mut Unrolling<'_>,
-    k: usize,
-) -> Result<(), ProveError> {
-    let position = run.position(k)?;
-    for (name, sort) in &position.declarations {
-        solver.declare(name, sort).await?;
-    }
-    for constraint in &position.constraints {
-        solver.assert(constraint).await?;
-    }
-    Ok(())
 }
 
 /// Every candidate of `system`.

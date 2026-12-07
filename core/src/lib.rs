@@ -9,6 +9,7 @@ mod chc;
 pub mod codes;
 pub mod contract;
 mod encode;
+mod engines;
 pub mod graph;
 mod interp;
 mod intervals;

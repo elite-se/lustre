@@ -17,7 +17,7 @@ fn text(bytes: &[u8]) -> String {
 
 #[test]
 fn prove_reports_the_depth_at_which_a_property_is_inductive() {
-    let output = lustre(&["prove", "modulo.lus"]);
+    let output = lustre(&["prove", "modulo.lus", "--sequential"]);
     assert_eq!(text(&output.stderr), "");
     assert_eq!(
         text(&output.stdout),
@@ -58,6 +58,7 @@ fn prove_finds_an_invariant_where_induction_stops() {
         "--max-depth",
         "1",
         "--no-invariant-templates",
+        "--sequential",
     ]);
     assert_eq!(text(&output.stderr), "");
     assert_eq!(
@@ -70,7 +71,13 @@ fn prove_finds_an_invariant_where_induction_stops() {
 
 #[test]
 fn invariants_from_templates_help_the_induction() {
-    let output = lustre(&["prove", "climb.lus", "--invariant-timeout", "0"]);
+    let output = lustre(&[
+        "prove",
+        "climb.lus",
+        "--invariant-timeout",
+        "0",
+        "--sequential",
+    ]);
     assert_eq!(
         text(&output.stdout),
         "valid      \"never -5\" at climb.lus:6:3 (4-inductive)\n"

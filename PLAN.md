@@ -1073,11 +1073,55 @@ pay nothing for them.
 The CLI switches each off: `--invariant-timeout 0` the engine,
 `--no-invariant-templates` the templates. Sessions for both have the role
 `invariant`; the SMT-LIB transcript of the web app has them as sections of their
-own. In the browser, Z3 compiled to WebAssembly runs both: `Car` is proved in about
-40 s.
+own. In the browser, Z3 compiled to WebAssembly runs both.
 
-Still open in M7: path compression for k-induction, more solvers, engines in
-parallel, the LSP.
+### 7.16 M7 results so far: engines in parallel
+
+**The engines run at once** (`core/src/engines.rs`): the base case, the
+induction, the templates and the invariant engine, each on sessions of its
+own, share a board of verdicts. The core stays single-threaded: the engines
+are futures polled together, and they run side by side because their solvers
+do, as processes in the CLI and as instances of Z3 in the browser. The proof
+ends when every property is decided; what is still running is dropped, which
+kills its solver process or interrupts its Z3 check.
+
+- **Soundness.** A property that induction proves `k`-inductive is valid only
+  once the base case has found every open property true in the steps 0 to k.
+  Until then nothing assumes it. Engines assume proved properties only.
+- **The induction waits for news.** In parallel, the induction can reach its
+  last k before the templates have found anything. It then checks again
+  whenever a property is proved or invariants are found, until the other
+  engines are done.
+- **In sequence** (`--sequential` in the CLI; the default of the library and of
+  the wasm API), the same engines take turns in the order of section 7.15: for
+  each k the base case, then the induction, with the templates before and the
+  invariant engine after the induction at k = 4. Answers are reproducible, and
+  no two sessions are busy at once. The verdict snapshot of the web examples is
+  taken in sequence; a second test checks that in parallel every verdict is the
+  same.
+- **CLI**: parallel by default. A solver process per engine and per invariant
+  query; the session reads the solver's replies on a thread of its own, so
+  waiting does not block.
+- **Browser**: three instances of Z3, one for the base case, one for the
+  induction, one for the invariant queries (`z3Sessions` in `wasm/ts/z3.ts`).
+  Each instance runs one call at a time, so the calls of its sessions wait in a
+  queue that belongs to the instance. Each instance reserves 2 GiB of address
+  space, the least its build accepts; three of them use about 150 MB. A browser
+  that cannot make three proves in sequence on one. When a proof is decided, a
+  check that still runs is interrupted (`Z3_interrupt`); the page may then wait
+  a moment for a lock of Z3's worker, and Emscripten logs a warning about
+  blocking the main thread.
+
+| `Car`, depth 10 | in sequence | in parallel |
+|---|---|---|
+| CLI | 18 s | 2 s |
+| browser | 40 s | 4.5 s |
+
+Kind 2 runs the same kinds of engine as parallel processes. As there, which
+engine proves a property first, and at which k, depends on timing; the verdict
+does not.
+
+Still open in M7: path compression for k-induction, more solvers, the LSP.
 
 ## 8. Risks
 
@@ -1087,9 +1131,10 @@ parallel, the LSP.
 - **R2: Z3 in the browser.** It works (section 7.7), but needs COOP and COEP headers,
   so a host must let us set them, and it is a 40 MB download. We also work around a
   race in z3-solver; a fix upstream, or a newer version, may change what we rely on.
-- **R3: Parallel engines.** Kind 2 runs engines as parallel processes. In the browser
-  each would need its own worker and solver instance. Engines run one at a time
-  until M7.
+- **R3: Parallel engines in the browser.** They need three instances of Z3, each with
+  2 GiB of address space reserved (section 7.16). A browser or device that refuses
+  the memory proves in sequence, about ten times slower on hard programs. A build of
+  Z3 with less memory, or engines in workers of their own, would lower the cost.
 - **R4: IC3 needs solver-specific features.** The invariant engine is Z3's own
   (Spacer, through Horn clauses), so with another solver only the templates and
   k-induction remain. An IC3 of our own would need unsat cores, for which the

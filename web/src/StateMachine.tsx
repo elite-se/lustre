@@ -123,7 +123,7 @@ function ShowGraph({
   async function explore() {
     setGraph({ status: "loading" });
     try {
-      const openSession = await loadSolver();
+      const openSession = (await loadSolver()).open;
       setGraph({
         status: "done",
         value: await stateGraph(source, node, openSession, { settings }),

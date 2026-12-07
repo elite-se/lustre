@@ -70,8 +70,8 @@ CruiseController
   valid      guarantee "4. When Cruise Controller System is enabled and speed increase request does not exceed the maximum cruise controller speed, the desired speed is then increased accordingly" at CruiseController.lus:102:3 (1-inductive)
   valid      guarantee "5. When Cruise Controller System is enabled and speed decrease request does not make desired speed become less than the minimum cruise controller speed, the desired speed is then decreased accordingly" at CruiseController.lus:103:3 (1-inductive)
   valid      guarantee "6. When Cruise Controller System is enabled and no button is pressed, the desired speed does not get changed" at CruiseController.lus:104:3 (1-inductive)
-  valid      guarantee "7. Force is zero if Cruise Controller System is enabled and the desired speed is not greater than the current speed" at CruiseController.lus:105:3 (1-inductive)
-  valid      guarantee "8. Force is positive if Cruise Controller System is enabled and the desired speed is greater than the current speed" at CruiseController.lus:106:3 (1-inductive)
+  valid      guarantee "7. Force is zero if Cruise Controller System is enabled and the desired speed is not greater than the current speed" at CruiseController.lus:105:3 (0-inductive)
+  valid      guarantee "8. Force is positive if Cruise Controller System is enabled and the desired speed is greater than the current speed" at CruiseController.lus:106:3 (0-inductive)
 DownCounter
   node `DownCounter` has no properties
 DownCounters

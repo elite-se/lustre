@@ -9,7 +9,6 @@ use anstream::{eprintln, println};
 use clap::{Parser, Subcommand};
 use lustre_core::prove::{Kind, ProveOptions, Replay, Verdict};
 use lustre_core::report::DiagnosticReport;
-use lustre_core::smt::SolverError;
 use lustre_core::{Analysis, Dialect, Options, Severity, Style};
 use lustre_core::{text, trace};
 
@@ -106,6 +105,11 @@ enum Command {
         #[arg(long)]
         no_invariant_templates: bool,
 
+        /// Run the engines one at a time, in a fixed order, so that the same
+        /// program always gets the same answers; by default they run at once
+        #[arg(long)]
+        sequential: bool,
+
         /// The Lustre dialect the file is written in
         #[arg(long, default_value = Dialect::Kind2.name(), value_parser = parse_dialect)]
         dialect: Dialect,
@@ -192,6 +196,7 @@ fn main() -> ExitCode {
             max_depth,
             invariant_timeout,
             no_invariant_templates,
+            sequential,
             dialect,
             features,
         } => match options(dialect, features) {
@@ -200,6 +205,7 @@ fn main() -> ExitCode {
                     max_depth,
                     invariant_timeout_ms: (invariant_timeout > 0).then_some(invariant_timeout),
                     invariant_templates: !no_invariant_templates,
+                    parallel: !sequential,
                 };
                 prove(&file, &options, node, &solver, &prove_options)
             }
@@ -544,23 +550,17 @@ fn prove(
     let name = file.display().to_string();
     let (mut falsified, mut unknown) = (false, false);
     for node in &nodes {
-        // One session for the base case and one for the induction step.
-        let sessions = solver::ProcessSession::spawn(solver)
-            .and_then(|base| Ok((base, solver::ProcessSession::spawn(solver)?)));
-        let (base, step) = match sessions {
-            Ok(sessions) => sessions,
-            Err(error) => return fail(error.to_string()),
-        };
-        // And one for each query of the invariant engine.
-        let mut open = || {
-            solver::ProcessSession::spawn(solver).map_err(|error| SolverError(error.to_string()))
-        };
+        // A solver that does not start is reported as such, before the proof.
+        if let Err(error) = solver::ProcessSession::spawn(solver) {
+            return fail(error.to_string());
+        }
+        // A solver process for each engine, and for each query that looks
+        // for invariants.
+        let open = |_| solver::ProcessSession::spawn(solver);
         let outcomes = match pollster::block_on(lustre_core::prove::prove(
             &analysis,
             node,
-            base,
-            step,
-            &mut open,
+            &open,
             prove_options,
         )) {
             Ok(outcomes) => outcomes,
