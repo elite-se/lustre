@@ -1121,7 +1121,31 @@ Kind 2 runs the same kinds of engine as parallel processes. As there, which
 engine proves a property first, and at which k, depends on timing; the verdict
 does not.
 
-Still open in M7: path compression for k-induction, more solvers, the LSP.
+### 7.17 M7 results so far: path compression
+
+**k-induction compresses paths, as Kind 2 does by default** (`--ind_compress`,
+`--ind_compress_equal`). A run that makes a property false for the first time does
+so on a shortest path, which never comes back to a state it was in. So the
+induction may assume that the positions it looks at remember different things:
+then a finite state space cannot hide a counterexample to induction in a loop, and
+k-induction is complete for it.
+
+- **Lazily, as in Kind 2.** When a step check finds a counterexample, the engine
+  compares what the positions remember, in the solver's model. Where two remember
+  the same, it assumes from then on that they differ, and checks again.
+- **The state** is every memory: each `pre` and `fby`, and whether the assumptions
+  of a called imported node have held. Before the first comparison, the induction
+  builds every property and follows the memories that memories read: a state that
+  missed a memory would make the assumption too strong, and the proof unsound.
+  Kind 2 compares every variable but the inputs; comparing the memories only is
+  weaker, and cuts more loops.
+- A `pre` inside an indexed definition has a memory per element; such a system is
+  not compressed.
+- `RailroadController`'s "No crashes", which plain k-induction does not prove at
+  any depth, is 9-inductive with it (Kind 2: k = 12). `cli/tests/data/stuck.lus`
+  is the smallest such case. The CLI switches it off with `--no-path-compression`.
+
+Still open in M7: more solvers, the LSP.
 
 ## 8. Risks
 

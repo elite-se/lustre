@@ -53,6 +53,10 @@ pub struct ProveOptions {
     /// sequence, no two sessions are busy at once, and the answers do not
     /// depend on timing.
     pub parallel: bool,
+    /// Whether the induction may assume that the positions it looks at
+    /// remember different things (see [`crate::engines`]), as Kind 2 does by
+    /// default. It makes k-induction complete for a finite state space.
+    pub path_compression: bool,
 }
 
 impl Default for ProveOptions {
@@ -62,6 +66,7 @@ impl Default for ProveOptions {
             invariant_timeout_ms: Some(20_000),
             invariant_templates: true,
             parallel: false,
+            path_compression: true,
         }
     }
 }

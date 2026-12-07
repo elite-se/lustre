@@ -991,10 +991,13 @@ pub(crate) struct Unrolling<'a> {
     bound: Vec<(String, Term)>,
     /// A counter for the names of the variables of `forall`.
     fresh: usize,
-    /// In [`Mode::Step`]: every memory so far, with the expression whose
-    /// value it keeps, or the term of its next value. The terms of the next
-    /// values are made on demand: they can need memories of their own.
+    /// In [`Mode::Step`] and [`Mode::Arbitrary`]: every memory so far, with
+    /// what it keeps. The terms of the next values are made on demand: they
+    /// can need memories of their own.
     memories: Vec<(String, Sort, Remembered<'a>)>,
+    /// Whether a memory belongs to an indexed definition, with a value for
+    /// every element: [`Unrolling::state_before`] has no term for it.
+    indexed_memory: bool,
 }
 
 /// What a memory keeps.
@@ -1006,8 +1009,8 @@ enum Remembered<'a> {
         expr: &'a ast::Expr,
         component: usize,
     },
-    /// A term at position 0.
-    Term(Term),
+    /// Whether the assumptions of the imported node in an instance have held.
+    Assumed(usize),
 }
 
 impl<'a> Unrolling<'a> {
@@ -1020,6 +1023,7 @@ impl<'a> Unrolling<'a> {
             bound: Vec::new(),
             fresh: 0,
             memories: Vec::new(),
+            indexed_memory: false,
         }
     }
 
@@ -1032,7 +1036,7 @@ impl<'a> Unrolling<'a> {
         while at < self.memories.len() {
             let (name, sort, remembered) = self.memories[at].clone();
             let next = match remembered {
-                Remembered::Term(term) => term,
+                Remembered::Assumed(owner) => Term::var(self.assumed(owner, 0)),
                 Remembered::Expr {
                     instance,
                     expr,
@@ -1047,6 +1051,40 @@ impl<'a> Unrolling<'a> {
             at += 1;
         }
         Ok(found)
+    }
+
+    /// In [`Mode::Arbitrary`]: what the system remembers before position
+    /// `k`, one term per memory; `None` if a memory belongs to an indexed
+    /// definition. Two positions with equal values remember the same: the
+    /// steps between them are a loop.
+    ///
+    /// Complete only once [`Unrolling::memories`] has found every memory: the
+    /// value of a memory can read memories of its own.
+    pub(crate) fn state_before(&mut self, k: usize) -> Result<Option<Vec<Term>>, String> {
+        if self.indexed_memory {
+            return Ok(None);
+        }
+        let mut state = Vec::new();
+        for at in 0..self.memories.len() {
+            let (name, _, remembered) = self.memories[at].clone();
+            state.push(match (k, remembered) {
+                (0, _) => Term::var(name),
+                (k, Remembered::Assumed(owner)) => Term::var(self.assumed(owner, k - 1)),
+                (
+                    k,
+                    Remembered::Expr {
+                        instance,
+                        expr,
+                        component,
+                    },
+                ) => self
+                    .term(instance, expr, k - 1)?
+                    .into_iter()
+                    .nth(component)
+                    .ok_or("a memory has no value")?,
+            });
+        }
+        Ok(Some(state))
     }
 
     /// Gives the index variables of an indexed definition these terms, for
@@ -1161,6 +1199,11 @@ impl<'a> Unrolling<'a> {
                             let before = format!("{}.assumed@before", instance.path);
                             if self.declared.insert(before.clone()) {
                                 position.declarations.push((before.clone(), Sort::Bool));
+                                self.memories.push((
+                                    before.clone(),
+                                    Sort::Bool,
+                                    Remembered::Assumed(index),
+                                ));
                             }
                             Term::var(before)
                         }
@@ -1168,11 +1211,10 @@ impl<'a> Unrolling<'a> {
                             let before = format!("{}.assumed@before", instance.path);
                             if self.declared.insert(before.clone()) {
                                 position.declarations.push((before.clone(), Sort::Bool));
-                                let next = Term::var(self.assumed(index, 0));
                                 self.memories.push((
                                     before.clone(),
                                     Sort::Bool,
-                                    Remembered::Term(next),
+                                    Remembered::Assumed(index),
                                 ));
                             }
                             Term::or(vec![Term::var(FIRST), Term::var(before)])
@@ -1669,7 +1711,9 @@ impl<'a> Unrolling<'a> {
                 .fold(sort, |sort, _| Sort::Array(Box::new(sort)));
             if self.declared.insert(name.clone()) {
                 self.pending.push((name.clone(), sort.clone()));
-                if self.mode == Mode::Step {
+                if !used.is_empty() {
+                    self.indexed_memory = true;
+                } else if self.mode != Mode::Initial {
                     let remembered = Remembered::Expr {
                         instance,
                         expr: operand,

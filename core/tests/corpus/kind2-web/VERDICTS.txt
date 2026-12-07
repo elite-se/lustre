@@ -64,7 +64,7 @@ CruiseController
   valid      assumption at CruiseController.lus:62:3 in CruiseControllerSystem_Impl/SetSpeed@6095 (0-inductive)
   valid      assumption at CruiseController.lus:63:3 in CruiseControllerSystem_Impl/SetSpeed@6095 (0-inductive)
   valid      assumption at CruiseController.lus:77:3 in CruiseControllerSystem_Impl/ControlSpeed@6197 (0-inductive)
-  valid      guarantee "1. Cruise Controller System is enabled only if desired speed is within Cruise Controller minimum and maximun speed" at CruiseController.lus:99:3 (by an inductive invariant)
+  valid      guarantee "1. Cruise Controller System is enabled only if desired speed is within Cruise Controller minimum and maximun speed" at CruiseController.lus:99:3 (4-inductive)
   valid      guarantee "2. Cruise Controller System is disabled initially" at CruiseController.lus:100:3 (0-inductive)
   valid      guarantee "3. When Cruise Controller System is disabled, the desired speed does not get changed" at CruiseController.lus:101:3 (1-inductive)
   valid      guarantee "4. When Cruise Controller System is enabled and speed increase request does not exceed the maximum cruise controller speed, the desired speed is then increased accordingly" at CruiseController.lus:102:3 (1-inductive)
@@ -101,7 +101,7 @@ ElevatorSpec
   valid      guarantee "R4b" of contract `ControlSpec` at ElevatorSpec.lus:204:3 (1-inductive)
   valid      guarantee "R5" of contract `ControlSpec` at ElevatorSpec.lus:207:3 (0-inductive)
   valid      guarantee "R6" of contract `ControlSpec` at ElevatorSpec.lus:210:3 (1-inductive)
-  valid      guarantee "R7a" of contract `ControlSpec` at ElevatorSpec.lus:214:3 (by an inductive invariant)
+  valid      guarantee "R7a" of contract `ControlSpec` at ElevatorSpec.lus:214:3 (4-inductive)
   valid      guarantee "R7b" of contract `ControlSpec` at ElevatorSpec.lus:215:3 (by an inductive invariant)
   reachable  mode `blocked` of contract `ControlSpec` at ElevatorSpec.lus:122:3 (contract alone): active in step 0 of a run
   reachable  mode `dispatching1` of contract `ControlSpec` at ElevatorSpec.lus:128:3 (contract alone): active in step 2 of a run

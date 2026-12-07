@@ -1,0 +1,8 @@
+-- s stays 0 in every run. From s = 1, which no run reaches, s can stay 1 for
+-- any number of steps before it goes to 2 and then 3, so "never 3" is not
+-- k-inductive for any k. Those runs go round a loop; without loops, it is.
+node stuck(go: bool) returns (s: int);
+let
+  s = 0 -> if pre s = 0 then 0 else if pre s = 1 then (if go then 2 else 1) else 3;
+  check "never 3" s <> 3;
+tel

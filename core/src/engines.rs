@@ -265,11 +265,30 @@ impl<'a, H: SolverSession> Shared<'a, H> {
         };
         // What this engine proved inductive, valid or waiting for the base case.
         let mut claimed: Vec<usize> = Vec::new();
+        let mut compression = Compression {
+            enabled: self.options.path_compression,
+            ..Compression::default()
+        };
         let max_depth = self.options.max_depth;
         let mut seen = 0;
         for k in 0..=max_depth {
             self.turn(Turn::Step(k)).await;
             add_position(&mut step, run.position(k)?).await?;
+            if k == 0 && compression.enabled {
+                // Every memory, before the first state is compared: the
+                // properties' own, and the ones that memories read.
+                for index in 0..system.properties.len() {
+                    run.property(index, 0)?;
+                }
+                run.memories(0)?;
+            }
+            if compression.enabled {
+                match run.state_before(k)? {
+                    Some(state) => compression.states.push(state),
+                    None => compression.enabled = false,
+                }
+            }
+            declare_pending(&mut step, &mut run).await?;
             for &index in &assumed.properties {
                 let holds = run.property(index, k)?;
                 declare_pending(&mut step, &mut run).await?;
@@ -279,8 +298,15 @@ impl<'a, H: SolverSession> Shared<'a, H> {
                 step.assert(&invariant.at(k)).await?;
             }
             seen = self.board.borrow().news;
-            self.step_checks(&mut step, &mut run, &mut assumed, &mut claimed, k)
-                .await?;
+            self.step_checks(
+                &mut step,
+                &mut run,
+                &mut assumed,
+                &mut claimed,
+                &mut compression,
+                k,
+            )
+            .await?;
             self.end_turn();
         }
         // In parallel, the induction can get to its last k before the other
@@ -294,8 +320,15 @@ impl<'a, H: SolverSession> Shared<'a, H> {
                     break;
                 }
                 seen = news;
-                self.step_checks(&mut step, &mut run, &mut assumed, &mut claimed, max_depth)
-                    .await?;
+                self.step_checks(
+                    &mut step,
+                    &mut run,
+                    &mut assumed,
+                    &mut claimed,
+                    &mut compression,
+                    max_depth,
+                )
+                .await?;
             }
         }
         Ok(())
@@ -309,6 +342,7 @@ impl<'a, H: SolverSession> Shared<'a, H> {
         run: &mut Unrolling<'_>,
         assumed: &mut Assumed,
         claimed: &mut Vec<usize>,
+        compression: &mut Compression,
         k: usize,
     ) -> Result<(), ProveError> {
         for index in self.open_properties() {
@@ -328,13 +362,26 @@ impl<'a, H: SolverSession> Shared<'a, H> {
                 "inductive step, k = {k}, {}: unsat means the property is {k}-inductive",
                 describe(self.system, index)
             ));
-            step.push().await?;
-            for term in &earlier {
-                step.assert(term).await?;
-            }
-            step.assert(&holds.negated()).await?;
-            let result = step.check().await?;
-            step.pop().await?;
+            let result = loop {
+                step.push().await?;
+                for term in &earlier {
+                    step.assert(term).await?;
+                }
+                step.assert(&holds.clone().negated()).await?;
+                let result = step.check().await?;
+                let loops = match result {
+                    Satisfiability::Sat => compression.loops(step, k).await?,
+                    _ => Vec::new(),
+                };
+                step.pop().await?;
+                if loops.is_empty() {
+                    break result;
+                }
+                // The run goes round a loop: a shorter one does without it.
+                for distinct in loops {
+                    step.assert(&distinct).await?;
+                }
+            };
             if result == Satisfiability::Unsat {
                 claimed.push(index);
                 self.update(|board| {
@@ -519,6 +566,54 @@ impl<'a, H: SolverSession> Shared<'a, H> {
         (0..board.verdicts.len())
             .filter(|index| board.verdicts[*index].is_none())
             .collect()
+    }
+}
+
+/// Path compression, as in Kind 2 (`--ind_compress`): a counterexample to
+/// induction that goes round a loop, two positions that remember the same,
+/// can do without the loop. A run that makes a property false for the first
+/// time does so on a shortest path, without loops; so the induction may
+/// assume that the positions it looks at remember different things.
+/// Assumed only where a counterexample shows a loop, as Kind 2 does.
+#[derive(Default)]
+struct Compression {
+    enabled: bool,
+    /// What the system remembers before each position.
+    states: Vec<Vec<Term>>,
+    /// The pairs of positions already assumed to differ.
+    distinct: Vec<(usize, usize)>,
+}
+
+impl Compression {
+    /// For the solver's last model: that the positions up to k that remember
+    /// the same differ, one term per pair not assumed yet.
+    async fn loops<S: SolverSession>(
+        &mut self,
+        step: &mut Solver<S>,
+        k: usize,
+    ) -> Result<Vec<Term>, ProveError> {
+        if !self.enabled || k == 0 {
+            return Ok(Vec::new());
+        }
+        let terms: Vec<Term> = self.states[..=k].concat();
+        let width = self.states[0].len();
+        let values = step.evaluate(&terms).await?;
+        let state = |at: usize| &values[at * width..(at + 1) * width];
+        let mut found = Vec::new();
+        for later in 1..=k {
+            for earlier in 0..later {
+                if state(earlier) == state(later) && !self.distinct.contains(&(earlier, later)) {
+                    self.distinct.push((earlier, later));
+                    let differ = self.states[earlier]
+                        .iter()
+                        .zip(&self.states[later])
+                        .map(|(a, b)| a.clone().eq(b.clone()).negated())
+                        .collect();
+                    found.push(Term::or(differ));
+                }
+            }
+        }
+        Ok(found)
     }
 }
 

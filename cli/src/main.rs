@@ -110,6 +110,11 @@ enum Command {
         #[arg(long)]
         sequential: bool,
 
+        /// Do not let the induction assume that the steps it looks at
+        /// remember different things (Kind 2's path compression)
+        #[arg(long)]
+        no_path_compression: bool,
+
         /// The Lustre dialect the file is written in
         #[arg(long, default_value = Dialect::Kind2.name(), value_parser = parse_dialect)]
         dialect: Dialect,
@@ -197,6 +202,7 @@ fn main() -> ExitCode {
             invariant_timeout,
             no_invariant_templates,
             sequential,
+            no_path_compression,
             dialect,
             features,
         } => match options(dialect, features) {
@@ -206,6 +212,7 @@ fn main() -> ExitCode {
                     invariant_timeout_ms: (invariant_timeout > 0).then_some(invariant_timeout),
                     invariant_templates: !no_invariant_templates,
                     parallel: !sequential,
+                    path_compression: !no_path_compression,
                 };
                 prove(&file, &options, node, &solver, &prove_options)
             }

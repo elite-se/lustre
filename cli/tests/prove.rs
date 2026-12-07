@@ -99,6 +99,31 @@ fn invariants_from_templates_help_the_induction() {
 }
 
 #[test]
+fn path_compression_cuts_the_loops_out_of_induction() {
+    let only_induction = [
+        "prove",
+        "stuck.lus",
+        "--sequential",
+        "--invariant-timeout",
+        "0",
+        "--no-invariant-templates",
+        "--max-depth",
+        "10",
+    ];
+    let output = lustre(&only_induction);
+    assert_eq!(
+        text(&output.stdout),
+        "valid      \"never 3\" at stuck.lus:7:3 (3-inductive)\n"
+    );
+    let output = lustre(&[&only_induction[..], &["--no-path-compression"]].concat());
+    assert!(
+        text(&output.stdout).starts_with("unknown    \"never 3\""),
+        "{}",
+        text(&output.stdout)
+    );
+}
+
+#[test]
 fn prove_shows_a_counterexample_that_the_interpreter_confirms() {
     // `count.lus` claims n < 2 for a counter that goes up with every tick.
     let output = lustre(&["prove", "count.lus"]);
