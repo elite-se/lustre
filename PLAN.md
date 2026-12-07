@@ -1,6 +1,7 @@
 # Lustre toolchain: plan
 
-Status: M0 to M5 done; M6 (contracts) in review. Last updated 2026-12-04.
+Status: M0 to M7 done; M8 (the rest of Kind 2's language, clocks first) is next.
+Last updated 2026-12-07.
 
 ## 1. Goal
 
@@ -150,14 +151,13 @@ Extensions over the core, in the order they are planned:
 
 | Extension | Milestone |
 |---|---|
-| Properties: `check e;`, `--%PROPERTY e;`, `--%MAIN;` | M3 ✓ | Transition system, SMT layer, `SolverSession`, BMC and k-induction, subprocess backend, property syntax. CLI `prove`. | Verdicts match Kind 2 on the core corpus; all counterexamples replay. Done 2026-12-04; see section 7.6. |
-| Machine integers `int8` `int16` `int32` `int64` `uint8` `uint16` `uint32` `uint64`, with explicit conversions | M5 | Machine integers, enums, records, arrays, subranges. Carried over: `include`. | Verdicts match Kind 2 on programs using them. |
-| Enums, records, arrays (no slices or concatenation, as in Kind 2) | M5 |
-| Subrange types | M5 |
+| Properties: `check e;`, `--%PROPERTY e;`, `--%MAIN;` | M3 ✓ |
+| Machine integers `int8` `int16` `int32` `int64` `uint8` `uint16` `uint32` `uint64`, with explicit conversions | M5 ✓ |
+| Enums, records, arrays (no slices or concatenation, as in Kind 2) | M5 ✓ |
+| Subrange types | M5 ✓ |
 | Contracts: `assume`, `guarantee`, `mode`, contract nodes, imported nodes | M6 ✓ |
-
-Undecided, to revisit after M6: `merge` / `activate` / `restart`, refinement types,
-`any`, quantifiers, `frame` and `if` blocks, polymorphic nodes.
+| Clocks: `when`, `current`, `merge`, `activate`, `restart` | M8 |
+| Refinement types, `any`, quantifiers, `frame` and `if` blocks, polymorphic nodes, as far as Kind 2 3.0.0 has them | M8 |
 
 ### 4.4 Numbers
 
@@ -319,11 +319,12 @@ Worker.
 | M0 ✓ | moon workspace, five empty packages, CI. ANTLR spike: a core grammar, a dialect grammar that imports it, generated to Rust. | A test parses a 20-line node through the `parser` API. Done 2026-12-04; see section 7.1. |
 | M1 ✓ | Full V4 core grammar, AST, `kind2` dialect with its feature flags. Diagnostic types, text renderer, an error strategy for the parser, targeted syntax errors. | Core corpus parses and is valid Kind 2; a switched-off feature is reported by name; a file with several syntax errors reports all of them. Done 2026-12-04; see section 7.2. |
 | M2 ✓ | Typechecker and interpreter. CLI `check` and `sim`. | Corpus traces match expected outputs. Done 2026-12-04; see section 7.4. |
-| M3 | Normalization, transition system, SMT layer, `SolverSession`, BMC and k-induction, subprocess backend, property syntax. CLI `prove`. | Verdicts match Kind 2 on the core corpus; all counterexamples replay. |
+| M3 ✓ | Normalization, transition system, SMT layer, `SolverSession`, BMC and k-induction, subprocess backend, property syntax. CLI `prove`. | Verdicts match Kind 2 on the core corpus; all counterexamples replay. Done 2026-12-04; see section 7.6. |
 | M4 ✓ | WASM build and web app with in-browser solving. | A property is proved and a counterexample is shown, with no server. Done 2026-12-04; see section 7.7. |
-| M5 | Machine integers, enums, records, arrays, subranges. | Verdicts match Kind 2 on programs using them. |
-| M6 | Contracts and compositional verification. | Verdicts match Kind 2 on contract examples. |
-| M7 | IC3, invariant generation, path compression for k-induction, more solvers, parallel engines, LSP. | Every property of the web examples that Kind 2 decides is decided (done, see section 7.15); the rest to be scoped. |
+| M5 ✓ | Machine integers, enums, records, arrays, subranges. | Verdicts match Kind 2 on programs using them. Done; see sections 7.8 to 7.13. |
+| M6 ✓ | Contracts and compositional verification. | Verdicts match Kind 2 on contract examples. Done; see section 7.14. |
+| M7 ✓ | IC3, invariant generation, path compression for k-induction, parallel engines. More solvers and an LSP were first in scope too; the goal needs neither, and they are dropped. | Every property of the web examples that Kind 2 decides is decided. Done 2026-12-07; see sections 7.15 to 7.17. |
+| M8 | The rest of Kind 2's language (section 4.3): clocks (`when`, `current`, `merge`, `activate`, `restart`) first, then refinement types, `any`, quantifiers, `frame` and `if` blocks, polymorphic nodes. With them, what earlier milestones left: `include`, hexadecimal integers, the warning for an unguarded `pre`. | Each feature is probed in Kind 2 3.0.0 first, and accepted, rejected and proved as Kind 2 does. |
 
 ### 7.1 M0 results
 
@@ -463,9 +464,10 @@ functions, local constants, optional semicolons, comments, annotations, includes
 They agree except for the following, where we are stricter or not there yet:
 
 - `returns ()`, a node without outputs, is accepted by Kind 2 and rejected by us.
-- Hexadecimal integers such as `0x1F` are accepted by Kind 2 and rejected by us.
+  Accepted since M5.
+- Hexadecimal integers such as `0x1F` are accepted by Kind 2 and rejected by us. M8.
 - Kind 2 rejects `pre` and `->` inside a `function`. We do not check that yet; it
-  belongs to the typechecker in M2.
+  belongs to the typechecker in M2. Done (E0210).
 
 ### 7.4 M2 results
 
@@ -538,9 +540,9 @@ New diagnostic codes, each with an explanation and a snapshot:
 **Not done, and why.**
 
 - `include` is reported as unsupported (`E0212`). Reading other files needs spans
-  that name their file, which touches every diagnostic. Moved to M3.
-- JSON output of diagnostics. Moved to M3.
-- No warning yet for a `pre` that is read in the first step without `->`.
+  that name their file, which touches every diagnostic. Moved to M3, now M8.
+- JSON output of diagnostics. Moved to M3, and done there.
+- No warning yet for a `pre` that is read in the first step without `->`. M8.
 - An input of an abstract type cannot be simulated, because no value of it can be
   written.
 
@@ -753,7 +755,7 @@ and outputs. The run that refutes `n < limit` now shows `n` climbing to the limi
 - Only Chrome was tried. Firefox and Safari support the isolation headers, but were
   not run.
 
-### 7.8 M5 results so far: enumerations
+### 7.8 M5 results: enumerations
 
 **Enumerations work end to end:** syntax, typechecker, interpreter, prover, reports
 and the web app. Each rule was probed in Kind 2 3.0.0 first
@@ -839,7 +841,7 @@ their field. The browser remembers the open tabs, the panel sizes, the sidebar a
 graph's shape. The graph sits in a pane that fills the dialog, starts fitted, and zooms
 (wheel, pinch, buttons) and pans (drag); double-click or the fit button fits it again.
 
-### 7.10 M5 results so far: machine integers
+### 7.10 M5 results: machine integers
 
 **`int8` to `int64` and `uint8` to `uint64` work end to end**, probed in Kind 2 3.0.0
 first (about 60 probes, kept with the scratch files):
@@ -869,7 +871,7 @@ first (about 60 probes, kept with the scratch files):
 - **Views**: guards and formulas read as the program writes them: `step > (int8 0)`,
   `(uint8 b) = (uint8 128)`, `wide + (uint16 byte)`.
 
-### 7.11 M5 results so far: arrays
+### 7.11 M5 results: arrays
 
 **Arrays work end to end**, probed in Kind 2 3.0.0 first (about 50 probes):
 
@@ -897,7 +899,7 @@ first (about 60 probes, kept with the scratch files):
   keeps `w[0]`, and an element out of range keeps nothing. An array whose size depends
   on an input cannot be drawn.
 
-### 7.12 M5 results so far: records
+### 7.12 M5 results: records
 
 **Records work end to end**, probed in Kind 2 3.0.0 first (about 40 probes):
 
@@ -1033,7 +1035,7 @@ What a contract item does depends on its node, as in Kind 2 with its default opt
   `spec``, `mode `running``), with the verdicts `reachable` and `unreachable`; the
   simulation lists guarantees and `ensure`s.
 
-### 7.15 M7 results so far: invariants
+### 7.15 M7 results: invariants
 
 **All thirteen properties are decided**: the web examples have no unknown verdict
 left, and every verdict agrees with Kind 2. The thirteen are T2, T3 and the
@@ -1075,7 +1077,7 @@ The CLI switches each off: `--invariant-timeout 0` the engine,
 `invariant`; the SMT-LIB transcript of the web app has them as sections of their
 own. In the browser, Z3 compiled to WebAssembly runs both.
 
-### 7.16 M7 results so far: engines in parallel
+### 7.16 M7 results: engines in parallel
 
 **The engines run at once** (`core/src/engines.rs`): the base case, the
 induction, the templates and the invariant engine, each on sessions of its
@@ -1121,7 +1123,7 @@ Kind 2 runs the same kinds of engine as parallel processes. As there, which
 engine proves a property first, and at which k, depends on timing; the verdict
 does not.
 
-### 7.17 M7 results so far: path compression
+### 7.17 M7 results: path compression
 
 **k-induction compresses paths, as Kind 2 does by default** (`--ind_compress`,
 `--ind_compress_equal`). A run that makes a property false for the first time does
@@ -1145,7 +1147,8 @@ k-induction is complete for it.
   any depth, is 9-inductive with it (Kind 2: k = 12). `cli/tests/data/stuck.lus`
   is the smallest such case. The CLI switches it off with `--no-path-compression`.
 
-Still open in M7: more solvers, the LSP.
+More solvers and an LSP were in M7's first scope. The goal needs neither, and they
+are dropped; the solver session takes any SMT-LIB solver should one be wanted.
 
 ## 8. Risks
 
@@ -1180,8 +1183,9 @@ Still open in M7: more solvers, the LSP.
 3. Should `prove` offer a Luke-style option that treats every boolean output of the
    main node as a property?
 4. Project and binary name. `lustre` is a placeholder.
-5. Should the `kind2` dialect accept the forms where it is stricter than Kind 2
-   today (section 7.3): nodes without outputs, hexadecimal integers?
+5. ~~Should the `kind2` dialect accept the forms where it is stricter than Kind 2
+   today (section 7.3)?~~ Yes, by the compatibility rule: nodes without outputs
+   since M5, hexadecimal integers in M8.
 6. Under which terms may the web interface's examples be redistributed? They carry
    no licence notice. This matters before the repository is published.
 7. `const` is accepted on outputs and local variables too, and ignored there. Find
