@@ -30,6 +30,10 @@ pub enum Feature {
     /// A bound of a subrange in a function may use `pre`, `->` or `fby`, as
     /// Kind 2 accepts. Off: an error, as everywhere else in a function.
     StateInFunctionBounds,
+    /// The subrange of an output of the node analysed is not checked where
+    /// Kind 2's interval analysis narrows it: Kind 2 makes it a candidate
+    /// invariant and reports nothing. Off: every subrange is checked.
+    SubrangeCandidates,
 }
 
 impl Feature {
@@ -38,6 +42,7 @@ impl Feature {
         Feature::Slicing,
         Feature::DuplicateFields,
         Feature::StateInFunctionBounds,
+        Feature::SubrangeCandidates,
     ];
 
     /// The name used on the command line and in messages.
@@ -47,6 +52,7 @@ impl Feature {
             Feature::Slicing => "slicing",
             Feature::DuplicateFields => "duplicate-fields",
             Feature::StateInFunctionBounds => "state-in-function-bounds",
+            Feature::SubrangeCandidates => "subrange-candidates",
         }
     }
 
@@ -65,6 +71,9 @@ impl Feature {
             Feature::StateInFunctionBounds => {
                 "A bound of a subrange in a function may use `pre`, `->` or `fby`, as Kind 2 accepts. Off: an error, as anywhere else in a function."
             }
+            Feature::SubrangeCandidates => {
+                "As Kind 2 does, leave unchecked the subrange of an output of the node analysed where Kind 2's interval analysis of its equation narrows it: Kind 2 makes such a check a mere candidate and reports nothing, even when it fails, as for `y = 5` with `y: subrange [0, 3] of int`. Off: every subrange is checked."
+            }
         }
     }
 
@@ -80,6 +89,7 @@ pub struct Features {
     slicing: bool,
     duplicate_fields: bool,
     state_in_function_bounds: bool,
+    subrange_candidates: bool,
 }
 
 impl Default for Features {
@@ -90,6 +100,7 @@ impl Default for Features {
             slicing: true,
             duplicate_fields: true,
             state_in_function_bounds: true,
+            subrange_candidates: true,
         }
     }
 }
@@ -101,6 +112,7 @@ impl Features {
             Feature::Slicing => self.slicing,
             Feature::DuplicateFields => self.duplicate_fields,
             Feature::StateInFunctionBounds => self.state_in_function_bounds,
+            Feature::SubrangeCandidates => self.subrange_candidates,
         }
     }
 
@@ -110,6 +122,7 @@ impl Features {
             Feature::Slicing => self.slicing = enabled,
             Feature::DuplicateFields => self.duplicate_fields = enabled,
             Feature::StateInFunctionBounds => self.state_in_function_bounds = enabled,
+            Feature::SubrangeCandidates => self.subrange_candidates = enabled,
         }
     }
 }

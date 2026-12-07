@@ -10,6 +10,7 @@ pub mod contract;
 mod encode;
 pub mod graph;
 mod interp;
+mod intervals;
 pub mod kind2;
 pub mod machine;
 pub mod prove;

@@ -1,0 +1,12 @@
+-- Kind 2's interval analysis narrows `y` to [5, 3] and `p.a` to [1, 1]: it
+-- leaves their subranges unchecked. `p.b` and the local `_z` are checked.
+type pair = struct { a: subrange [0, 3] of int; b: subrange [0, 3] of int };
+
+node n(x: int) returns (y: subrange [0, 3] of int; p: pair);
+var
+  _z: subrange [0, 3] of int;
+let
+  y = 5;
+  p = pair { a = 1; b = x };
+  _z = 7;
+tel

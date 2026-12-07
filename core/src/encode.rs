@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 
 use lustre_parser::ast::{self, BinaryOp, ExprKind, UnaryOp};
 
+use crate::kind2::Feature;
 use crate::prove::Kind;
 use crate::smt::{Sort, Term, field_symbol, record_symbol, variant_symbol};
 use crate::types::{Enum, MachineType, Size, Type};
@@ -109,7 +110,7 @@ enum Check<'a> {
     /// A property written in the program, or an assumption or a guarantee.
     Expr(&'a ast::Expr),
     /// A variable of a subrange type stays in its range.
-    Range { variable: &'a str, ty: &'a Type },
+    Range { variable: &'a str, ty: Type },
     /// While the mode is active, the `ensure` holds.
     Ensure {
         mode: &'a ast::Mode,
@@ -224,7 +225,7 @@ impl<'a> System<'a> {
             };
             for decl in decls {
                 let name = decl.name.name.as_str();
-                let Some(ty) = analysis
+                let Some(declared) = analysis
                     .symbols
                     .variables
                     .get(&node.name.name)
@@ -233,13 +234,30 @@ impl<'a> System<'a> {
                 else {
                     continue;
                 };
+                // As in Kind 2, an output of the root is not checked where
+                // its interval analysis narrows the range.
+                let is_output = node.outputs.iter().any(|output| output.name.name == name);
+                let ty = if instance == 0
+                    && is_output
+                    && analysis.options.kind2(Feature::SubrangeCandidates)
+                {
+                    match crate::intervals::checked_output(analysis, node, name, declared) {
+                        Some(ty) => ty,
+                        None => continue,
+                    }
+                } else {
+                    declared.clone()
+                };
                 properties.push(Property {
                     span: decl.name.span,
                     name: Some(format!("{name} in {}", ty.range_text())),
                     kind: Kind::Subrange,
                     instance,
                     owner: instance,
-                    check: Check::Range { variable: name, ty },
+                    check: Check::Range {
+                        variable: name,
+                        ty: ty.clone(),
+                    },
                 });
             }
         }
@@ -1416,7 +1434,7 @@ impl<'a> Unrolling<'a> {
                 }
                 Ok(Term::or(active))
             }
-            &Check::Range { variable, ty } => {
+            Check::Range { variable, ty } => {
                 let path = &self.system.instances[instance].path;
                 let value = Term::var(format!("{path}.{variable}@{k}"));
                 Ok(self

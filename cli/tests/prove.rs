@@ -169,3 +169,35 @@ fn prove_slices_like_kind2_unless_told_not_to() {
         "{whole}"
     );
 }
+
+/// As in Kind 2, the subrange of an output of the node analysed is left
+/// unchecked where Kind 2's interval analysis narrows it: `y = 5` and `p.a`
+/// (feature `subrange-candidates`, on by default). A local variable and an
+/// unnarrowed field are checked.
+#[test]
+fn prove_leaves_narrowed_output_subranges_unchecked_like_kind2() {
+    let kind2 = text(&lustre(&["prove", "candidates.lus"]).stdout);
+    assert!(!kind2.contains("\"y in [0, 3]\""), "{kind2}");
+    assert!(
+        kind2.contains("falsified  \"p in the subranges of `pair`\" at candidates.lus:5:52"),
+        "{kind2}"
+    );
+    assert!(
+        kind2.contains("falsified  \"_z in [0, 3]\" at candidates.lus:7:3"),
+        "{kind2}"
+    );
+
+    let all = text(
+        &lustre(&[
+            "prove",
+            "candidates.lus",
+            "--feature",
+            "subrange-candidates=off",
+        ])
+        .stdout,
+    );
+    assert!(
+        all.contains("falsified  \"y in [0, 3]\" at candidates.lus:5:25"),
+        "{all}"
+    );
+}

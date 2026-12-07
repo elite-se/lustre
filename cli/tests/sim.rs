@@ -147,3 +147,18 @@ fn sim_checks_the_contract_of_the_node_it_runs() {
         text(&output.stderr)
     );
 }
+
+/// The simulator checks the subranges that the prover checks: not `y`, nor
+/// `p.a`, which Kind 2's interval analysis narrows; `p.b` from step 1.
+#[test]
+fn sim_leaves_narrowed_output_subranges_unchecked_like_kind2() {
+    let output = lustre(&["sim", "candidates.lus", "--input", "candidates.csv"]);
+    let stderr = text(&output.stderr);
+    assert!(!stderr.contains("\"y in"), "{stderr}");
+    assert!(
+        stderr.contains(
+            "error: \"p in the subranges of `pair`\" at candidates.lus:5:52 is false in step 1"
+        ),
+        "{stderr}"
+    );
+}

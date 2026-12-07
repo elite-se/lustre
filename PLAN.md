@@ -100,6 +100,7 @@ Flags of the `kind2` dialect:
 | `slicing` | on | Every call is checked: its properties, and its assertions assumed. | Kind 2 leaves out a call that nothing checked reads (`--slice_nodes`), with its properties and assertions; checking every call finds more. |
 | `duplicate-fields` | on | Error `E0203` on a field declared twice. | Kind 2 accepts the type; one declaration can never be read. On: warning `W0204`. |
 | `state-in-function-bounds` | on | Error `E0210` on `pre`, `->` or `fby` in a subrange bound of a function. | Kind 2 accepts it, though a function has no state elsewhere. |
+| `subrange-candidates` | on | Every subrange of an output is checked. | Kind 2 leaves the subrange of an output of the node analysed unchecked where its interval analysis narrows it, and so misses violations such as `y = 5` for `y: subrange [0, 3] of int`. |
 
 **Every flag defaults to what Kind 2 3.0.0 does with its default options.**
 
@@ -1003,16 +1004,22 @@ What a contract item does depends on its node, as in Kind 2 with its default opt
   number of others. A call that is left out loses its properties and its assertions;
   a call of a node with an output in a subrange of constant bounds is always kept.
 - **Comparison**: on all the probes, every property that Kind 2 reports is reported
-  with the same verdict and at the same line, except one that needs invariants (M7)
-  and the subrange checks that Kind 2 makes candidates (below). On the web examples every
+  with the same verdict and at the same line, except one that needs invariants (M7). On the web examples every
   decided verdict agrees; ten properties that Kind 2 proves with invariant generation
   or IC3 are unknown here (M7), and proving them deeper costs minutes, so the
   verdict test now stops at depth 10. M7 is done when these ten are decided.
-- **Open: subrange checks that Kind 2 makes candidates.** Kind 2 checks the subrange of
-  an output or a local variable as a property only when its interval analysis finds
-  the declared bounds; otherwise the check is a mere candidate, and a violation goes
-  unreported: `y = 5` for `y: subrange [0, 3] of int`, `if c then 1 else 5`, `1 + 4`.
-  Matching it needs Kind 2's abstract interpretation; undecided.
+- **Subrange checks that Kind 2 makes candidates** (flag `subrange-candidates`, on
+  by default). Kind 2 3.0.0 narrows the type of every variable by an interval
+  analysis of its equation (`lustreAbstractInterpretation.ml`). Where the subrange of
+  an output of the node analysed narrows, Kind 2 makes its check a candidate
+  invariant, and the check of the declared range, which has the same name, is lost:
+  a violation such as `y = 5` for `y: subrange [0, 3] of int` is not reported. For a
+  local variable the real check survives, and a called node's checks are all real.
+  `core/src/intervals.rs` repeats the analysis as Kind 2 does it, quirks included:
+  one pass in reverse source order, `+`, `-` and `*` bound by bound (`3 - x` with `x`
+  in `[0, 2]` gives `[3, 1]`), constants inlined, calls at their declared output
+  range, per element of an array and per field of a record. On `3 - x`, Kind 2 then
+  fails internally and reports nothing, as we do.
 - **Corpus**: `limiter.lus`, a rate limiter with an imported contract and three
   modes; every verdict agrees with Kind 2, and its 40-step trace with Kind 2's
   interpreter.

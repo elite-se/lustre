@@ -33,6 +33,7 @@ use num_traits::{One, Signed, ToPrimitive, Zero};
 
 use crate::contract::{self, Contracts};
 use crate::encode::index_paths;
+use crate::kind2::Feature;
 use crate::types::{MachineType, Size, Type};
 use crate::value::{Value, parse_real, wrap};
 use crate::{Analysis, Span};
@@ -129,7 +130,7 @@ impl<'a> Simulator<'a> {
                 })
                 .collect(),
             expressions: &analysis.symbols.expressions,
-            root_types: analysis.symbols.variables.get(node),
+            root_ranges: root_ranges(analysis, root),
         };
         // A constant's value may name a value of an enumeration.
         for variant in analysis.symbols.variants.keys() {
@@ -183,8 +184,9 @@ struct Program<'a> {
     types: HashMap<&'a str, &'a ast::Type>,
     /// The type of every expression, for the order of the fields of a record.
     expressions: &'a HashMap<Span, Type>,
-    /// The declared types of the variables of the root, for their subranges.
-    root_types: Option<&'a BTreeMap<String, Type>>,
+    /// The variables of the root that have a subrange to stay in: the
+    /// declared type, and the type to check (see `in_range`).
+    root_ranges: HashMap<&'a str, (&'a Type, Type)>,
 }
 
 /// One copy of a node, with its memory: the root, or the target of one call.
@@ -224,6 +226,36 @@ struct Machine<'a> {
     /// The variables being computed, by instance, to report a cycle instead
     /// of overflowing the stack.
     computing: HashSet<(usize, &'a str)>,
+}
+
+/// The variables of `root` that have a subrange, with the type to check. As
+/// in Kind 2, an output is not checked where its interval analysis narrows
+/// its range (feature `subrange-candidates`).
+fn root_ranges<'a>(
+    analysis: &'a Analysis,
+    root: &'a ast::Node,
+) -> HashMap<&'a str, (&'a Type, Type)> {
+    let Some(types) = analysis.symbols.variables.get(&root.name.name) else {
+        return HashMap::new();
+    };
+    let candidates = analysis.options.kind2(Feature::SubrangeCandidates);
+    let mut ranges = HashMap::new();
+    for decl in root.inputs.iter().chain(&root.outputs).chain(&root.locals) {
+        let name = decl.name.name.as_str();
+        let Some(declared) = types.get(name).filter(|ty| ty.has_range()) else {
+            continue;
+        };
+        let is_output = root.outputs.iter().any(|output| output.name.name == name);
+        let checked = if is_output && candidates {
+            crate::intervals::checked_output(analysis, root, name, declared)
+        } else {
+            Some(declared.clone())
+        };
+        if let Some(ty) = checked {
+            ranges.insert(name, (declared, ty));
+        }
+    }
+    ranges
 }
 
 /// The expressions in the body of `node`, the values of its constants, the
@@ -524,15 +556,15 @@ impl<'a> Machine<'a> {
         let values = inputs.iter().chain(&outputs).chain(&locals);
         let decls = node.inputs.iter().chain(&node.outputs).chain(&node.locals);
         for (position, (decl, value)) in decls.zip(values).enumerate() {
-            let Some(ty) = self
+            let Some((ty, checked)) = self
                 .program
-                .root_types
-                .and_then(|types| types.get(&decl.name.name))
-                .filter(|ty| ty.has_range())
+                .root_ranges
+                .get(decl.name.name.as_str())
+                .cloned()
             else {
                 continue;
             };
-            let inside = self.in_range(ty, value)?;
+            let inside = self.in_range(ty, &checked, value)?;
             if position < node.inputs.len() {
                 if !inside {
                     failed_assertions.push(decl.name.span);
@@ -588,8 +620,11 @@ impl<'a> Machine<'a> {
 
     /// Whether `value`, of type `ty`, lies in the subranges of `ty`, with
     /// bounds read in the root. No value is in range: it has nothing to check.
-    fn in_range(&mut self, ty: &'a Type, value: &Value) -> Result<bool, SimError> {
+    /// Where `checked` has a plain `int` instead of a subrange of `ty`, that
+    /// subrange is not checked.
+    fn in_range(&mut self, ty: &'a Type, checked: &Type, value: &Value) -> Result<bool, SimError> {
         match (ty, value) {
+            (Type::Subrange(_), _) if *checked == Type::Int => Ok(true),
             (Type::Subrange(range), Value::Int(value)) => {
                 for (bound, below) in [(&range.low, true), (&range.high, false)] {
                     let bound = match bound {
@@ -607,16 +642,25 @@ impl<'a> Machine<'a> {
                 Ok(true)
             }
             (Type::Array(element, _), Value::Array(elements)) => {
+                let checked = match checked {
+                    Type::Array(checked, _) => checked,
+                    _ => element,
+                };
                 for element_value in elements {
-                    if !self.in_range(element, element_value)? {
+                    if !self.in_range(element, checked, element_value)? {
                         return Ok(false);
                     }
                 }
                 Ok(true)
             }
             (Type::Record(record), Value::Record(fields)) => {
-                for ((_, field_type), (_, field_value)) in record.fields.iter().zip(fields) {
-                    if !self.in_range(field_type, field_value)? {
+                let checked_fields = match checked {
+                    Type::Record(checked) => checked.fields.iter().map(|(_, ty)| ty).collect(),
+                    _ => record.fields.iter().map(|(_, ty)| ty).collect::<Vec<_>>(),
+                };
+                let parts = record.fields.iter().zip(checked_fields).zip(fields);
+                for (((_, field_type), checked), (_, field_value)) in parts {
+                    if !self.in_range(field_type, checked, field_value)? {
                         return Ok(false);
                     }
                 }
