@@ -1,0 +1,39 @@
+error[E0215]: the value is sampled on another clock than its case of `merge`
+  --> E0215-clock-mismatch.lus:11:23
+   |
+11 |   a = merge(c; x when d; 0 when not c);
+   |                       ^ the case for `true` needs `when c`
+   |
+help: sample it on the case's clock
+   |
+11 -   a = merge(c; x when d; 0 when not c);
+11 +   a = merge(c; x when c; 0 when not c);
+   |
+
+error[E0215]: the cases of `merge` on `c` are not `true`, then `false`
+  --> E0215-clock-mismatch.lus:12:7
+   |
+12 |   b = merge c (false -> 0) (true -> x);
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ one case for `true`, then one for `false`, as in Kind 2
+
+error[E0215]: `merge` has no case for `Fault`
+  --> E0215-clock-mismatch.lus:13:7
+   |
+13 |   e = merge m (Off -> 0) (On -> x when On(m));
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ every value of `mode` needs a case
+
+error[E0215]: an activated node without `initial default` must be a case of `merge`
+  --> E0215-clock-mismatch.lus:14:8
+   |
+14 |   f = (activate count every c)();
+   |        ^^^^^^^^^^^^^^^^^^^^^^ its outputs have no value before its first step
+   |
+   = help: add `initial default` with a value for each output, as in Kind 2
+
+error[E0215]: `when` can only be the whole of a case of `merge`
+  --> E0215-clock-mismatch.lus:15:8
+   |
+15 |   g = (x when c) + 1;
+   |        ^^^^^^^^ part of a larger expression here
+   |
+   = help: as in Kind 2, sample a value only where `merge` picks it

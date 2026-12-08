@@ -70,6 +70,13 @@ struct Instance<'a> {
     /// Whether the body counts: not for an imported node, nor for the root
     /// when its contract is analysed alone.
     body: bool,
+    /// The instance that calls this one, or whose contract this is.
+    caller: Option<usize>,
+    /// How the call of this instance is clocked: `activate`, `restart`.
+    clock: Option<&'a ast::CallClock>,
+    /// Whether this instance or one that calls it is clocked: then it may
+    /// skip steps, or start again, and its `pre` and `->` say so.
+    clocked: bool,
 }
 
 impl Instance<'_> {
@@ -201,6 +208,14 @@ impl<'a> System<'a> {
             sliced: Vec::new(),
         };
         system.instantiate(&nodes, root, root.name.name.clone(), None);
+        // A caller comes before what it calls.
+        for index in 0..system.instances.len() {
+            let instance = &system.instances[index];
+            let inherited = instance
+                .caller
+                .is_some_and(|caller| system.instances[caller].clocked);
+            system.instances[index].clocked = instance.clock.is_some() || inherited;
+        }
         system.sliced = vec![false; system.instances.len()];
         if analysis.options.kind2(crate::kind2::Feature::Slicing) && !contract_alone {
             system.slice();
@@ -575,6 +590,11 @@ impl<'a> System<'a> {
         self.analysis
     }
 
+    /// Whether some instance is clocked: activated or restarted.
+    pub(crate) fn has_clocks(&self) -> bool {
+        self.instances.iter().any(|instance| instance.clocked)
+    }
+
     pub(crate) fn root_has_modes(&self) -> bool {
         self.instances.iter().any(|instance| {
             instance.owner == 0
@@ -606,13 +626,26 @@ impl<'a> System<'a> {
             imports: Vec::new(),
             owner: owner.unwrap_or(index),
             body,
+            caller: None,
+            clock: None,
+            clocked: false,
         });
         let contracts = &self.analysis.contracts;
 
         let mut calls = Vec::new();
         let mut collect = |expr: &'a ast::Expr| {
-            if let ExprKind::Call { callee, args } = &expr.kind {
-                calls.push((expr.span, callee.name.as_str(), args.as_slice()));
+            if let ExprKind::Call {
+                callee,
+                args,
+                clock,
+            } = &expr.kind
+            {
+                calls.push((
+                    expr.span,
+                    callee.name.as_str(),
+                    args.as_slice(),
+                    clock.as_deref(),
+                ));
             }
         };
         if body {
@@ -631,7 +664,7 @@ impl<'a> System<'a> {
         if let Some(contract) = node.contract.as_ref().filter(|_| is_contract) {
             contract.for_each_expr(&mut collect);
         }
-        for (span, callee, args) in calls {
+        for (span, callee, args, clock) in calls {
             if let Some(target) = nodes.get(callee) {
                 let child = self.instantiate(
                     nodes,
@@ -639,6 +672,8 @@ impl<'a> System<'a> {
                     format!("{path}/{callee}@{}", span.start),
                     None,
                 );
+                self.instances[child].caller = Some(index);
+                self.instances[child].clock = clock;
                 self.instances[index].calls.push((span, args, child));
             }
         }
@@ -646,6 +681,7 @@ impl<'a> System<'a> {
         // The node's own contract, given the node's inputs and outputs.
         if !is_contract && let Some((contract, arguments)) = contracts.of_node(&node.name.name) {
             let child = self.instantiate(nodes, contract, format!("{path}/contract"), Some(index));
+            self.instances[child].caller = Some(index);
             self.instances[index].contracts.push((arguments, child));
         }
         // The contracts that a contract imports.
@@ -662,6 +698,7 @@ impl<'a> System<'a> {
                     format!("{path}/{name}@{}", import.span.start),
                     Some(owner),
                 );
+                self.instances[child].caller = Some(index);
                 self.instances[index]
                     .contracts
                     .push((&import.arguments, child));
@@ -848,6 +885,32 @@ impl<'a> System<'a> {
     }
 }
 
+/// `a and b`, simplified where one side is a constant.
+fn both(a: Term, b: Term) -> Term {
+    match (a, b) {
+        (Term::Bool(true), other) | (other, Term::Bool(true)) => other,
+        (Term::Bool(false), _) | (_, Term::Bool(false)) => Term::Bool(false),
+        (a, b) => Term::and(vec![a, b]),
+    }
+}
+
+/// `a or b`, simplified where one side is a constant.
+fn either(a: Term, b: Term) -> Term {
+    match (a, b) {
+        (Term::Bool(false), other) | (other, Term::Bool(false)) => other,
+        (Term::Bool(true), _) | (_, Term::Bool(true)) => Term::Bool(true),
+        (a, b) => Term::or(vec![a, b]),
+    }
+}
+
+/// `a => b`, simplified where `a` is true.
+fn implies(a: Term, b: Term) -> Term {
+    match a {
+        Term::Bool(true) => b,
+        a => Term::App("=>", vec![a, b]),
+    }
+}
+
 /// In [`Mode::Step`]: `first` in the first step, `later` in the others, per
 /// component.
 fn first_or_later(first: Vec<Term>, later: Vec<Term>) -> Vec<Term> {
@@ -998,19 +1061,33 @@ pub(crate) struct Unrolling<'a> {
     /// Whether a memory belongs to an indexed definition, with a value for
     /// every element: [`Unrolling::state_before`] has no term for it.
     indexed_memory: bool,
+    /// Constraints that define the state of clocked instances, made while
+    /// terms were made, to be asserted with the next position.
+    pending_constraints: Vec<Term>,
 }
 
 /// What a memory keeps.
 #[derive(Clone)]
 enum Remembered<'a> {
-    /// A component of the value of `expr` in an instance.
+    /// A component of the value of `expr` in an instance, for the `pre` or
+    /// `fby` at `place`.
     Expr {
         instance: usize,
+        place: Span,
         expr: &'a ast::Expr,
         component: usize,
     },
     /// Whether the assumptions of the imported node in an instance have held.
     Assumed(usize),
+    /// Whether a clocked instance has taken a step since it (re)started.
+    Started(usize),
+    /// A component of the outputs that the activated call `call` in an
+    /// instance keeps between the steps of its node.
+    Held {
+        instance: usize,
+        call: &'a ast::Expr,
+        component: usize,
+    },
 }
 
 impl<'a> Unrolling<'a> {
@@ -1024,6 +1101,7 @@ impl<'a> Unrolling<'a> {
             fresh: 0,
             memories: Vec::new(),
             indexed_memory: false,
+            pending_constraints: Vec::new(),
         }
     }
 
@@ -1035,18 +1113,7 @@ impl<'a> Unrolling<'a> {
         let mut at = known;
         while at < self.memories.len() {
             let (name, sort, remembered) = self.memories[at].clone();
-            let next = match remembered {
-                Remembered::Assumed(owner) => Term::var(self.assumed(owner, 0)),
-                Remembered::Expr {
-                    instance,
-                    expr,
-                    component,
-                } => self
-                    .term(instance, expr, 0)?
-                    .into_iter()
-                    .nth(component)
-                    .ok_or("a memory has no value")?,
-            };
+            let next = self.remembered_at(remembered, 0)?;
             found.push(Memory { name, sort, next });
             at += 1;
         }
@@ -1067,24 +1134,365 @@ impl<'a> Unrolling<'a> {
         let mut state = Vec::new();
         for at in 0..self.memories.len() {
             let (name, _, remembered) = self.memories[at].clone();
-            state.push(match (k, remembered) {
-                (0, _) => Term::var(name),
-                (k, Remembered::Assumed(owner)) => Term::var(self.assumed(owner, k - 1)),
-                (
-                    k,
-                    Remembered::Expr {
-                        instance,
-                        expr,
-                        component,
-                    },
-                ) => self
-                    .term(instance, expr, k - 1)?
-                    .into_iter()
-                    .nth(component)
-                    .ok_or("a memory has no value")?,
+            state.push(match k {
+                0 => Term::var(name),
+                k => self.remembered_at(remembered, k - 1)?,
             });
         }
         Ok(Some(state))
+    }
+
+    /// What a memory keeps after position `j`.
+    fn remembered_at(&mut self, remembered: Remembered<'a>, j: usize) -> Result<Term, String> {
+        match remembered {
+            Remembered::Assumed(owner) => Ok(Term::var(self.assumed(owner, j))),
+            Remembered::Started(instance) => self.started(instance, j),
+            Remembered::Held {
+                instance,
+                call,
+                component,
+            } => self
+                .held(instance, call, j)?
+                .into_iter()
+                .nth(component)
+                .ok_or_else(|| "a call keeps no value".to_owned()),
+            Remembered::Expr {
+                instance,
+                place,
+                expr,
+                component,
+            } => {
+                let values = if self.system.instances[instance].clocked {
+                    self.latch(instance, place, expr, j)?
+                } else {
+                    self.term(instance, expr, j)?
+                };
+                values
+                    .into_iter()
+                    .nth(component)
+                    .ok_or_else(|| "a memory has no value".to_owned())
+            }
+        }
+    }
+
+    /// The constraints that terms made since the last call need.
+    pub(crate) fn take_pending_constraints(&mut self) -> Vec<Term> {
+        std::mem::take(&mut self.pending_constraints)
+    }
+
+    /// A Boolean state variable of a clocked instance, declared and defined
+    /// by `value` the first time it is asked for.
+    fn state_var(
+        &mut self,
+        name: String,
+        sort: Sort,
+        value: impl FnOnce(&mut Self) -> Result<Term, String>,
+    ) -> Result<Term, String> {
+        let variable = Term::var(name.clone());
+        if self.declared.insert(name.clone()) {
+            self.pending.push((name, sort));
+            let value = value(self)?;
+            self.pending_constraints.push(variable.clone().eq(value));
+        }
+        Ok(variable)
+    }
+
+    /// A fresh value with no constraint: what `pre` reads after a restart.
+    fn unknown(&mut self, name: String, sort: Sort) -> Term {
+        if self.declared.insert(name.clone()) {
+            self.pending.push((name.clone(), sort));
+        }
+        Term::var(name)
+    }
+
+    /// Whether instance `index` takes a step at position `k`: in every step
+    /// of its caller, or where its activation's clock holds.
+    fn act(&mut self, index: usize, k: usize) -> Result<Term, String> {
+        let instance = &self.system.instances[index];
+        let (Some(caller), true) = (instance.caller, instance.clocked) else {
+            return Ok(Term::Bool(true));
+        };
+        let clock = instance.clock;
+        let base = self.act(caller, k)?;
+        match clock.and_then(|clock| clock.every.as_ref()) {
+            Some(every) => {
+                let every = self.term(caller, every, k)?.remove(0);
+                Ok(both(base, every))
+            }
+            None => Ok(base),
+        }
+    }
+
+    /// Whether instance `index` starts again at position `k`: where its
+    /// caller does, or where its restart's clock holds in one of its steps.
+    fn rst(&mut self, index: usize, k: usize) -> Result<Term, String> {
+        let instance = &self.system.instances[index];
+        let (Some(caller), true) = (instance.caller, instance.clocked) else {
+            return Ok(Term::Bool(false));
+        };
+        let clock = instance.clock;
+        let base = self.rst(caller, k)?;
+        match clock.and_then(|clock| clock.restart.as_ref()) {
+            Some(restart) => {
+                let restart = self.term(caller, restart, k)?.remove(0);
+                let act = self.act(index, k)?;
+                Ok(either(base, both(restart, act)))
+            }
+            None => Ok(base),
+        }
+    }
+
+    /// Whether clocked instance `index` has taken a step since it (re)started,
+    /// after position `j`.
+    fn started(&mut self, index: usize, j: usize) -> Result<Term, String> {
+        let name = format!("{}.started@{j}", self.system.instances[index].path);
+        self.state_var(name, Sort::Bool, |this| {
+            let act = this.act(index, j)?;
+            let rst = this.rst(index, j)?;
+            let before = this.started_before(index, j)?;
+            Ok(either(act, both(rst.negated(), before)))
+        })
+    }
+
+    /// The same, before position `k`.
+    fn started_before(&mut self, index: usize, k: usize) -> Result<Term, String> {
+        if k > 0 {
+            return self.started(index, k - 1);
+        }
+        if self.mode == Mode::Initial {
+            return Ok(Term::Bool(false));
+        }
+        let name = format!("{}.started@before", self.system.instances[index].path);
+        if self.declared.insert(name.clone()) {
+            self.pending.push((name.clone(), Sort::Bool));
+            self.memories
+                .push((name.clone(), Sort::Bool, Remembered::Started(index)));
+        }
+        let before = Term::var(name);
+        Ok(match self.mode {
+            // Before the first step of a run, nothing has stepped.
+            Mode::Step => both(Term::var(FIRST).negated(), before),
+            _ => before,
+        })
+    }
+
+    /// Whether position `k` is the first step of instance `index` since it
+    /// (re)started: where `->` takes its left side.
+    fn first(&mut self, index: usize, k: usize) -> Result<Term, String> {
+        if !self.system.instances[index].clocked {
+            return Ok(match (self.mode, k) {
+                (Mode::Initial, 0) => Term::Bool(true),
+                (Mode::Step, 0) => Term::var(FIRST),
+                _ => Term::Bool(false),
+            });
+        }
+        let rst = self.rst(index, k)?;
+        let started = self.started_before(index, k)?;
+        Ok(either(rst, started.negated()))
+    }
+
+    /// `pre` of `operand` at `place` in clocked instance `index`: its value
+    /// in the last step of the instance, none after a restart.
+    fn clocked_pre(
+        &mut self,
+        index: usize,
+        place: Span,
+        operand: &'a ast::Expr,
+        k: usize,
+    ) -> Result<Vec<Term>, String> {
+        let before = self.latch_before(index, place, operand, k)?;
+        let rst = self.rst(index, k)?;
+        if rst == Term::Bool(false) {
+            return Ok(before);
+        }
+        let path = self.system.instances[index].path.clone();
+        let sorts = self.sorts(index, operand)?;
+        let mut terms = Vec::new();
+        for (component, (value, sort)) in before.into_iter().zip(sorts).enumerate() {
+            let none = self.unknown(format!("{path}.nil@{}#{component}@{k}", place.start), sort);
+            terms.push(Term::App("ite", vec![rst.clone(), none, value]));
+        }
+        Ok(terms)
+    }
+
+    /// The value that `pre` at `place` keeps, before position `k`.
+    fn latch_before(
+        &mut self,
+        index: usize,
+        place: Span,
+        operand: &'a ast::Expr,
+        k: usize,
+    ) -> Result<Vec<Term>, String> {
+        match k {
+            0 => self.before_first(index, place, operand),
+            k => self.latch(index, place, operand, k - 1),
+        }
+    }
+
+    /// The value that `pre` at `place` keeps after position `j`: the
+    /// operand's in a step of the instance, nothing after a restart without
+    /// one, and what it kept before otherwise.
+    fn latch(
+        &mut self,
+        index: usize,
+        place: Span,
+        operand: &'a ast::Expr,
+        j: usize,
+    ) -> Result<Vec<Term>, String> {
+        if !self.bound.is_empty() {
+            return Err(
+                "a `pre` inside an indexed definition of an activated or restarted node \
+                 is not supported"
+                    .to_owned(),
+            );
+        }
+        let path = self.system.instances[index].path.clone();
+        let sorts = self.sorts(index, operand)?;
+        let name = |component: usize| format!("{path}.latch@{}#{component}@{j}", place.start);
+        if self.declared.contains(&name(0)) {
+            return Ok((0..sorts.len()).map(|c| Term::var(name(c))).collect());
+        }
+        for (component, sort) in sorts.iter().enumerate() {
+            self.declared.insert(name(component));
+            self.pending.push((name(component), sort.clone()));
+        }
+        let act = self.act(index, j)?;
+        let rst = self.rst(index, j)?;
+        let now = self.term(index, operand, j)?;
+        let before = self.latch_before(index, place, operand, j)?;
+        let mut terms = Vec::new();
+        for (component, ((now, before), sort)) in now.into_iter().zip(before).zip(sorts).enumerate()
+        {
+            let kept = if rst == Term::Bool(false) {
+                before
+            } else {
+                let none =
+                    self.unknown(format!("{path}.nil@{}#{component}@{j}", place.start), sort);
+                Term::App("ite", vec![rst.clone(), none, before])
+            };
+            let value = Term::App("ite", vec![act.clone(), now, kept]);
+            let variable = Term::var(name(component));
+            self.pending_constraints.push(variable.clone().eq(value));
+            terms.push(variable);
+        }
+        Ok(terms)
+    }
+
+    /// The outputs of the activated call `call` in instance `index` at
+    /// position `k`: the node's in its steps, the defaults before its first,
+    /// what it kept otherwise.
+    fn activated(
+        &mut self,
+        index: usize,
+        call: &'a ast::Expr,
+        k: usize,
+    ) -> Result<Vec<Term>, String> {
+        let system = self.system;
+        let child = system.instances[index]
+            .calls
+            .iter()
+            .find(|(place, _, _)| *place == call.span)
+            .map(|(_, _, child)| *child)
+            .ok_or("an activated call cannot be resolved")?;
+        let act = self.act(child, k)?;
+        let before = self.held_before(index, call, k)?;
+        let instance = &system.instances[child];
+        Ok(instance
+            .node
+            .outputs
+            .iter()
+            .zip(before)
+            .map(|(output, before)| {
+                let own = Term::var(format!("{}.{}@{k}", instance.path, output.name.name));
+                Term::App("ite", vec![act.clone(), own, before])
+            })
+            .collect())
+    }
+
+    /// What the activated call keeps before position `k`: its defaults in
+    /// the first step of instance `index`, what it gave in the step before
+    /// otherwise.
+    fn held_before(
+        &mut self,
+        index: usize,
+        call: &'a ast::Expr,
+        k: usize,
+    ) -> Result<Vec<Term>, String> {
+        let ExprKind::Call {
+            clock: Some(clock), ..
+        } = &call.kind
+        else {
+            return Err("an activated call without a clock".to_owned());
+        };
+        let path = self.system.instances[index].path.clone();
+        let sorts = self.sorts(index, call)?;
+        let first = self.first(index, k)?;
+        let mut defaults = Vec::new();
+        for (component, sort) in sorts.iter().enumerate() {
+            defaults.push(
+                match clock.defaults.as_ref().and_then(|d| d.get(component)) {
+                    Some(default) => self.term(index, default, k)?.remove(0),
+                    // In a case of `merge`, only the node's own steps are read.
+                    None => self.unknown(
+                        format!("{path}.nodefault@{}#{component}@{k}", call.span.start),
+                        sort.clone(),
+                    ),
+                },
+            );
+        }
+        if first == Term::Bool(true) {
+            return Ok(defaults);
+        }
+        let before: Vec<Term> = match k {
+            0 => {
+                let mut before = Vec::new();
+                for (component, sort) in sorts.iter().enumerate() {
+                    let name = format!("{path}.held@{}#{component}@before", call.span.start);
+                    if self.declared.insert(name.clone()) {
+                        self.pending.push((name.clone(), sort.clone()));
+                        let remembered = Remembered::Held {
+                            instance: index,
+                            call,
+                            component,
+                        };
+                        self.memories.push((name.clone(), sort.clone(), remembered));
+                    }
+                    before.push(Term::var(name));
+                }
+                before
+            }
+            k => self.held(index, call, k - 1)?,
+        };
+        if first == Term::Bool(false) {
+            return Ok(before);
+        }
+        Ok(defaults
+            .into_iter()
+            .zip(before)
+            .map(|(default, before)| Term::App("ite", vec![first.clone(), default, before]))
+            .collect())
+    }
+
+    /// What the activated call gave at position `j`, as state variables.
+    fn held(&mut self, index: usize, call: &'a ast::Expr, j: usize) -> Result<Vec<Term>, String> {
+        let path = self.system.instances[index].path.clone();
+        let sorts = self.sorts(index, call)?;
+        let name = |component: usize| format!("{path}.held@{}#{component}@{j}", call.span.start);
+        if self.declared.contains(&name(0)) {
+            return Ok((0..sorts.len()).map(|c| Term::var(name(c))).collect());
+        }
+        for (component, sort) in sorts.iter().enumerate() {
+            self.declared.insert(name(component));
+            self.pending.push((name(component), sort.clone()));
+        }
+        let values = self.activated(index, call, j)?;
+        let mut terms = Vec::new();
+        for (component, value) in values.into_iter().enumerate() {
+            let variable = Term::var(name(component));
+            self.pending_constraints.push(variable.clone().eq(value));
+            terms.push(variable);
+        }
+        Ok(terms)
     }
 
     /// Gives the index variables of an indexed definition these terms, for
@@ -1154,10 +1562,12 @@ impl<'a> Unrolling<'a> {
                     }
                     // An assertion is an assumption about the environment,
                     // unless slicing leaves its node out, as Kind 2 does.
+                    // In a clocked instance, only in its steps.
                     ast::Item::Assert(assert) if !system.sliced[index] => {
-                        position
-                            .constraints
-                            .extend(self.term(index, &assert.expr, k)?);
+                        let act = self.act(index, k)?;
+                        for term in self.term(index, &assert.expr, k)? {
+                            position.constraints.push(implies(act.clone(), term));
+                        }
                     }
                     ast::Item::Assert(_) | ast::Item::Property(_) => {}
                 }
@@ -1191,7 +1601,12 @@ impl<'a> Unrolling<'a> {
                 position
                     .declarations
                     .push((self.assumed(index, k), Sort::Bool));
-                let mut held = self.assumptions(index, k)?;
+                let act = self.act(index, k)?;
+                let mut held: Vec<Term> = self
+                    .assumptions(index, k)?
+                    .into_iter()
+                    .map(|assumption| implies(act.clone(), assumption))
+                    .collect();
                 if node.kind == ast::NodeKind::Node {
                     held.push(match (k, self.mode) {
                         (0, Mode::Initial) => Term::Bool(true),
@@ -1250,6 +1665,7 @@ impl<'a> Unrolling<'a> {
         }
 
         position.declarations.append(&mut self.pending);
+        position.constraints.append(&mut self.pending_constraints);
         Ok(position)
     }
 
@@ -1314,11 +1730,14 @@ impl<'a> Unrolling<'a> {
             return Ok(Vec::new());
         };
         let role = system.role(instance.owner);
-        // An imported node's guarantees hold while its assumptions have.
+        // An imported node's guarantees hold while its assumptions have, in
+        // the steps of a clocked one.
+        let act = self.act(index, k)?;
         let guarded = |term: Term, this: &Self| match role {
-            Role::Imported => {
-                Term::App("=>", vec![Term::var(this.assumed(instance.owner, k)), term])
-            }
+            Role::Imported => implies(
+                act.clone(),
+                Term::App("=>", vec![Term::var(this.assumed(instance.owner, k)), term]),
+            ),
             _ => term,
         };
         let mut terms = Vec::new();
@@ -1560,6 +1979,14 @@ impl<'a> Unrolling<'a> {
 
     /// Property `index` of the system at position `k`.
     pub(crate) fn property(&mut self, index: usize, k: usize) -> Result<Term, String> {
+        let instance = self.system.properties[index].instance;
+        let holds = self.unguarded_property(index, k)?;
+        // A clocked instance is checked in its steps only, as in Kind 2.
+        let act = self.act(instance, k)?;
+        Ok(implies(act, holds))
+    }
+
+    fn unguarded_property(&mut self, index: usize, k: usize) -> Result<Term, String> {
         let property = &self.system.properties[index];
         let instance = property.instance;
         match &property.check {
@@ -1716,6 +2143,7 @@ impl<'a> Unrolling<'a> {
                 } else if self.mode != Mode::Initial {
                     let remembered = Remembered::Expr {
                         instance,
+                        place,
                         expr: operand,
                         component,
                     };
@@ -1852,6 +2280,11 @@ impl<'a> Unrolling<'a> {
                 op: UnaryOp::Pre,
                 operand,
                 ..
+            } if instance.clocked => self.clocked_pre(index, expr.span, operand, k),
+            ExprKind::Unary {
+                op: UnaryOp::Pre,
+                operand,
+                ..
             } => match k {
                 0 => self.before_first(index, expr.span, operand),
                 _ => self.term(index, operand, k - 1),
@@ -1870,6 +2303,30 @@ impl<'a> Unrolling<'a> {
                     (UnaryOp::ToMachine(target), sort) => to_machine(*target, sort, value),
                     _ => value,
                 })
+            }
+            ExprKind::Binary {
+                op: op @ (BinaryOp::Arrow | BinaryOp::Fby),
+                lhs,
+                rhs,
+                ..
+            } if instance.clocked => {
+                let first = self.first(index, k)?;
+                let later = match op {
+                    BinaryOp::Fby => self.clocked_pre(index, expr.span, rhs, k)?,
+                    _ => self.term(index, rhs, k)?,
+                };
+                if first == Term::Bool(false) {
+                    return Ok(later);
+                }
+                let first_values = self.term(index, lhs, k)?;
+                if first == Term::Bool(true) {
+                    return Ok(first_values);
+                }
+                Ok(first_values
+                    .into_iter()
+                    .zip(later)
+                    .map(|(a, b)| Term::App("ite", vec![first.clone(), a, b]))
+                    .collect())
             }
             ExprKind::Binary {
                 op: BinaryOp::Arrow,
@@ -1978,6 +2435,32 @@ impl<'a> Unrolling<'a> {
                     .map(|(a, b)| Term::App("ite", vec![condition.clone(), a, b]))
                     .collect())
             }
+            ExprKind::Call {
+                clock: Some(clock), ..
+            } if clock.every.is_some() => self.activated(index, expr, k),
+            ExprKind::When { expr: sampled, .. } => self.term(index, sampled, k),
+            ExprKind::Merge { on, cases } => {
+                let clock = Term::var(format!("{}.{}@{k}", instance.path, on.name));
+                let mut cases = cases.iter().rev();
+                let last = cases.next().ok_or("a `merge` without cases")?;
+                let mut values = self.term(index, &last.expr, k)?;
+                for case in cases {
+                    let holds = match &case.label {
+                        ast::ClockValue::True => clock.clone(),
+                        ast::ClockValue::False => clock.clone().negated(),
+                        ast::ClockValue::Variant(variant) => {
+                            clock.clone().eq(Term::var(variant_symbol(&variant.name)))
+                        }
+                    };
+                    let these = self.term(index, &case.expr, k)?;
+                    values = these
+                        .into_iter()
+                        .zip(values)
+                        .map(|(a, b)| Term::App("ite", vec![holds.clone(), a, b]))
+                        .collect();
+                }
+                Ok(values)
+            }
             ExprKind::Call { callee, .. } => {
                 let child = instance
                     .calls
@@ -2067,6 +2550,11 @@ impl<'a> Unrolling<'a> {
                 _ => vec![Sort::Bool],
             },
             ExprKind::If { then_branch, .. } => self.sorts(index, then_branch)?,
+            ExprKind::When { expr, .. } => self.sorts(index, expr)?,
+            ExprKind::Merge { cases, .. } => {
+                let case = cases.first().ok_or("a `merge` without cases")?;
+                self.sorts(index, &case.expr)?
+            }
             ExprKind::Call { callee, .. } => {
                 let signature = system
                     .analysis

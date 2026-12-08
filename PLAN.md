@@ -156,7 +156,7 @@ Extensions over the core, in the order they are planned:
 | Enums, records, arrays (no slices or concatenation, as in Kind 2) | M5 ✓ |
 | Subrange types | M5 ✓ |
 | Contracts: `assume`, `guarantee`, `mode`, contract nodes, imported nodes | M6 ✓ |
-| Clocks: `when`, `current`, `merge`, `activate`, `restart` | M8 |
+| Clocks: `when`, `merge`, `activate`, `restart`, `condact` (`current` and clocked variables rejected, as in Kind 2) | M8 ✓ |
 | Refinement types, `any`, quantifiers, `frame` and `if` blocks, polymorphic nodes, as far as Kind 2 3.0.0 has them | M8 |
 
 ### 4.4 Numbers
@@ -1149,6 +1149,41 @@ k-induction is complete for it.
 
 More solvers and an LSP were in M7's first scope. The goal needs neither, and they
 are dropped; the solver session takes any SMT-LIB solver should one be wanted.
+
+### 7.18 M8 results so far: clocks
+
+**Kind 2's clocks work**, probed in Kind 2 3.0.0 first: 130 probes of syntax,
+clock rules, meaning (traces from Kind 2's interpreter) and verdicts. All agree,
+except one program on which Kind 2 fails (`kind2-caveats.md`, entry 6).
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| `merge(c; a; b)` and `merge c (true -> a) (false -> b)` on a `bool`, `merge c (A -> a) (B -> b)` on an enumeration: the case of the clock's value. A `bool` merge has `true`, then `false`; an enumeration's names every value once, in any order. The clock is a variable. | Same (E0215; E0201 for a clock of another type). |
+| `e when c`, `e when not c`, `e when A(c)`: loosest of all operators, and only the whole of a case of `merge`, on the case's own clock; a `merge` inside a case of another may not sample. It only samples: `(0 -> pre x) when c` reads the previous step, not the previous tick. | Same (E0215). |
+| `(activate f every c initial default d)(x)`, `condact(c, f(x), d)`: `f` takes a step only where `c` holds; its `pre` reads its last step, its `->` its first; elsewhere its outputs keep their last values, `d` before its first step (evaluated then, and again after a restart of the caller). Its assertions, properties, assumptions and subrange checks count in its steps only. Without `initial default`, only as a case of `merge` on the activation's clock, whose arguments may be sampled on it. `every` takes any `bool` expression. | Same (E0215 without defaults elsewhere; E0204 and E0201 for the defaults). |
+| `(restart f every r)(x)`, and `(activate (restart f every r) every c ...)`: where `r` holds in a step of `f`, `f` starts again: `->` takes its left side, `pre` has no value. A restart propagates to everything `f` calls. | Same. |
+| `current`, variables on a clock (`x: int when c`). | Rejected as in Kind 2 (E0007). |
+
+- **Encoding** (`core/src/encode.rs`): an instance whose call, or a caller's, is
+  clocked is *clocked*. It has a term for whether it steps (`act`) and whether it
+  starts again (`rst`), from its caller's and its call's clocks. Its state is
+  explicit: a latch per `pre`, which takes the operand's value in its steps; a flag
+  for whether it has stepped since it (re)started, for `->`; and, per output of an
+  activated call, the value the caller sees between the steps. These are state
+  variables, declared and defined the first time a term needs them; the
+  definitions travel with the declarations (`take_pending_constraints`). Unclocked
+  instances are encoded as before. The state variables are memories for the
+  invariant engine and for path compression.
+- **Interpreter**: the same rules, step by step, as an independent check of the
+  encoding: every counterexample on the probes replays; `laptimer.lus` and three
+  traces of Kind 2's interpreter agree stream by stream.
+- **Interval analysis**: an activated call is narrowed to its node's declared
+  output range, its defaults ignored, as in Kind 2 (entry 6 of the caveats).
+- **Corpus**: `laptimer.lus`, a lap timer with an activated counter, a restarted
+  one and a `merge` on an enumeration; its properties are valid in both tools, and
+  its 40-step trace agrees with Kind 2's interpreter.
+- **Not yet**: the state graph and the state machine of the web app reject a
+  program with activated or restarted nodes.
 
 ## 8. Risks
 

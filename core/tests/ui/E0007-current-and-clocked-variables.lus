@@ -1,0 +1,7 @@
+-- Kind 2 has neither `current` nor variables on a clock.
+node n(c: bool; x: int when c) returns (y: int);
+var w: int when c;
+let
+  w = 0;
+  y = current (x);
+tel

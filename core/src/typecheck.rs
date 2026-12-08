@@ -65,6 +65,7 @@ pub(crate) fn check(
         source,
         options,
         duplicates: BTreeMap::new(),
+        in_merge: 0,
         contracts,
         modes: None,
         constant_values: BTreeMap::new(),
@@ -182,6 +183,8 @@ struct Checker<'a> {
     /// `duplicate-fields`): the types of the later declarations, by record
     /// and field. The record type itself keeps the first.
     duplicates: BTreeMap<(String, String), Vec<ast::Type>>,
+    /// How many cases of `merge` the expression being checked is inside.
+    in_merge: usize,
     /// Every contract, as a node without a body.
     contracts: &'a Contracts,
     /// The modes that `::m` may name: those of the contract being checked.
@@ -1877,14 +1880,374 @@ impl Checker<'_> {
                 }
                 Type::Array(Box::new(element), self.size_of(count))
             }
-            ExprKind::Call { callee, args } => {
-                let found: Vec<Type> = args
-                    .iter()
-                    .map(|arg| self.infer(arg, scope, context))
-                    .collect();
-                self.constant_arguments(callee, args, scope);
-                self.call(callee, args, &found, expr.span, context)
+            ExprKind::Call { .. } => self.call_expr(expr, scope, context, None),
+            ExprKind::When { expr: sampled, .. } => {
+                self.out.push(
+                    Diagnostic::error(
+                        codes::CLOCK_MISMATCH,
+                        "`when` can only be the whole of a case of `merge`",
+                        expr.span,
+                    )
+                    .label("part of a larger expression here")
+                    .help("as in Kind 2, sample a value only where `merge` picks it"),
+                );
+                self.infer(sampled, scope, context);
+                Type::Error
             }
+            ExprKind::Merge { on, cases } => self.merge(on, cases, expr.span, scope, context),
+        }
+    }
+
+    /// A call, perhaps clocked. In a case of `merge`, `case` gives the clock
+    /// of the case: an activation there may leave out its defaults, and its
+    /// arguments may be sampled on that clock.
+    fn call_expr(
+        &mut self,
+        expr: &ast::Expr,
+        scope: Option<&Scope<'_>>,
+        context: Context,
+        case: Option<(&ast::Ident, &ast::ClockValue)>,
+    ) -> Type {
+        let ExprKind::Call {
+            callee,
+            args,
+            clock,
+        } = &expr.kind
+        else {
+            return self.infer(expr, scope, context);
+        };
+        // As in Kind 2, only an activation without defaults, in a case of
+        // `merge`, takes arguments sampled on the case's clock.
+        let samples = case.filter(|_| {
+            clock.as_ref().is_some_and(|clock| {
+                clock.form == ast::CallForm::Activate && clock.defaults.is_none()
+            })
+        });
+        let found: Vec<Type> = args
+            .iter()
+            .map(|arg| match (&arg.kind, samples) {
+                (
+                    ExprKind::When {
+                        expr: sampled,
+                        clock: sample,
+                    },
+                    Some(case),
+                ) => {
+                    self.sampled(sample, case);
+                    let ty = self.infer(sampled, scope, context);
+                    self.expressions.insert(arg.span, ty.clone());
+                    ty
+                }
+                _ => self.infer(arg, scope, context),
+            })
+            .collect();
+        self.constant_arguments(callee, args, scope);
+        let result = self.call(callee, args, &found, expr.span, context);
+        if let Some(clock) = clock {
+            self.call_clock(callee, clock, &result, scope, context, case);
+        }
+        result
+    }
+
+    /// The clocking of a call: `every`, `restart` and the defaults.
+    fn call_clock(
+        &mut self,
+        callee: &ast::Ident,
+        clock: &ast::CallClock,
+        result: &Type,
+        scope: Option<&Scope<'_>>,
+        context: Context,
+        case: Option<(&ast::Ident, &ast::ClockValue)>,
+    ) {
+        let word = match clock.form {
+            ast::CallForm::Activate => "activate",
+            ast::CallForm::Restart => "restart",
+            ast::CallForm::Condact => "condact",
+        };
+        self.needs_memory(context, clock.span, word);
+        for condition in clock.every.iter().chain(&clock.restart) {
+            let found = self.infer(condition, scope, context);
+            if !Type::Bool.accepts(&found) {
+                self.mismatch(&Type::Bool, &found, condition, None);
+            }
+        }
+        if let (Some(every), Some((on, ast::ClockValue::True | ast::ClockValue::False))) =
+            (&clock.every, case)
+        {
+            // In a case of `merge` on a `bool`, the node steps on the case's clock.
+            let (label, matches) = match case.map(|(_, value)| value) {
+                Some(ast::ClockValue::True) => ("true", is_name(every, &on.name)),
+                _ => ("false", is_negated_name(every, &on.name)),
+            };
+            if !matches && clock.defaults.is_none() {
+                let expected = if label == "true" {
+                    format!("`{}`", on.name)
+                } else {
+                    format!("`not {}`", on.name)
+                };
+                self.out.push(
+                    Diagnostic::error(
+                        codes::CLOCK_MISMATCH,
+                        "the node steps on another clock than its case of `merge`",
+                        every.span,
+                    )
+                    .label(format!("the case for `{label}` needs {expected} here")),
+                );
+            }
+        }
+        let outputs: Vec<Type> = match result {
+            Type::Tuple(types) => types.clone(),
+            Type::Error => return,
+            single => vec![single.clone()],
+        };
+        match &clock.defaults {
+            None if clock.form == ast::CallForm::Activate && case.is_none() => {
+                self.out.push(
+                    Diagnostic::error(
+                        codes::CLOCK_MISMATCH,
+                        "an activated node without `initial default` must be a case of `merge`",
+                        clock.span,
+                    )
+                    .label("its outputs have no value before its first step")
+                    .help("add `initial default` with a value for each output, as in Kind 2"),
+                );
+            }
+            None => {}
+            Some(defaults) => {
+                let types: Vec<Type> = defaults
+                    .iter()
+                    .map(|default| self.infer(default, scope, context))
+                    .collect();
+                if defaults.len() != outputs.len() {
+                    let plural = |count: usize| if count == 1 { "value" } else { "values" };
+                    self.out.push(
+                        Diagnostic::error(
+                            codes::WRONG_ARGUMENT_COUNT,
+                            format!(
+                                "`{}` has {} {}, and {} default {} given",
+                                callee.name,
+                                outputs.len(),
+                                if outputs.len() == 1 {
+                                    "output"
+                                } else {
+                                    "outputs"
+                                },
+                                defaults.len(),
+                                if defaults.len() == 1 { "is" } else { "are" },
+                            ),
+                            clock.span,
+                        )
+                        .label(format!(
+                            "{} default {}",
+                            defaults.len(),
+                            plural(defaults.len())
+                        ))
+                        .help("give one default for each output"),
+                    );
+                    return;
+                }
+                for ((default, found), expected) in defaults.iter().zip(&types).zip(&outputs) {
+                    if !expected.accepts(found) {
+                        let reason = format!("the output of `{}` is `{expected}`", callee.name);
+                        self.mismatch(expected, found, default, Some((callee.span, &reason)));
+                    }
+                }
+            }
+        }
+    }
+
+    /// `merge(c; a; b)` or `merge c (A -> a) (B -> b)`.
+    fn merge(
+        &mut self,
+        on: &ast::Ident,
+        cases: &[ast::MergeCase],
+        span: Span,
+        scope: Option<&Scope<'_>>,
+        context: Context,
+    ) -> Type {
+        let clock_type = self.name(&on.name, on.span, scope, context);
+        self.expressions.insert(on.span, clock_type.clone());
+        // The labels that the cases must have, in order for a `bool`.
+        match &clock_type {
+            Type::Bool => {
+                let labels: Vec<&ast::ClockValue> = cases.iter().map(|case| &case.label).collect();
+                if labels != [&ast::ClockValue::True, &ast::ClockValue::False] {
+                    self.out.push(
+                        Diagnostic::error(
+                            codes::CLOCK_MISMATCH,
+                            format!(
+                                "the cases of `merge` on `{}` are not `true`, then `false`",
+                                on.name
+                            ),
+                            span,
+                        )
+                        .label("one case for `true`, then one for `false`, as in Kind 2"),
+                    );
+                }
+            }
+            Type::Enum(enumeration) => {
+                let mut seen: Vec<&str> = Vec::new();
+                for case in cases {
+                    let ast::ClockValue::Variant(label) = &case.label else {
+                        self.out.push(
+                            Diagnostic::error(
+                                codes::CLOCK_MISMATCH,
+                                format!(
+                                    "`{}` is not a value of `{}`",
+                                    label_text(&case.label),
+                                    enumeration.name
+                                ),
+                                case.label_span,
+                            )
+                            .label(format!("`{}` is an enumeration", on.name)),
+                        );
+                        continue;
+                    };
+                    if !enumeration.variants.contains(&label.name) {
+                        self.out.push(unknown(
+                            &format!("value of `{}`", enumeration.name),
+                            &label.name,
+                            label.span,
+                            &enumeration
+                                .variants
+                                .iter()
+                                .map(String::as_str)
+                                .collect::<Vec<_>>(),
+                        ));
+                    } else if seen.contains(&label.name.as_str()) {
+                        self.out.push(
+                            Diagnostic::error(
+                                codes::CLOCK_MISMATCH,
+                                format!("`{}` has two cases", label.name),
+                                label.span,
+                            )
+                            .label("a second case for this value"),
+                        );
+                    }
+                    seen.push(&label.name);
+                }
+                let missing: Vec<String> = enumeration
+                    .variants
+                    .iter()
+                    .filter(|variant| !seen.contains(&variant.as_str()))
+                    .map(|variant| format!("`{variant}`"))
+                    .collect();
+                if !missing.is_empty() {
+                    self.out.push(
+                        Diagnostic::error(
+                            codes::CLOCK_MISMATCH,
+                            format!("`merge` has no case for {}", missing.join(", ")),
+                            span,
+                        )
+                        .label(format!(
+                            "every value of `{}` needs a case",
+                            enumeration.name
+                        )),
+                    );
+                }
+            }
+            Type::Error => {}
+            other => {
+                self.out.push(
+                    Diagnostic::error(
+                        codes::MISMATCHED_TYPES,
+                        format!("`merge` cannot be on `{other}`"),
+                        on.span,
+                    )
+                    .label("a clock is a `bool` or an enumeration"),
+                );
+            }
+        }
+
+        let nested = self.in_merge > 0;
+        self.in_merge += 1;
+        let mut result = Type::Error;
+        let mut first: Option<&ast::Expr> = None;
+        for case in cases {
+            let ty = match &case.expr.kind {
+                ExprKind::When {
+                    expr: sampled,
+                    clock,
+                } => {
+                    if nested {
+                        // Kind 2 reports this as a clock mismatch too.
+                        self.out.push(
+                            Diagnostic::error(
+                                codes::CLOCK_MISMATCH,
+                                "a `merge` inside a case of another `merge` cannot sample its cases",
+                                case.expr.span,
+                            )
+                            .label("sampled with `when` here")
+                            .help("leave out `when` here: `merge(d; a; b)` is the same value"),
+                        );
+                    } else {
+                        self.sampled(clock, (on, &case.label));
+                    }
+                    let ty = match &sampled.kind {
+                        ExprKind::Call { .. } => {
+                            self.call_expr(sampled, scope, context, Some((on, &case.label)))
+                        }
+                        _ => self.infer(sampled, scope, context),
+                    };
+                    let ty = ty.widened();
+                    self.expressions.insert(sampled.span, ty.clone());
+                    self.expressions.insert(case.expr.span, ty.clone());
+                    ty
+                }
+                ExprKind::Call { .. } => {
+                    let ty = self.call_expr(&case.expr, scope, context, Some((on, &case.label)));
+                    let ty = ty.widened();
+                    self.expressions.insert(case.expr.span, ty.clone());
+                    ty
+                }
+                _ => self.infer(&case.expr, scope, context),
+            };
+            match first {
+                None => {
+                    first = Some(&case.expr);
+                    result = ty;
+                }
+                Some(first) if !result.accepts(&ty) && ty != Type::Error => {
+                    self.mismatch(
+                        &result,
+                        &ty,
+                        &case.expr,
+                        Some((first.span, "the first case has this type")),
+                    );
+                }
+                Some(_) if result == Type::Error => result = ty,
+                Some(_) => {}
+            }
+        }
+        self.in_merge -= 1;
+        result
+    }
+
+    /// `e when c` in a case of `merge` on `on`, for the label `label`: the
+    /// clock must be the case's.
+    fn sampled(&mut self, clock: &ast::Clock, (on, label): (&ast::Ident, &ast::ClockValue)) {
+        let same_value = match (&clock.value, label) {
+            (ast::ClockValue::Variant(a), ast::ClockValue::Variant(b)) => a.name == b.name,
+            (a, b) => a == b,
+        };
+        if clock.name.name != on.name || !same_value {
+            let expected = match label {
+                ast::ClockValue::True => on.name.clone(),
+                ast::ClockValue::False => format!("not {}", on.name),
+                ast::ClockValue::Variant(variant) => format!("{}({})", variant.name, on.name),
+            };
+            self.out.push(
+                Diagnostic::error(
+                    codes::CLOCK_MISMATCH,
+                    "the value is sampled on another clock than its case of `merge`",
+                    clock.span,
+                )
+                .label(format!(
+                    "the case for `{}` needs `when {expected}`",
+                    label_text(label)
+                ))
+                .suggest("sample it on the case's clock", clock.span, expected),
+            );
         }
     }
 
@@ -2432,6 +2795,28 @@ impl Checker<'_> {
             diagnostic = diagnostic.help(format!("convert the value with `{expected} ...`"));
         }
         self.out.push(diagnostic);
+    }
+}
+
+/// Whether `expr` is the variable `name`.
+fn is_name(expr: &ast::Expr, name: &str) -> bool {
+    matches!(&expr.kind, ExprKind::Name(found) if found == name)
+}
+
+/// Whether `expr` is `not name`.
+fn is_negated_name(expr: &ast::Expr, name: &str) -> bool {
+    matches!(
+        &expr.kind,
+        ExprKind::Unary { op: UnaryOp::Not, operand, .. } if is_name(operand, name)
+    )
+}
+
+/// A label of `merge` as written.
+fn label_text(label: &ast::ClockValue) -> &str {
+    match label {
+        ast::ClockValue::True => "true",
+        ast::ClockValue::False => "false",
+        ast::ClockValue::Variant(variant) => &variant.name,
     }
 }
 

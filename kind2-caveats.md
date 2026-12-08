@@ -120,9 +120,36 @@ decimal with a zero before the point loses its sign; `-1.5` is read correctly.
 
 This toolchain reads `-0.5`. Traces compared with Kind 2 avoid such inputs.
 
+### 6. The interval analysis ignores the default of an activated node
+
+```lustre
+node f() returns (z: subrange [0, 3] of int);
+let
+  z = 1;
+tel
+
+node n(c: bool) returns (y: subrange [0, 5] of int);
+let
+  y = (activate f every c initial default 9)();
+tel
+```
+
+Kind 2 reports no property for `y`, although `y` is 9 until `c` first holds. The
+interval analysis narrows `y` to the declared range of `f`'s output, `[0, 3]`, as for a
+plain call, without the default; as in entry 1, the narrowed range becomes a
+candidate and replaces the check of `y`'s declared range. The same holds for
+`condact(c, f(), 9)`. With `initial default 4`, inside `y`'s range but outside
+`[0, 3]`, Kind 2 fails:
+
+```text
+Runtime failure in property directed reachability (QE): Falsified property 'SubRange[L2C26]' (l=1) was proven 1-true too!
+```
+
+This toolchain repeats the analysis as it is, with feature `subrange-candidates`.
+
 ## Questionable behaviour
 
-### 6. Slicing drops the assertions of a call that nothing checked reads
+### 7. Slicing drops the assertions of a call that nothing checked reads
 
 ```lustre
 node f(a: int) returns (b: int);
@@ -151,7 +178,7 @@ slicing changes a verdict looks unintended.
 This toolchain: feature `slicing`, on by default, does the same. Off, every call
 counts, and `z > 0` is valid.
 
-### 7. Slicing keeps some calls and not others for no clear reason
+### 8. Slicing keeps some calls and not others for no clear reason
 
 Slicing leaves out a call that nothing checked reads, with its properties and contract
 checks. A call of a node whose output has a subrange with constant bounds is kept, and
@@ -179,7 +206,7 @@ on `b` instead of the subrange, the call is left out and nothing of `f` is repor
 
 This toolchain: feature `slicing` keeps the same calls.
 
-### 8. A record type may declare a field twice
+### 9. A record type may declare a field twice
 
 ```lustre
 type reading = struct { value: int; value: bool };
@@ -193,7 +220,7 @@ value of the type can be written.
 This toolchain: feature `duplicate-fields`, on by default, accepts the type with
 warning W0204. Off, it is error E0203.
 
-### 9. A ghost variable may have the name of an input or an output
+### 10. A ghost variable may have the name of an input or an output
 
 ```lustre
 node n(x: int) returns (y: int);
@@ -211,7 +238,7 @@ falsifiable, and the ghost is never read.
 
 This toolchain does the same, with warning W0203.
 
-### 10. A function's subrange bound may have state
+### 11. A function's subrange bound may have state
 
 ```lustre
 function f(k: int; x: subrange [0, pre k] of int) returns (y: int);
@@ -228,7 +255,7 @@ expression (pre k)`, and the bound then has memory, as in a node.
 This toolchain: feature `state-in-function-bounds`, on by default, does the same. Off,
 it is error E0210.
 
-### 11. `--@contract` is a comment, without a word
+### 12. `--@contract` is a comment, without a word
 
 ```lustre
 node n(x: int) returns (y: int);
@@ -244,7 +271,7 @@ says nothing.
 
 This toolchain does the same, with warning W0006.
 
-### 12. A subrange bound may read the variable itself
+### 13. A subrange bound may read the variable itself
 
 ```lustre
 node n(k: int) returns (y: subrange [0, y] of int);
@@ -257,7 +284,7 @@ Kind 2 accepts it and checks `(0 <= y) and (y <= y)`. The upper bound says nothi
 
 This toolchain does the same.
 
-### 13. The text of a narrowed subrange check shows the narrowed bounds
+### 14. The text of a narrowed subrange check shows the narrowed bounds
 
 For `returns (y, w: subrange [0, 3] of int)` with `w = 0`, Kind 2 prints the check of
 `w` as `(0 <= w) and (w <= 0)`; for `y = if c then 1 else 5` with `y` in `[0, 3]`, as
@@ -266,13 +293,13 @@ the output.
 
 ## Limitations of the interpreter
 
-### 14. No inputs of machine integer or array types
+### 15. No inputs of machine integer or array types
 
 Kind 2's interpreter (`--enable interpreter`) reads no machine integer inputs and no
 array inputs. Traces compared with it take such values from `int` inputs converted in
 the program.
 
-### 15. Records are read and printed by field
+### 16. Records are read and printed by field
 
 The interpreter reads a record input as one column per field (`a.x`, `a.y`), and
 prints a record output as one stream per field. That is a format, not a fault; the

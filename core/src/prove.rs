@@ -323,13 +323,17 @@ pub(crate) async fn add_position<S: SolverSession>(
     Ok(())
 }
 
-/// Declares the fresh constants that building a property term introduced.
+/// Declares the fresh constants that building a term introduced, and asserts
+/// the constraints that define the state of clocked instances.
 pub(crate) async fn declare_pending<S: SolverSession>(
     solver: &mut Solver<S>,
     run: &mut Unrolling<'_>,
 ) -> Result<(), SolverError> {
     for (name, sort) in run.take_pending() {
         solver.declare(&name, &sort).await?;
+    }
+    for constraint in run.take_pending_constraints() {
+        solver.assert(&constraint).await?;
     }
     Ok(())
 }

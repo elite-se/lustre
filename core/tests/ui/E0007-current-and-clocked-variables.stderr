@@ -1,0 +1,31 @@
+error[E0007]: an input or output cannot be on a clock
+ --> E0007-current-and-clocked-variables.lus:2:29
+  |
+2 | node n(c: bool; x: int when c) returns (y: int);
+  |                             ^ Kind 2 3.0.0 does not support clocked variables
+  |
+  = help: declare the variable on the base clock; `merge` and activated nodes give values that depend on a clock
+
+warning[W0201]: local variable `w` is never read
+ --> E0007-current-and-clocked-variables.lus:3:5
+  |
+3 | var w: int when c;
+  |     ^ no equation or property uses it
+  |
+  = help: remove it, or rename it to `_w` if it is unused on purpose
+
+error[E0007]: a local variable cannot be on a clock
+ --> E0007-current-and-clocked-variables.lus:3:17
+  |
+3 | var w: int when c;
+  |                 ^ Kind 2 3.0.0 does not support clocked variables
+  |
+  = help: declare the variable on the base clock; `merge` and activated nodes give values that depend on a clock
+
+error[E0007]: `current` is not supported
+ --> E0007-current-and-clocked-variables.lus:6:7
+  |
+6 |   y = current (x);
+  |       ^^^^^^^ Kind 2 3.0.0 has no `current`
+  |
+  = help: `merge(c; e when c; d when not c)` is `e` where `c` holds and `d` elsewhere; an activated node keeps its last outputs between its steps

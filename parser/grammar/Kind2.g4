@@ -58,9 +58,11 @@ modeItem
     : word=IDENT label=STRING? expr ';'
     ;
 
-// An input can be marked `const`: its value is fixed for the whole run.
+// An input can be marked `const`: its value is fixed for the whole run. A
+// clock, `int when c`, is parsed so that the lowering code can say that Kind 2
+// does not support it.
 paramGroup
-    : constant='const'? IDENT (',' IDENT)* ':' typeName
+    : constant='const'? IDENT (',' IDENT)* ':' typeName ('when' clock)?
     ;
 
 // As in Kind 2, an enumeration or a record can only be the whole definition
@@ -118,8 +120,7 @@ INCLUDE : 'include' [ \t\r\n]* '"' ~["\r\n]* '"'? ;
 // Words that Kind 2 reserves for features that the dialect does not have
 // yet. No rule uses them, so they are never names.
 RESERVED
-    : 'in' | 'when' | 'current' | 'condact' | 'activate' | 'restart' | 'every'
-    | 'merge' | 'initial' | 'default' | 'frame' | 'any' | 'choose' | 'forall'
+    : 'in' | 'frame' | 'any' | 'choose' | 'forall'
     | 'exists' | 'at' | 'within' | 'from' | 'provided' | 'reachable'
     | 'invariant' | 'assumption_vars' | 'opaque' | 'transparent' | 'elsif'
     | 'fi' | 'cond' | 'otherwise' | 'end' | 'uint' | 'sint' | 'subtype'

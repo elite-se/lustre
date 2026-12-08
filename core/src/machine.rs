@@ -105,6 +105,9 @@ pub fn state_machine(
         return Err("the program has errors".to_owned());
     }
     let system = System::new(analysis, node)?;
+    if system.has_clocks() {
+        return Err("the state machine does not show activated or restarted nodes yet".to_owned());
+    }
     let mut run = Unrolling::new(&system, Mode::Initial);
     let first = run.position(0)?;
     let initially: Vec<Term> = (0..system.properties.len())

@@ -405,6 +405,8 @@ impl Pass<'_> {
                 self.int_expr(proj, then_branch),
                 self.int_expr(proj, else_branch),
             ),
+            // As in Kind 2, also for an activated node, whose defaults may lie
+            // outside the range (`kind2-caveats.md`).
             ExprKind::Call { callee, .. } => {
                 let output = self
                     .analysis

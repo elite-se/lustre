@@ -1,0 +1,41 @@
+-- A lap timer, built with Kind 2's clocks.
+--
+-- `toggle` starts the timer, pauses it and starts it again. `total` counts
+-- the seconds while it runs: the counter is activated on those seconds only,
+-- and keeps its value between them. `lap_time` counts them since the last
+-- `lap`: a counter that starts again on each lap. The display shows the lap
+-- time while the timer runs, the total while it is paused, and 0 before the
+-- first start.
+
+type state = enum { Stopped, Running, Paused };
+
+node count() returns (n: int);
+let
+  n = 1 -> pre n + 1;
+tel
+
+node count_if(t: bool) returns (n: int);
+var one: int;
+let
+  one = if t then 1 else 0;
+  n = one -> pre n + one;
+tel
+
+node laptimer(toggle, lap, second: bool) returns (st: state; total, lap_time, shown: int);
+var tick: bool;
+let
+  st = (if toggle then Running else Stopped)
+    -> if not toggle then pre st
+       else if pre st = Running then Paused
+       else Running;
+  tick = second and st = Running;
+  total = (activate count every tick initial default 0)();
+  lap_time = (restart count_if every lap)(tick);
+  shown = merge st
+    (Stopped -> 0)
+    (Running -> lap_time when Running(st))
+    (Paused -> total when Paused(st));
+  check "lap within total" lap_time <= total;
+  check "nothing before the start" st = Stopped => total = 0;
+  check "a lap starts at one" lap and tick => lap_time = 1;
+tel

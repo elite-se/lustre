@@ -195,12 +195,24 @@ struct Instance<'a> {
     node: Option<&'a ast::Node>,
     /// The instance that calls this one, and the arguments of the call.
     caller: Option<(usize, &'a [ast::Expr])>,
+    /// How the call is clocked: `activate` and `restart`.
+    clock: Option<&'a ast::CallClock>,
+    /// In this step: whether the instance takes a step, and whether it starts
+    /// again; computed when first needed.
+    clocking: Option<(bool, bool)>,
+    /// Whether the instance has taken a step since it (re)started.
+    started: bool,
+    /// For each activated call, by its place: the outputs it gave in the
+    /// last step of this instance, which it keeps until the node steps.
+    held: HashMap<Span, Vec<Value>>,
     /// The instance behind each call, by the place of the call.
     calls: HashMap<Span, usize>,
     /// For each `pre` and `fby`, by its place in the source and, inside an
     /// indexed definition, the index of the element: the value of each
     /// component of its operand in the previous step.
     memory: HashMap<(Span, Vec<usize>), Vec<Value>>,
+    /// The activated calls of this instance.
+    activated: Vec<&'a ast::Expr>,
     /// The values of the node's own constants, once computed. They never
     /// change.
     constants: HashMap<&'a str, Value>,
@@ -323,6 +335,7 @@ impl<'a> Machine<'a> {
         }
         let mut delayed = Vec::new();
         let mut calls = Vec::new();
+        let mut activated = Vec::new();
         for expr in &exprs {
             expr.walk(&mut |expr: &'a ast::Expr| match &expr.kind {
                 ExprKind::Unary {
@@ -335,8 +348,20 @@ impl<'a> Machine<'a> {
                     rhs,
                     ..
                 } => delayed.push((expr.span, rhs.as_ref(), owners.get(&expr.span).copied())),
-                ExprKind::Call { callee, args } => {
-                    calls.push((expr.span, callee.name.as_str(), args.as_slice()));
+                ExprKind::Call {
+                    callee,
+                    args,
+                    clock,
+                } => {
+                    calls.push((
+                        expr.span,
+                        callee.name.as_str(),
+                        args.as_slice(),
+                        clock.as_deref(),
+                    ));
+                    if clock.as_ref().is_some_and(|clock| clock.every.is_some()) {
+                        activated.push(expr);
+                    }
                 }
                 _ => {}
             });
@@ -346,6 +371,11 @@ impl<'a> Machine<'a> {
         self.instances.push(Instance {
             node,
             caller,
+            clock: None,
+            clocking: None,
+            started: false,
+            held: HashMap::new(),
+            activated,
             calls: HashMap::new(),
             memory: HashMap::new(),
             constants: HashMap::new(),
@@ -353,9 +383,10 @@ impl<'a> Machine<'a> {
             delayed,
             values: HashMap::new(),
         });
-        for (span, callee, args) in calls {
+        for (span, callee, args, clock) in calls {
             if let Some(&target) = self.program.nodes.get(callee) {
                 let child = self.instantiate(Some(target), body_exprs(target), Some((index, args)));
+                self.instances[child].clock = clock;
                 self.instances[index].calls.insert(span, child);
             }
         }
@@ -478,6 +509,7 @@ impl<'a> Machine<'a> {
         }
         for instance in &mut self.instances {
             instance.values.clear();
+            instance.clocking = None;
         }
         self.instances[0].values = node
             .inputs
@@ -575,10 +607,36 @@ impl<'a> Machine<'a> {
         }
 
         // Phase 2: what `pre` and `fby` will read in the next step, in every
-        // instance. Nothing is stored before everything is computed, since
-        // computing one operand may read the memory of another instance.
+        // instance that takes a step, and what its activated calls keep.
+        // Nothing is stored before everything is computed, since computing one
+        // operand may read the memory of another instance. An instance that
+        // starts again without a step forgets; one that does not step keeps
+        // what it had.
         let mut next_memory = Vec::with_capacity(self.instances.len());
         for index in 0..self.instances.len() {
+            let (active, restarted) = self.clocking(index)?;
+            if !active {
+                let instance = &self.instances[index];
+                let kept = if restarted {
+                    (HashMap::new(), HashMap::new(), false)
+                } else {
+                    (
+                        instance.memory.clone(),
+                        instance.held.clone(),
+                        instance.started,
+                    )
+                };
+                next_memory.push(kept);
+                continue;
+            }
+            let mut held = HashMap::new();
+            for at in 0..self.instances[index].activated.len() {
+                let call = self.instances[index].activated[at];
+                let outputs = (0..self.width(call))
+                    .map(|component| self.component(index, call, component))
+                    .collect::<Result<_, _>>()?;
+                held.insert(call.span, outputs);
+            }
             let mut memory = HashMap::with_capacity(self.instances[index].delayed.len());
             for delayed in 0..self.instances[index].delayed.len() {
                 let (place, operand, owner) = self.instances[index].delayed[delayed];
@@ -603,10 +661,12 @@ impl<'a> Machine<'a> {
                     memory.insert((place, path), components?);
                 }
             }
-            next_memory.push(memory);
+            next_memory.push((memory, held, true));
         }
-        for (instance, memory) in self.instances.iter_mut().zip(next_memory) {
+        for (instance, (memory, held, started)) in self.instances.iter_mut().zip(next_memory) {
             instance.memory = memory;
+            instance.held = held;
+            instance.started = started;
         }
         self.steps_done += 1;
 
@@ -668,6 +728,39 @@ impl<'a> Machine<'a> {
             }
             _ => Ok(true),
         }
+    }
+
+    /// Whether instance `index` takes a step in this step, and whether it
+    /// starts again: from its caller's, and the clocking of its call.
+    fn clocking(&mut self, index: usize) -> Result<(bool, bool), SimError> {
+        if let Some(known) = self.instances[index].clocking {
+            return Ok(known);
+        }
+        let known = match self.instances[index].caller {
+            None => (true, false),
+            Some((caller, _)) => {
+                let (mut active, mut restarted) = self.clocking(caller)?;
+                if let Some(clock) = self.instances[index].clock {
+                    if let Some(every) = &clock.every {
+                        active = active && self.eval(caller, every)? == Value::Bool(true);
+                    }
+                    if let Some(restart) = &clock.restart {
+                        restarted = restarted
+                            || (active && self.eval(caller, restart)? == Value::Bool(true));
+                    }
+                }
+                (active, restarted)
+            }
+        };
+        self.instances[index].clocking = Some(known);
+        Ok(known)
+    }
+
+    /// Whether this is the first step of instance `index` since it (re)started:
+    /// where `->` takes its left side.
+    fn first(&mut self, index: usize) -> Result<bool, SimError> {
+        let (_, restarted) = self.clocking(index)?;
+        Ok(restarted || !self.instances[index].started)
     }
 
     /// The value of `name` in instance `index`, computed if it is not known
@@ -904,6 +997,8 @@ impl<'a> Machine<'a> {
                 .get(callee.name.as_str())
                 .map_or(1, |node| node.outputs.len()),
             ExprKind::If { then_branch, .. } => self.width(then_branch),
+            ExprKind::When { expr, .. } => self.width(expr),
+            ExprKind::Merge { cases, .. } => cases.first().map_or(1, |case| self.width(&case.expr)),
             ExprKind::Unary {
                 op: UnaryOp::Pre,
                 operand,
@@ -926,7 +1021,6 @@ impl<'a> Machine<'a> {
         expr: &'a ast::Expr,
         component: usize,
     ) -> Result<Value, SimError> {
-        let first_step = self.steps_done == 0;
         let remembered = |machine: &Self| {
             // Inside an indexed definition, the element being computed.
             let path: Vec<usize> = match &machine.bound {
@@ -1022,16 +1116,23 @@ impl<'a> Machine<'a> {
                 }
                 Value::Nil
             }
+            // After a restart, as in the first step, `pre` has no value.
             ExprKind::Unary {
                 op: UnaryOp::Pre, ..
-            } => remembered(self),
+            } => {
+                if self.clocking(index)?.1 {
+                    Value::Nil
+                } else {
+                    remembered(self)
+                }
+            }
             ExprKind::Unary { op, operand, .. } => unary(*op, self.eval(index, operand)?),
             ExprKind::Binary {
                 op: BinaryOp::Fby,
                 lhs,
                 ..
             } => {
-                if first_step {
+                if self.first(index)? {
                     self.component(index, lhs, component)?
                 } else {
                     remembered(self)
@@ -1042,7 +1143,10 @@ impl<'a> Machine<'a> {
                 lhs,
                 rhs,
                 ..
-            } => self.component(index, if first_step { lhs } else { rhs }, component)?,
+            } => {
+                let first = self.first(index)?;
+                self.component(index, if first { lhs } else { rhs }, component)?
+            }
             ExprKind::Binary {
                 op,
                 op_span,
@@ -1062,15 +1166,48 @@ impl<'a> Machine<'a> {
                 Value::Bool(false) => self.component(index, else_branch, component)?,
                 _ => Value::Nil,
             },
-            ExprKind::Call { callee, .. } => {
+            ExprKind::Call { callee, clock, .. } => {
                 let child = *self.instances[index].calls.get(&expr.span).ok_or_else(|| {
                     SimError::at(format!("unknown node `{}`", callee.name), callee.span)
                 })?;
+                // An activated node that does not step keeps its last outputs,
+                // or gives its defaults before its first step.
+                let activated = clock.as_ref().filter(|clock| clock.every.is_some());
+                if let Some(clock) = activated
+                    && !self.clocking(child)?.0
+                {
+                    if self.first(index)? {
+                        return match clock.defaults.as_ref().and_then(|d| d.get(component)) {
+                            Some(default) => self.component(index, default, 0),
+                            None => Ok(Value::Nil),
+                        };
+                    }
+                    return Ok(self.instances[index]
+                        .held
+                        .get(&expr.span)
+                        .and_then(|outputs| outputs.get(component))
+                        .cloned()
+                        .unwrap_or(Value::Nil));
+                }
                 let node = self.instances[child]
                     .node
                     .expect("a call has a node instance");
                 let output = &node.outputs[component].name;
                 self.variable(child, &output.name, output.span)?
+            }
+            ExprKind::When { expr: sampled, .. } => self.component(index, sampled, component)?,
+            ExprKind::Merge { on, cases } => {
+                let value = self.variable(index, &on.name, on.span)?;
+                let case = cases.iter().find(|case| match (&case.label, &value) {
+                    (ast::ClockValue::True, Value::Bool(value)) => *value,
+                    (ast::ClockValue::False, Value::Bool(value)) => !*value,
+                    (ast::ClockValue::Variant(label), Value::Enum(value)) => label.name == *value,
+                    _ => false,
+                });
+                match case {
+                    Some(case) => self.component(index, &case.expr, component)?,
+                    None => Value::Nil,
+                }
             }
         })
     }

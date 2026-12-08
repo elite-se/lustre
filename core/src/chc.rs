@@ -47,6 +47,7 @@ impl Horn {
         let memories = step.memories(0)?;
         let mut declarations = position.declarations;
         declarations.extend(step.take_pending());
+        position.constraints.extend(step.take_pending_constraints());
 
         // The state, and its value after the step.
         let mut state: Vec<(String, Sort)> = vec![(FIRST.to_owned(), Sort::Bool)];

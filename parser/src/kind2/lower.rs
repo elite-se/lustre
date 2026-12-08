@@ -434,12 +434,16 @@ impl Lowerer<'_> {
                 .map(|list| var_decls(&list.paramGroup_all()))
                 .unwrap_or_default()
         };
+        for list in [&ctx.inputs, &ctx.outputs].into_iter().flatten() {
+            self.check_clocked_declarations(&list.paramGroup_all(), "an input or output");
+        }
 
         let mut locals = Vec::new();
         let mut constants = Vec::new();
         for local in ctx.localDecl_all() {
             match &*local {
                 LocalDeclContextAll::LocalVarsContext(vars) => {
+                    self.check_clocked_declarations(&vars.paramGroup_all(), "a local variable");
                     locals.extend(var_decls(&vars.paramGroup_all()));
                 }
                 LocalDeclContextAll::LocalConstsContext(consts) => {
@@ -617,6 +621,19 @@ impl Lowerer<'_> {
             }
             ExprContextAll::UnaryContext(unary) => {
                 let token = unary.op.as_deref().and_then(real_token);
+                if let Some(token) = token.filter(|token| token.get_text() == "current") {
+                    self.unsupported(
+                        "`current` is not supported",
+                        token_span(token),
+                        "Kind 2 3.0.0 has no `current`",
+                        "`merge(c; e when c; d when not c)` is `e` where `c` holds and `d` \
+                         elsewhere; an activated node keeps its last outputs between its steps",
+                    );
+                    return ast::Expr {
+                        kind: ExprKind::Error,
+                        span,
+                    };
+                }
                 match token.and_then(|token| Some((token, unary_op(token.get_text())?))) {
                     Some((token, (op, lustre))) => {
                         self.check_operator(token, lustre);
@@ -716,12 +733,165 @@ impl Lowerer<'_> {
                 Some(callee) => ExprKind::Call {
                     callee,
                     args: call.expr_all().iter().map(|arg| self.expr(arg)).collect(),
+                    clock: None,
+                },
+                None => ExprKind::Error,
+            },
+            ExprContextAll::ClockedContext(clocked) => {
+                match clocked
+                    .clockedCall()
+                    .and_then(|call| self.clocked_call(&call))
+                {
+                    Some((callee, clock)) => ExprKind::Call {
+                        callee,
+                        args: self.call_args(clocked.callArgs()),
+                        clock: Some(Box::new(clock)),
+                    },
+                    None => ExprKind::Error,
+                }
+            }
+            ExprContextAll::CondactContext(condact) => {
+                match condact.callee.as_deref().and_then(ident) {
+                    Some(callee) => {
+                        let mut exprs = condact.expr_all().into_iter();
+                        let every = exprs.next().map(|every| self.expr(&every));
+                        let defaults = exprs.map(|default| self.expr(&default)).collect();
+                        let keyword = token_span(&*condact.start());
+                        ExprKind::Call {
+                            callee,
+                            args: self.call_args(condact.callArgs()),
+                            clock: Some(Box::new(ast::CallClock {
+                                form: ast::CallForm::Condact,
+                                every,
+                                restart: None,
+                                defaults: Some(defaults),
+                                span: keyword,
+                            })),
+                        }
+                    }
+                    None => ExprKind::Error,
+                }
+            }
+            ExprContextAll::MergeContext(merge) => match merge.on.as_deref().and_then(ident) {
+                Some(on) => {
+                    let cases = merge.mergeCase_all();
+                    let cases = if cases.is_empty() {
+                        // `merge(c; a; b)`: the case for `true`, then for `false`.
+                        merge
+                            .expr_all()
+                            .iter()
+                            .zip([ast::ClockValue::True, ast::ClockValue::False])
+                            .map(|(expr, label)| {
+                                let expr = self.expr(expr);
+                                ast::MergeCase {
+                                    label,
+                                    label_span: expr.span,
+                                    expr,
+                                }
+                            })
+                            .collect()
+                    } else {
+                        cases
+                            .iter()
+                            .filter_map(|case| {
+                                let token = real_token(case.label.as_deref()?)?;
+                                let label = match token.get_text() {
+                                    "true" => ast::ClockValue::True,
+                                    "false" => ast::ClockValue::False,
+                                    _ => ast::ClockValue::Variant(ident(token)?),
+                                };
+                                Some(ast::MergeCase {
+                                    label,
+                                    label_span: token_span(token),
+                                    expr: self.operand(case.expr(), ctx_span(&**case)),
+                                })
+                            })
+                            .collect()
+                    };
+                    ExprKind::Merge { on, cases }
+                }
+                None => ExprKind::Error,
+            },
+            ExprContextAll::WhenContext(when) => match when.clock().and_then(|c| clock(&c)) {
+                Some(clock) => ExprKind::When {
+                    expr: Box::new(self.operand(when.expr(), span)),
+                    clock,
                 },
                 None => ExprKind::Error,
             },
             ExprContextAll::Error(_) => ExprKind::Error,
         };
         ast::Expr { kind, span }
+    }
+
+    /// `activate f every c initial default d`, or `restart f every r`, with
+    /// the callee.
+    fn clocked_call(
+        &mut self,
+        ctx: &ClockedCallContextAll<'_>,
+    ) -> Option<(ast::Ident, ast::CallClock)> {
+        let span = ctx_span(ctx);
+        let every = ctx.every.as_ref().map(|every| self.expr(every));
+        let Some(activated) = ctx.activated() else {
+            let callee = ident(ctx.callee.as_deref()?)?;
+            let clock = ast::CallClock {
+                form: ast::CallForm::Restart,
+                every: None,
+                restart: every,
+                defaults: None,
+                span,
+            };
+            return Some((callee, clock));
+        };
+        let callee = ident(activated.callee.as_deref()?)?;
+        let restart = activated.expr().map(|restart| self.expr(&restart));
+        // `initial default (a, b)` gives one value per output.
+        let defaults = ctx
+            .defaults
+            .as_ref()
+            .map(|defaults| match self.expr(defaults) {
+                ast::Expr {
+                    kind: ast::ExprKind::Tuple(elements),
+                    ..
+                } => elements,
+                single => vec![single],
+            });
+        let clock = ast::CallClock {
+            form: ast::CallForm::Activate,
+            every,
+            restart,
+            defaults,
+            span,
+        };
+        Some((callee, clock))
+    }
+
+    fn call_args(&mut self, ctx: Option<Rc<CallArgsContextAll<'_>>>) -> Vec<ast::Expr> {
+        ctx.map(|args| args.expr_all().iter().map(|arg| self.expr(arg)).collect())
+            .unwrap_or_default()
+    }
+
+    fn unsupported(&mut self, message: &str, span: Span, label: &str, help: &str) {
+        self.diagnostics.push(
+            Diagnostic::error(codes::UNSUPPORTED, message, span)
+                .label(label)
+                .help(help),
+        );
+    }
+
+    /// Kind 2 has no variables on a clock: `x: int when c`.
+    fn check_clocked_declarations(&mut self, groups: &[Rc<ParamGroupContextAll<'_>>], what: &str) {
+        for group in groups {
+            if let Some(clock) = group.clock() {
+                self.unsupported(
+                    &format!("{what} cannot be on a clock"),
+                    ctx_span(&*clock),
+                    "Kind 2 3.0.0 does not support clocked variables",
+                    "declare the variable on the base clock; `merge` and activated nodes \
+                     give values that depend on a clock",
+                );
+            }
+        }
     }
 
     /// Kind 2 does not chain shifts: `a lsh b lsh c` needs parentheses.
@@ -803,6 +973,21 @@ fn idents(terminals: &[Rc<Terminal<'_>>]) -> Vec<ast::Ident> {
         .filter(|terminal| terminal.symbol.get_token_type() == TOKEN_IDENT)
         .filter_map(|terminal| ident(&*terminal.symbol))
         .collect()
+}
+
+/// The clock of `e when c`.
+fn clock(ctx: &ClockContextAll<'_>) -> Option<ast::Clock> {
+    let name = ident(ctx.name.as_deref()?)?;
+    let value = match (ctx.variant.as_deref(), ctx.negated.as_deref()) {
+        (Some(variant), _) => ast::ClockValue::Variant(ident(variant)?),
+        (None, Some(_)) => ast::ClockValue::False,
+        (None, None) => ast::ClockValue::True,
+    };
+    Some(ast::Clock {
+        name,
+        value,
+        span: ctx_span(ctx),
+    })
 }
 
 fn var_decls(groups: &[Rc<ParamGroupContextAll<'_>>]) -> Vec<ast::VarDecl> {
@@ -916,6 +1101,10 @@ fn expr_span(ctx: &ExprContextAll<'_>) -> Span {
         ExprContextAll::RepeatContext(c) => ctx_span(c),
         ExprContextAll::UpdateContext(c) => ctx_span(c),
         ExprContextAll::LiteralContext(c) => ctx_span(c),
+        ExprContextAll::ClockedContext(c) => ctx_span(c),
+        ExprContextAll::CondactContext(c) => ctx_span(c),
+        ExprContextAll::MergeContext(c) => ctx_span(c),
+        ExprContextAll::WhenContext(c) => ctx_span(c),
         ExprContextAll::Error(c) => ctx_span(c),
     }
 }

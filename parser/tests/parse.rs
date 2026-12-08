@@ -1,6 +1,6 @@
 use lustre_parser::ast::{
-    Declaration, Expr, ExprKind, Item, MachineType, Node, NodeKind, Program, TypeKind, UnaryOp,
-    VarDecl,
+    Clock, ClockValue, Declaration, Expr, ExprKind, Item, MachineType, Node, NodeKind, Program,
+    TypeKind, UnaryOp, VarDecl,
 };
 use lustre_parser::{Dialect, Parsed, parse};
 
@@ -47,9 +47,43 @@ fn sexp(expr: &Expr) -> String {
             sexp(then_branch),
             sexp(else_branch)
         ),
-        ExprKind::Call { callee, args } => {
+        ExprKind::Call {
+            callee,
+            args,
+            clock,
+        } => {
             let args: Vec<String> = args.iter().map(sexp).collect();
-            format!("({} {})", callee.name, args.join(" "))
+            let call = format!("({} {})", callee.name, args.join(" "));
+            let Some(clock) = clock else {
+                return call;
+            };
+            let part = |word: &str, expr: &Option<Expr>| {
+                expr.as_ref()
+                    .map(|expr| format!(" {word} {}", sexp(expr)))
+                    .unwrap_or_default()
+            };
+            let defaults = clock
+                .defaults
+                .as_ref()
+                .map(|defaults| {
+                    let defaults: Vec<String> = defaults.iter().map(sexp).collect();
+                    format!(" default {}", defaults.join(" "))
+                })
+                .unwrap_or_default();
+            format!(
+                "({:?}{}{}{defaults} {call})",
+                clock.form,
+                part("every", &clock.every),
+                part("restart", &clock.restart)
+            )
+        }
+        ExprKind::When { expr, clock } => format!("(When {} {})", sexp(expr), clock_text(clock)),
+        ExprKind::Merge { on, cases } => {
+            let cases: Vec<String> = cases
+                .iter()
+                .map(|case| format!("{}:{}", value_text(&case.label), sexp(&case.expr)))
+                .collect();
+            format!("(Merge {} {})", on.name, cases.join(" "))
         }
         ExprKind::Tuple(elements) => {
             let elements: Vec<String> = elements.iter().map(sexp).collect();
@@ -72,6 +106,18 @@ fn sexp(expr: &Expr) -> String {
         ExprKind::ModeRef(path) => path.iter().map(|part| format!("::{}", part.name)).collect(),
         ExprKind::Error => "<error>".to_owned(),
     }
+}
+
+fn value_text(value: &ClockValue) -> String {
+    match value {
+        ClockValue::True => "true".to_owned(),
+        ClockValue::False => "false".to_owned(),
+        ClockValue::Variant(variant) => variant.name.clone(),
+    }
+}
+
+fn clock_text(clock: &Clock) -> String {
+    format!("{}({})", value_text(&clock.value), clock.name.name)
 }
 
 fn names(decls: &[VarDecl]) -> Vec<&str> {
@@ -169,6 +215,32 @@ fn operator_precedence_and_associativity() {
 /// The two places where Kind 2 deviates from Lustre V4. Both change what a
 /// program computes, so they are pinned here. Checked against Kind 2 3.0.0
 /// (unary minus) and its development branch (`fby`).
+#[test]
+fn clocks_parse_as_in_kind2() {
+    // `when` binds loosest of all.
+    assert_eq!(
+        tree_of("merge(c; a + 1 when c; 0 -> b when not c)"),
+        "(Merge c true:(When (Add a 1) true(c)) false:(When (Arrow 0 b) false(c)))"
+    );
+    assert_eq!(
+        tree_of("merge c (A -> a when A(c)) (B -> b)"),
+        "(Merge c A:(When a A(c)) B:b)"
+    );
+    assert_eq!(
+        tree_of("(activate f every a > 0 initial default (1, 2))(b)"),
+        "(Activate every (Gt a 0) default 1 2 (f b))"
+    );
+    assert_eq!(
+        tree_of("(activate (restart f every c) every a)(b)"),
+        "(Activate every a restart c (f b))"
+    );
+    assert_eq!(tree_of("(restart f every c)()"), "(Restart restart c (f ))");
+    assert_eq!(
+        tree_of("condact(a, f(b), 0)"),
+        "(Condact every a default 0 (f b))"
+    );
+}
+
 #[test]
 fn precedence_follows_kind2_where_it_differs_from_lustre_v4() {
     // Unary minus binds looser than `*`, `div` and `mod`: -(5 mod 3) = -2,

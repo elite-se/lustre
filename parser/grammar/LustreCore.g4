@@ -132,6 +132,9 @@ assertion
 // No two alternatives start with the same tokens. The parser then sees an
 // error at the token where it occurs, not at the end of a failed lookahead.
 //
+// `when` binds loosest, as in Kind 2, which allows it only as the whole of a
+// case of `merge`; the typechecker reports it anywhere else.
+//
 // `==`, `!=`, `!`, `&&` and `||` are not Lustre. The grammar accepts them so
 // that the parser can name the Lustre operator and carry on; the lowering
 // code reports them as errors. So is the update `a with .x = e`, which Kind 2
@@ -142,13 +145,17 @@ expr
     : expr '[' index=expr ']'                                          # index
     | expr '.' field=IDENT                                             # field
     | callee=IDENT '(' (expr (',' expr)*)? ')'                         # call
+    | '(' clockedCall ')' callArgs                                     # clocked
+    | 'condact' '(' expr ',' callee=IDENT callArgs (',' expr)* ')'     # condact
+    | 'merge' ( '(' on=IDENT ';' expr ';' expr ')'
+              | on=IDENT mergeCase+ )                                  # merge
     | kind=IDENT? '{' (fieldValue (';' fieldValue)* ';'?)? '}'         # record
     | '(' expr (',' expr)* ')'                                         # paren
     | '[' expr (',' expr)* ']'                                         # array
     | '::' IDENT ('::' IDENT)*                                         # modeRef
     | value=(BOOL | INT | REAL)                                        # literal
     | IDENT                                                            # name
-    | op=('not' | '!' | 'pre' | 'int' | 'real') expr                   # unary
+    | op=('not' | '!' | 'pre' | 'current' | 'int' | 'real') expr       # unary
     | expr '^' count=expr                                              # repeat
     | <assoc=right> expr op='fby' expr                                 # binary
     | expr op=('lsh' | 'rsh') expr                                     # binary
@@ -163,6 +170,35 @@ expr
     | 'if' expr 'then' expr 'else' expr                                # ite
     | op=MACHINE_TYPE expr                                             # unary
     | expr keyword='with' ('.' IDENT | '[' expr ']')+ '=' expr         # update
+    | expr 'when' clock                                                # when
+    ;
+
+// `(true -> e)`, `(A -> e)`: a case of `merge c (...) (...)`.
+mergeCase
+    : '(' label=(BOOL | IDENT) '->' expr ')'
+    ;
+
+// `activate N every c`, with what the outputs are before the first tick, or
+// `restart N every r`. An activated node may be restarted too.
+clockedCall
+    : 'activate' activated 'every' every=expr ('initial' 'default' defaults=expr)?
+    | 'restart' callee=IDENT 'every' every=expr
+    ;
+
+activated
+    : callee=IDENT
+    | '(' 'restart' callee=IDENT 'every' expr ')'
+    ;
+
+callArgs
+    : '(' (expr (',' expr)*)? ')'
+    ;
+
+// The clock of `e when c`: `c`, `not c`, or `A(c)` for a value of an
+// enumeration.
+clock
+    : negated='not'? (name=IDENT | '(' name=IDENT ')')
+    | variant=IDENT '(' name=IDENT ')'
     ;
 
 BOOL       : 'true' | 'false' ;

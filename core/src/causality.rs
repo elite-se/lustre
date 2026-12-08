@@ -243,7 +243,62 @@ impl Pass<'_> {
                 }
                 branches
             }
-            ExprKind::Call { callee, args } => {
+            ExprKind::When { expr, clock } => {
+                let mut needed = self.needs(expr)?;
+                for component in &mut needed {
+                    component.insert(clock.name.name.clone());
+                }
+                needed
+            }
+            ExprKind::Merge { on, cases } => {
+                let mut needed: Option<Vec<BTreeSet<String>>> = None;
+                for case in cases {
+                    let case = self.needs(&case.expr)?;
+                    needed = Some(match needed {
+                        None => case,
+                        Some(before) => pairwise(before, case),
+                    });
+                }
+                let mut needed = needed.unwrap_or_else(|| vec![BTreeSet::new()]);
+                for component in &mut needed {
+                    component.insert(on.name.clone());
+                }
+                needed
+            }
+            ExprKind::Call {
+                callee,
+                args,
+                clock: Some(clock),
+            } => {
+                // The outputs need what the call needs, and the clocking: in a
+                // step of the node, its outputs are its own; elsewhere they
+                // are the defaults or the last ones.
+                let plain = ast::Expr {
+                    kind: ExprKind::Call {
+                        callee: callee.clone(),
+                        args: args.clone(),
+                        clock: None,
+                    },
+                    span: Span::new(0, 0),
+                };
+                let mut needed = self.needs(&plain)?;
+                let mut clocking = BTreeSet::new();
+                for condition in clock.every.iter().chain(&clock.restart) {
+                    clocking.extend(self.needs(condition)?.into_iter().flatten());
+                }
+                for (at, component) in needed.iter_mut().enumerate() {
+                    component.extend(clocking.iter().cloned());
+                    if let Some(default) = clock.defaults.as_ref().and_then(|d| d.get(at)) {
+                        component.extend(self.needs(default)?.into_iter().flatten());
+                    }
+                }
+                needed
+            }
+            ExprKind::Call {
+                callee,
+                args,
+                clock: None,
+            } => {
                 let mut arguments = Vec::new();
                 for arg in args {
                     let needed: BTreeSet<String> = self.needs(arg)?.into_iter().flatten().collect();

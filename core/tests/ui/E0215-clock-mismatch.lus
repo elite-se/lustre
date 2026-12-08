@@ -1,0 +1,16 @@
+-- Values on the wrong clock, as Kind 2 reports them.
+type mode = enum { Off, On, Fault };
+
+node count() returns (n: int);
+let
+  n = 0 -> pre n + 1;
+tel
+
+node n(c, d: bool; m: mode; x: int) returns (a, b, e, f, g: int);
+let
+  a = merge(c; x when d; 0 when not c);
+  b = merge c (false -> 0) (true -> x);
+  e = merge m (Off -> 0) (On -> x when On(m));
+  f = (activate count every c)();
+  g = (x when c) + 1;
+tel

@@ -1,0 +1,5 @@
+-- A case of `merge c (...)` starts with the value it is for.
+node n(c: bool; x: int) returns (y: int);
+let
+  y = merge c (x when c) (0 when not c);
+tel

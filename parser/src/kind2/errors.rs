@@ -300,6 +300,24 @@ fn syntax_error(
                     "a contract comes right after the node's signature, before its local variables",
                 );
             }
+            // Inside `merge c (...)`, before the next `;`.
+            let before = &source[..found_span.start];
+            let in_merge = before
+                .rfind("merge")
+                .is_some_and(|at| !before[at..].contains(';'));
+            if expected == "`->`" && in_merge {
+                return diagnostic
+                    .note(
+                        "a case of `merge c (...) (...)` is a value of `c`, `->` and an expression",
+                    )
+                    .help("write `merge c (true -> a) (false -> b)`, or `merge(c; a; b)`");
+            }
+            // Where a name could stand, a clock keyword was meant as one.
+            if KEYWORDS.contains(&found_span.text(source)) && expected.contains("identifier") {
+                return diagnostic
+                    .note(format!("`{}` is a keyword", found_span.text(source)))
+                    .help("choose another name");
+            }
             if RESERVED.contains(&found_span.text(source)) {
                 return diagnostic
                     .note(format!(
@@ -393,8 +411,17 @@ const GROUPS: &[Group] = &[
             "INT",
         ],
         // A conversion to a machine integer, `int8 e`; an array, `[a, b]`;
-        // a record without its type's name, which is reported; a mode, `::m`.
-        optional: &["MACHINE_TYPE", "'['", "'{'", "'::'"],
+        // a record without its type's name, which is reported; a mode, `::m`;
+        // the clocks, and `current`, which is reported.
+        optional: &[
+            "MACHINE_TYPE",
+            "'['",
+            "'{'",
+            "'::'",
+            "'merge'",
+            "'condact'",
+            "'current'",
+        ],
     },
     Group {
         description: "a type",
@@ -407,7 +434,9 @@ const GROUPS: &[Group] = &[
             "'*'", "'/'", "'div'", "'mod'", "'+'", "'-'", "'='", "'<>'", "'<'", "'<='", "'>'",
             "'>='", "'and'", "'or'", "'xor'", "'=>'", "'->'", "'fby'",
         ],
-        optional: &["'lsh'", "'rsh'", "'^'", "'['", "AND_THEN", "OR_ELSE"],
+        optional: &[
+            "'lsh'", "'rsh'", "'^'", "'['", "AND_THEN", "OR_ELSE", "'when'",
+        ],
     },
     Group {
         description: "an equation",
@@ -438,18 +467,14 @@ pub(super) fn is_weak_resume_point(display_name: &str) -> bool {
     }) || FOREIGN.contains(&display_name)
 }
 
+/// Keywords of clocks, which a reader may take for names.
+const KEYWORDS: &[&str] = &[
+    "when", "current", "condact", "activate", "restart", "every", "merge", "initial", "default",
+];
+
 /// The words of the `RESERVED` token in `Kind2.g4`.
 const RESERVED: &[&str] = &[
     "in",
-    "when",
-    "current",
-    "condact",
-    "activate",
-    "restart",
-    "every",
-    "merge",
-    "initial",
-    "default",
     "frame",
     "any",
     "choose",

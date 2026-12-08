@@ -29,6 +29,15 @@ const keywords = new Set([
   "mod",
   "lsh",
   "rsh",
+  "when",
+  "merge",
+  "activate",
+  "restart",
+  "every",
+  "initial",
+  "default",
+  "condact",
+  "current",
 ]);
 const types = new Set([
   "bool",

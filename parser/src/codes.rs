@@ -8,6 +8,7 @@ pub const FOREIGN_OPERATOR: Code = Code("E0003");
 pub const KEYWORD_PER_TYPE: Code = Code("E0004");
 pub const UNTYPED_CONSTANT: Code = Code("E0005");
 pub const IGNORED_CONTRACT: Code = Code("W0006");
+pub const UNSUPPORTED: Code = Code("E0007");
 
 pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
@@ -39,5 +40,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
         code: IGNORED_CONTRACT,
         summary: "a contract in a line comment, which is not read",
         text: include_str!("explanations/W0006.md"),
+    },
+    Explanation {
+        code: UNSUPPORTED,
+        summary: "a construct that Kind 2 parses but does not support",
+        text: include_str!("explanations/E0007.md"),
     },
 ];

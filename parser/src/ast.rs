@@ -277,6 +277,69 @@ pub struct Ident {
     pub span: Span,
 }
 
+/// The clock of `e when c`: where variable `name` has the value `value`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clock {
+    pub name: Ident,
+    pub value: ClockValue,
+    pub span: Span,
+}
+
+/// A value that a clock ticks at, and the label of a case of `merge`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClockValue {
+    /// `c`, or `true` as a label.
+    True,
+    /// `not c`, or `false` as a label.
+    False,
+    /// `A(c)`, or `A` as a label: a value of an enumeration.
+    Variant(Ident),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeCase {
+    pub label: ClockValue,
+    /// Where the label is written; for `merge(c; a; b)`, the case itself.
+    pub label_span: Span,
+    pub expr: Expr,
+}
+
+/// How a call is clocked: `(activate f every c initial default d)(args)`,
+/// `(restart f every r)(args)` or `condact(c, f(args), d)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallClock {
+    pub form: CallForm,
+    /// Where the node takes a step: `every c` of `activate`, the first
+    /// argument of `condact`. Without it, in every step of the caller.
+    pub every: Option<Expr>,
+    /// Where the node starts again as in its first step: `every r` of
+    /// `restart`.
+    pub restart: Option<Expr>,
+    /// The outputs before the first step: `initial default` or the defaults
+    /// of `condact`. Kind 2 leaves them out only inside `merge`.
+    pub defaults: Option<Vec<Expr>>,
+    /// The words around the callee, for diagnostics: from `(` to `)` of the
+    /// clocking part, or `condact`.
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallForm {
+    Activate,
+    Restart,
+    Condact,
+}
+
+impl CallClock {
+    /// The expressions of the clocking, in source order.
+    pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        self.every
+            .iter()
+            .chain(&self.restart)
+            .chain(self.defaults.iter().flatten())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VarDecl {
     pub name: Ident,
@@ -361,9 +424,14 @@ impl Expr {
                 then_branch,
                 else_branch,
             } => vec![condition, then_branch, else_branch],
-            ExprKind::Call { args: elements, .. }
-            | ExprKind::Tuple(elements)
-            | ExprKind::Array(elements) => elements.iter().collect(),
+            ExprKind::Call { args, clock, .. } => clock
+                .iter()
+                .flat_map(|clock| clock.exprs())
+                .chain(args)
+                .collect(),
+            ExprKind::When { expr, .. } => vec![expr],
+            ExprKind::Merge { cases, .. } => cases.iter().map(|case| &case.expr).collect(),
+            ExprKind::Tuple(elements) | ExprKind::Array(elements) => elements.iter().collect(),
             ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
                 vec![a, b]
             }
@@ -396,9 +464,14 @@ impl Expr {
                 then_branch.walk(visit);
                 else_branch.walk(visit);
             }
-            ExprKind::Call { args: elements, .. }
-            | ExprKind::Tuple(elements)
-            | ExprKind::Array(elements) => {
+            ExprKind::Call { args, clock, .. } => {
+                for part in clock.iter().flat_map(|clock| clock.exprs()).chain(args) {
+                    part.walk(visit);
+                }
+            }
+            ExprKind::When { expr, .. } => expr.walk(visit),
+            ExprKind::Merge { cases, .. } => cases.iter().for_each(|case| case.expr.walk(visit)),
+            ExprKind::Tuple(elements) | ExprKind::Array(elements) => {
                 elements.iter().for_each(|element| element.walk(visit));
             }
             ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
@@ -445,9 +518,22 @@ pub enum ExprKind {
         then_branch: Box<Expr>,
         else_branch: Box<Expr>,
     },
+    /// A call, perhaps clocked: `(activate f every c)(x)`.
     Call {
         callee: Ident,
         args: Vec<Expr>,
+        clock: Option<Box<CallClock>>,
+    },
+    /// `e when c`: `e` where clock `c` ticks.
+    When {
+        expr: Box<Expr>,
+        clock: Clock,
+    },
+    /// `merge(c; a; b)` or `merge c (true -> a) (false -> b)`: the value of
+    /// the case whose label is the value of `on`.
+    Merge {
+        on: Ident,
+        cases: Vec<MergeCase>,
     },
     /// `(a, b)`: at least two elements.
     Tuple(Vec<Expr>),

@@ -164,6 +164,11 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
         return Err(ProveError("the program has errors".to_owned()));
     }
     let system = System::new(analysis, node)?;
+    if system.has_clocks() {
+        return Err(ProveError(
+            "the state graph does not show activated or restarted nodes yet".to_owned(),
+        ));
+    }
     let instances: Vec<(&str, &ast::Node)> = system.instances().collect();
     let part_names = instance_names(instances.iter().map(|(path, _)| *path));
     let signature = analysis
