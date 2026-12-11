@@ -96,6 +96,49 @@ bodyItem
     | assertion
     | property
     | mainAnnotation
+    | ifBlock
+    | whenBlock
+    | condBlock
+    | frameBlock
+    ;
+
+// Kind 2's blocks of equations. The lowering code turns each into one
+// equation per variable it defines, and reports the items that Kind 2 does
+// not allow inside: assertions, properties, `--%MAIN`, and some blocks in
+// others.
+//
+// `if c then ... elsif d then ... else ... fi`
+ifBlock
+    : 'if' expr 'then' branch elsifBranch* ('else' otherwise=branch)? 'fi'
+    ;
+
+elsifBranch
+    : 'elsif' expr 'then' branch
+    ;
+
+branch
+    : bodyItem+
+    ;
+
+// `when c then ... else ... end`: a lazy `if`, whose branches have no state.
+whenBlock
+    : 'when' expr 'then' branch 'else' otherwise=branch 'end'
+    ;
+
+// `cond | c: ... | d: ... otherwise: ... end`: `when` blocks, one in another.
+condBlock
+    : 'cond' condCase+ 'otherwise' ':' otherwise=branch 'end'
+    ;
+
+condCase
+    : '|' expr ':' branch
+    ;
+
+// `frame (y, z) y = 0; let ... tel`: in the body, a variable of the header
+// that a branch leaves undefined keeps its value; before the first step, the
+// initialization gives it one.
+frameBlock
+    : keyword='frame' '(' IDENT (',' IDENT)* ')' equation* 'let' bodyItem* 'tel'
     ;
 
 // Also in a block comment, one property each: `(*%PROPERTY e; *)`. Kind 2
@@ -141,10 +184,10 @@ INCLUDE : 'include' [ \t\r\n]* '"' ~["\r\n]* '"'? ;
 // Words that Kind 2 reserves for features that the dialect does not have
 // yet. No rule uses them, so they are never names.
 RESERVED
-    : 'in' | 'frame' | 'any' | 'choose' | 'forall'
+    : 'in' | 'any' | 'choose' | 'forall'
     | 'exists' | 'at' | 'within' | 'from' | 'provided' | 'reachable'
-    | 'assumption_vars' | 'opaque' | 'transparent' | 'elsif'
-    | 'fi' | 'cond' | 'otherwise' | 'end' | 'uint' | 'sint' | 'subtype'
+    | 'assumption_vars' | 'opaque' | 'transparent'
+    | 'uint' | 'sint' | 'subtype'
     | 'history' | 'map' | 'set'
     ;
 

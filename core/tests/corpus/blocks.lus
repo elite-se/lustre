@@ -1,0 +1,29 @@
+-- Kind 2's blocks of equations: a `cond` block, a frame whose counters keep
+-- their values where a branch of its `if` block leaves them undefined, and a
+-- `when` block.
+type state = enum { Idle, Heating, Cooling };
+
+node blocks(temperature: int; enabled, reset: bool)
+returns (state: state; heated, cooled: int; offset: int);
+let
+  cond
+  | not enabled: state = Idle;
+  | temperature < 18: state = Heating;
+  otherwise: state = if temperature > 24 then Cooling else Idle;
+  end
+
+  frame (heated, cooled)
+    heated = 0; cooled = 0;
+  let
+    if reset then heated = 0; cooled = 0;
+    elsif state = Heating then heated = (0 -> pre heated) + 1;
+    elsif state = Cooling then cooled = (0 -> pre cooled) + 1;
+    fi
+  tel
+
+  when enabled then offset = temperature - 21; else offset = 0; end
+
+  check "counts are not negative" heated >= 0 and cooled >= 0;
+  check "idle when disabled" not enabled => state = Idle;
+  check "never both" not (state = Heating and state = Cooling);
+tel

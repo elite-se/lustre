@@ -524,7 +524,12 @@ const GROUPS: &[Group] = &[
     Group {
         description: "an equation",
         required: &["'('", "IDENT", "'assert'"],
+        // Kind 2's blocks of equations.
         optional: &[
+            "'if'",
+            "'when'",
+            "'cond'",
+            "'frame'",
             "'check'",
             "PROPERTY",
             "MAIN",
@@ -568,7 +573,6 @@ const KEYWORDS: &[&str] = &[
 /// The words of the `RESERVED` token in `Kind2.g4`.
 const RESERVED: &[&str] = &[
     "in",
-    "frame",
     "any",
     "choose",
     "forall",
@@ -581,11 +585,6 @@ const RESERVED: &[&str] = &[
     "assumption_vars",
     "opaque",
     "transparent",
-    "elsif",
-    "fi",
-    "cond",
-    "otherwise",
-    "end",
     "uint",
     "sint",
     "subtype",

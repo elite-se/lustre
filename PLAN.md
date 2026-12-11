@@ -1271,7 +1271,7 @@ accepts and proves nearly all of it. 74 probes, each run through Kind 2:
 | `param k: int;` | A constant without a value, as `const k: int;`. | Done (section 7.23). |
 | `assumption_vars x;` in a contract | Accepted. | To probe: what it changes. |
 | `opaque node`, `transparent node` | Opaque: a call is known by its contract alone (`f(x) = x + 1` is then not provable from `y >= x`); needs a contract. Transparent: the body. | Medium: the contracts of M6 exist. |
-| `if c then ... elsif ... else ... fi`, `when c then ... else ... end`, `cond \| c: ... otherwise: ... end`, `frame (y) init let ... tel` in node bodies | Accepted; a variable that a branch does not define keeps its value in a frame. | Medium: lowered to equations. |
+| `if c then ... elsif ... else ... fi`, `when c then ... else ... end`, `cond \| c: ... otherwise: ... end`, `frame (y) init let ... tel` in node bodies | Accepted; a variable that a branch does not define keeps its value in a frame. | Done (section 7.24). |
 | `subtype { n: int \| p }`, `x: int \| p`; `any { ... }`, `choose { ... }`, `any@<T>` | Inputs assume it, outputs and locals check it (`SubType` properties). | Medium. |
 | `check reachable p` with `from`, `within`, `at`; `check p provided q` | Reachability verdicts (reachable at step k, unreachable); `provided` checks that its guard is reachable too. | Medium: new property kinds, in the prover, the reports and the web app. |
 | Tuples: `[int, bool]`, `'(x, true)`, `t[0]` | Accepted. | Medium. |
@@ -1307,6 +1307,40 @@ except type ascription, which moved to the refinement types (below).
 - **Z3 versions**: a test run outside `mise exec` used Homebrew's Z3 5.5.0, and one
   recorded verdict of the web examples changed its engine (still valid). The pinned
   5.4.1 gives the record; run tests through moon or `mise exec`.
+
+### 7.24 M8 results: blocks of equations
+
+**Kind 2's blocks work**, from its own desugaring (`lustreDesugarIfBlocks.ml`,
+`lustreDesugarFrameBlocks.ml`): 47 probes of what is accepted and rejected, 15
+traces of Kind 2's interpreter and 4 programs of verdicts agree, except one program
+on which Kind 2 fails (`kind2-caveats.md`, entry 9).
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| `if c then ... elsif d then ... else ... fi`: one equation per variable, `y = if c then a else if d then b else e`. Outside a frame, a variable is defined in every branch, also the implicit `else`. `if` blocks nest. | Same (E0008). |
+| `when c then ... else ... end`, `cond \| c: ... \| d: ... otherwise: ... end`: lazy `if`s; every branch defines every variable, also in a frame; no state in the branches. | Same (E0008, E0210). |
+| `frame (y, z) y = i; let ... tel`: a branch that leaves `y` undefined gives `i -> pre y`, or `pre y` without `i`; a variable of the header that the body leaves undefined is `i -> pre y`, or `pre y`; one that the body defines directly ignores `i`. The body and the initializations define only the header's variables; the initializations have no `pre` or `->`, but may call nodes; no frame in a function. Kind 2 warns "Uninitialized frame block variable" where the result reads an unguarded `pre`. | Same; the warning is W0009, at `frame`. |
+| No assertion, property or `--%MAIN` in a block; no frame in another block; no `when` in an `if`, no `if` in a `when`. | Same (E0008). |
+| `y, z = (a, b)` and `y, z = f(x)` in a branch; arrays by element (`a[i] = ...`), with other index names in other branches. | Same: a call with several outputs moves to new local variables (`y~1`) outside the block. |
+| An array by element in one branch and whole in another fails (entry 9). | Read plainly: the whole array is indexed. |
+
+- **Where**: the parser's lowering (`parser/src/kind2/blocks.rs`), since it is all
+  syntax; nothing after the parser knows blocks. Each generated expression has a
+  place of its own (a variable's `if` reaches from the block to the variable, a
+  frame's `pre y` stands at `y` in the header), because later passes key facts by
+  place; with one place for all, two variables' `pre`s were mixed up.
+- **The unguarded `pre`** of the rule now lives in the AST
+  (`Expr::unguarded_pres`), shared by W0205 and W0009. W0205 runs on the generated
+  equations, as Kind 2's check does: a generated `pre y` is reported at `y` in the
+  header, where Kind 2 reports it at `frame`.
+- **Corpus**: `blocks.lus`, a thermostat with a `cond` block, a frame of counters and
+  a `when` block; its 30-step trace agrees with Kind 2's interpreter, its properties
+  are valid in both tools.
+- **Differs**: a call with several outputs in a `when` block moves out of the block,
+  so a node call there is not reported, where Kind 2 reports one.
+- **CI**: besides the tests, CI now builds `lustre` for Linux, Windows and macOS on
+  amd64 and arm64 (macOS amd64 is cross-compiled; tried locally), from a parser
+  generated once.
 
 ## 8. Risks
 

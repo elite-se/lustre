@@ -9,6 +9,8 @@ pub const KEYWORD_PER_TYPE: Code = Code("E0004");
 pub const UNTYPED_CONSTANT: Code = Code("E0005");
 pub const IGNORED_CONTRACT: Code = Code("W0006");
 pub const UNSUPPORTED: Code = Code("E0007");
+pub const BLOCK: Code = Code("E0008");
+pub const UNINITIALIZED_FRAME_VARIABLE: Code = Code("W0009");
 
 pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
@@ -45,5 +47,15 @@ pub const EXPLANATIONS: &[Explanation] = &[
         code: UNSUPPORTED,
         summary: "a construct that Kind 2 parses but does not support",
         text: include_str!("explanations/E0007.md"),
+    },
+    Explanation {
+        code: BLOCK,
+        summary: "a block of equations that breaks Kind 2's rules for blocks",
+        text: include_str!("explanations/E0008.md"),
+    },
+    Explanation {
+        code: UNINITIALIZED_FRAME_VARIABLE,
+        summary: "a frame variable that may have no value in the first step",
+        text: include_str!("explanations/W0009.md"),
     },
 ];

@@ -9,6 +9,7 @@ use antlr4rust::parser_rule_context::ParserRuleContext;
 use antlr4rust::token::Token;
 use antlr4rust::tree::TerminalNode;
 
+use super::blocks::{self, BodyItem};
 use super::{hex, span_from};
 use crate::generated::kind2parser::*;
 use crate::generated::kind2parser::{
@@ -537,18 +538,32 @@ impl Lowerer<'_> {
             );
         }
 
+        let inputs = params(&ctx.inputs);
+        let outputs = params(&ctx.outputs);
+        let items: Vec<BodyItem> = ctx
+            .bodyItem_all()
+            .iter()
+            .filter_map(|item| self.item(item))
+            .collect();
+        let declared = inputs
+            .iter()
+            .chain(&outputs)
+            .chain(&locals)
+            .map(|decl| (decl.name.name.clone(), decl.ty.clone()))
+            .collect();
+        let mut desugar =
+            blocks::Desugar::new(self.diagnostics, declared, kind == ast::NodeKind::Function);
+        let body = desugar.body(items);
+        locals.extend(desugar.new_locals);
+
         Some(ast::Node {
             kind,
             name,
-            inputs: params(&ctx.inputs),
-            outputs: params(&ctx.outputs),
+            inputs,
+            outputs,
             locals,
             constants,
-            body: ctx
-                .bodyItem_all()
-                .iter()
-                .filter_map(|item| self.item(item))
-                .collect(),
+            body,
             // `--%MAIN;` marks the node; `--!MAIN : false;` does not.
             is_main: ctx.bodyItem_all().iter().any(|item| {
                 item.mainAnnotation().is_some_and(|main| {
@@ -571,9 +586,126 @@ impl Lowerer<'_> {
             .any(|start| (span.start..=span.end).contains(&start))
     }
 
-    fn item(&mut self, ctx: &BodyItemContextAll<'_>) -> Option<ast::Item> {
+    fn item(&mut self, ctx: &BodyItemContextAll<'_>) -> Option<BodyItem> {
         if let Some(equation) = ctx.equation() {
-            let span = ctx_span(&*equation);
+            return self
+                .equation(&equation)
+                .map(|e| BodyItem::Item(ast::Item::Equation(e)));
+        }
+        if let Some(main) = ctx.mainAnnotation() {
+            return Some(BodyItem::Main(ctx_span(&*main)));
+        }
+        if let Some(block) = ctx.ifBlock() {
+            return self.if_block(&block).map(BodyItem::Block);
+        }
+        if let Some(block) = ctx.whenBlock() {
+            let otherwise = self.branch(block.otherwise.as_deref());
+            return Some(BodyItem::Block(blocks::Block {
+                condition: self.operand(block.expr(), ctx_span(&*block)),
+                then_items: self.branch(block.branch(0).as_deref()),
+                else_items: otherwise,
+                lazy: true,
+                span: ctx_span(&*block),
+            }));
+        }
+        if let Some(block) = ctx.condBlock() {
+            // `cond | a: ... | b: ... otherwise: ... end` is
+            // `when a then ... else when b then ... else ... end end`.
+            let span = ctx_span(&*block);
+            let mut else_items = self.branch(block.otherwise.as_deref());
+            for case in block.condCase_all().iter().rev() {
+                let case_span = ctx_span(&**case);
+                else_items = vec![BodyItem::Block(blocks::Block {
+                    condition: self.operand(case.expr(), case_span),
+                    then_items: self.branch(case.branch().as_deref()),
+                    else_items,
+                    lazy: true,
+                    span: Span::new(case_span.start, span.end),
+                })];
+            }
+            return else_items.pop();
+        }
+        if let Some(frame) = ctx.frameBlock() {
+            let keyword = frame
+                .keyword
+                .as_deref()
+                .map_or(ctx_span(&*frame), token_span);
+            return Some(BodyItem::Frame(blocks::Frame {
+                variables: idents(&frame.IDENT_all()),
+                initial: frame
+                    .equation_all()
+                    .iter()
+                    .filter_map(|equation| self.equation(equation))
+                    .collect(),
+                body: frame
+                    .bodyItem_all()
+                    .iter()
+                    .filter_map(|item| self.item(item))
+                    .collect(),
+                keyword,
+            }));
+        }
+        if let Some(assertion) = ctx.assertion() {
+            let span = ctx_span(&*assertion);
+            let expr = self.operand(assertion.expr(), span);
+            return Some(BodyItem::Item(ast::Item::Assert(ast::Assert {
+                expr,
+                span,
+            })));
+        }
+        let property = ctx.property()?;
+        let span = ctx_span(&*property);
+        let name = property
+            .name
+            .as_deref()
+            .and_then(real_token)
+            .map(|name| name.get_text().trim_matches('"').to_owned());
+        let expr = self.operand(property.expr(), span);
+        Some(BodyItem::Item(ast::Item::Property(ast::Property {
+            name,
+            expr,
+            span,
+        })))
+    }
+
+    /// `if c then ... elsif d then ... else ... fi`: an `elsif` is an `if` in
+    /// the `else` branch.
+    fn if_block(&mut self, ctx: &IfBlockContextAll<'_>) -> Option<blocks::Block> {
+        let span = ctx_span(ctx);
+        let mut else_items = self.branch(ctx.otherwise.as_deref());
+        for elsif in ctx.elsifBranch_all().iter().rev() {
+            let elsif_span = ctx_span(&**elsif);
+            else_items = vec![BodyItem::Block(blocks::Block {
+                condition: self.operand(elsif.expr(), elsif_span),
+                then_items: self.branch(elsif.branch().as_deref()),
+                else_items,
+                lazy: false,
+                span: Span::new(elsif_span.start, span.end),
+            })];
+        }
+        Some(blocks::Block {
+            condition: self.operand(ctx.expr(), span),
+            then_items: self.branch(ctx.branch(0).as_deref()),
+            else_items,
+            lazy: false,
+            span,
+        })
+    }
+
+    fn branch(&mut self, ctx: Option<&BranchContextAll<'_>>) -> Vec<BodyItem> {
+        ctx.map(|branch| {
+            branch
+                .bodyItem_all()
+                .iter()
+                .filter_map(|item| self.item(item))
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    fn equation(&mut self, equation: &EquationContextAll<'_>) -> Option<ast::Equation> {
+        {
+            let span = ctx_span(equation);
             let mut lhs = Vec::new();
             let mut indices = Vec::new();
             let targets = equation.lhs()?.target_all();
@@ -599,27 +731,13 @@ impl Lowerer<'_> {
                 self.check_operator(op, "=");
             }
             let rhs = self.operand(equation.expr(), span);
-            return Some(ast::Item::Equation(ast::Equation {
+            Some(ast::Equation {
                 lhs,
                 indices,
                 rhs,
                 span,
-            }));
+            })
         }
-        if let Some(assertion) = ctx.assertion() {
-            let span = ctx_span(&*assertion);
-            let expr = self.operand(assertion.expr(), span);
-            return Some(ast::Item::Assert(ast::Assert { expr, span }));
-        }
-        let property = ctx.property()?;
-        let span = ctx_span(&*property);
-        let name = property
-            .name
-            .as_deref()
-            .and_then(real_token)
-            .map(|name| name.get_text().trim_matches('"').to_owned());
-        let expr = self.operand(property.expr(), span);
-        Some(ast::Item::Property(ast::Property { name, expr, span }))
     }
 
     /// Lowers a sub-expression that the grammar requires. If the parser could

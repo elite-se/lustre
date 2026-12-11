@@ -40,6 +40,12 @@ const keywords = new Set([
   "current",
   "param",
   "invariant",
+  "elsif",
+  "fi",
+  "cond",
+  "otherwise",
+  "end",
+  "frame",
 ]);
 const types = new Set([
   "bool",

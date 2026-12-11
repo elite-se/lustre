@@ -1,0 +1,16 @@
+warning[W0009]: frame variable `y` may have no value in the first step
+ --> W0009-uninitialized-frame-variable.lus:3:3
+  |
+3 |   frame (y)
+  |   ^^^^^ `y` reads a `pre` that no `->` guards
+  |
+  = help: give `y` an initialization after `frame (...)`, such as `y = 0;`, and guard its `pre`s with `->`
+
+warning[W0205]: `pre` has no value in the first step
+ --> W0009-uninitialized-frame-variable.lus:3:10
+  |
+3 |   frame (y)
+  |          ^ no `->` guards it
+  |
+  = note: in the first step, a proof lets it take any value of its type, and a simulation shows `_`
+  = help: give the first step a value of its own: `v -> pre e`

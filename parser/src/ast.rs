@@ -449,6 +449,137 @@ impl Expr {
         }
     }
 
+    /// [`Expr::children`], to change.
+    pub fn children_mut(&mut self) -> Vec<&mut Expr> {
+        match &mut self.kind {
+            ExprKind::Unary { operand, .. } => vec![operand],
+            ExprKind::Binary { lhs, rhs, .. } => vec![lhs, rhs],
+            ExprKind::If {
+                condition,
+                then_branch,
+                else_branch,
+                ..
+            } => vec![condition, then_branch, else_branch],
+            ExprKind::Call { args, clock, .. } => {
+                let mut children: Vec<&mut Expr> = Vec::new();
+                if let Some(clock) = clock {
+                    let CallClock {
+                        every,
+                        restart,
+                        defaults,
+                        ..
+                    } = &mut **clock;
+                    children.extend(every.iter_mut());
+                    children.extend(restart.iter_mut());
+                    children.extend(defaults.iter_mut().flatten());
+                }
+                children.extend(args.iter_mut());
+                children
+            }
+            ExprKind::When { expr, .. } => vec![expr],
+            ExprKind::Merge { cases, .. } => cases.iter_mut().map(|case| &mut case.expr).collect(),
+            ExprKind::Tuple(elements) | ExprKind::Array(elements) => elements.iter_mut().collect(),
+            ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
+                vec![a, b]
+            }
+            ExprKind::Field { record, .. } => vec![record],
+            ExprKind::Record { fields, .. } => fields.iter_mut().map(|(_, value)| value).collect(),
+            ExprKind::Bool(_)
+            | ExprKind::Int(_)
+            | ExprKind::Real(_)
+            | ExprKind::Name(_)
+            | ExprKind::ModeRef(_)
+            | ExprKind::Error => Vec::new(),
+        }
+    }
+
+    /// Writes `to` for every `Name(from)` in the expression.
+    pub fn rename(&mut self, from: &str, to: &str) {
+        if let ExprKind::Name(name) = &mut self.kind
+            && name == from
+        {
+            *name = to.to_owned();
+        }
+        for child in self.children_mut() {
+            child.rename(from, to);
+        }
+    }
+
+    /// The `pre`s in this expression that may be read in the first step,
+    /// where they have no value: those that no `->` guards, as Kind 2 3.0.0
+    /// finds them.
+    ///
+    /// The right operand of `a -> b` is guarded, and so is everything in it,
+    /// with two exceptions. The operand of a `pre` is not: in `0 -> pre pre x`
+    /// the inner `pre` reads before the first step. Nor are the arguments of a
+    /// call: a called node keeps state from its first step on. Kind 2 treats
+    /// the arguments of a function the same, though a function keeps none. The
+    /// clock and the defaults of an activated call keep the guard. The
+    /// operands of `and then`, `or else` and `==>`, and the branches of
+    /// `when c then a else b`, have no state at all, or an error says so;
+    /// they are left out.
+    pub fn unguarded_pres(&self) -> Vec<&Expr> {
+        let mut found = Vec::new();
+        self.find_unguarded_pres(false, &mut found);
+        found
+    }
+
+    fn find_unguarded_pres<'a>(&'a self, guarded: bool, found: &mut Vec<&'a Expr>) {
+        match &self.kind {
+            ExprKind::Unary {
+                op: UnaryOp::Pre,
+                operand,
+                ..
+            } => {
+                if !guarded {
+                    found.push(self);
+                }
+                operand.find_unguarded_pres(false, found);
+            }
+            ExprKind::Binary {
+                op: BinaryOp::Arrow,
+                lhs,
+                rhs,
+                ..
+            } => {
+                lhs.find_unguarded_pres(guarded, found);
+                rhs.find_unguarded_pres(true, found);
+            }
+            // `a fby b` is `a -> pre b`: `b` is the operand of a `pre`.
+            ExprKind::Binary {
+                op: BinaryOp::Fby,
+                lhs,
+                rhs,
+                ..
+            } => {
+                lhs.find_unguarded_pres(guarded, found);
+                rhs.find_unguarded_pres(false, found);
+            }
+            ExprKind::Binary {
+                op: BinaryOp::AndThen | BinaryOp::OrElse | BinaryOp::LazyImplies,
+                ..
+            } => {}
+            ExprKind::If {
+                condition,
+                lazy: true,
+                ..
+            } => condition.find_unguarded_pres(guarded, found),
+            ExprKind::Call { args, clock, .. } => {
+                for part in clock.iter().flat_map(|clock| clock.exprs()) {
+                    part.find_unguarded_pres(guarded, found);
+                }
+                for arg in args {
+                    arg.find_unguarded_pres(false, found);
+                }
+            }
+            _ => {
+                for child in self.children() {
+                    child.find_unguarded_pres(guarded, found);
+                }
+            }
+        }
+    }
+
     /// Calls `visit` on this expression and then on everything inside it.
     pub fn walk<'a>(&'a self, visit: &mut impl FnMut(&'a Expr)) {
         visit(self);

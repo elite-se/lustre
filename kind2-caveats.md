@@ -198,9 +198,30 @@ the way in.
 This toolchain reads every literal exactly: the property is valid. Hexadecimal reals
 (`0x1.8p-1`) are exact in Kind 2 too, and here.
 
+### 9. An `if` block that defines an array whole in one branch crashes
+
+```lustre
+node n(c: bool; x: int) returns (a: int^3);
+let
+  if c then a[i] = i + x; else a = [7, 8, 9]; fi
+tel
+```
+
+Kind 2 fails:
+
+```text
+Error opening input file 'n.lus': File "src/lustre/lustreAbstractInterpretation.ml", line 474, characters 11-17: Assertion failed
+```
+
+One branch defines `a` element by element, the other whole. With both branches
+element by element (`a[i] = ...` and `a[j] = ...`, even with other index names) or
+both whole, Kind 2 reads the block.
+
+This toolchain gives it its plain meaning: `a[i] = if c then i + x else [7, 8, 9][i]`.
+
 ## Questionable behaviour
 
-### 9. Slicing drops the assertions of a call that nothing checked reads
+### 10. Slicing drops the assertions of a call that nothing checked reads
 
 ```lustre
 node f(a: int) returns (b: int);
@@ -229,7 +250,7 @@ slicing changes a verdict looks unintended.
 This toolchain: feature `slicing`, on by default, does the same. Off, every call
 counts, and `z > 0` is valid.
 
-### 10. Slicing keeps some calls and not others for no clear reason
+### 11. Slicing keeps some calls and not others for no clear reason
 
 Slicing leaves out a call that nothing checked reads, with its properties and contract
 checks. A call of a node whose output has a subrange with constant bounds is kept, and
@@ -257,7 +278,7 @@ on `b` instead of the subrange, the call is left out and nothing of `f` is repor
 
 This toolchain: feature `slicing` keeps the same calls.
 
-### 11. A record type may declare a field twice
+### 12. A record type may declare a field twice
 
 ```lustre
 type reading = struct { value: int; value: bool };
@@ -271,7 +292,7 @@ value of the type can be written.
 This toolchain: feature `duplicate-fields`, on by default, accepts the type with
 warning W0204. Off, it is error E0203.
 
-### 12. A ghost variable may have the name of an input or an output
+### 13. A ghost variable may have the name of an input or an output
 
 ```lustre
 node n(x: int) returns (y: int);
@@ -289,7 +310,7 @@ falsifiable, and the ghost is never read.
 
 This toolchain does the same, with warning W0203.
 
-### 13. A function's subrange bound may have state
+### 14. A function's subrange bound may have state
 
 ```lustre
 function f(k: int; x: subrange [0, pre k] of int) returns (y: int);
@@ -306,7 +327,7 @@ expression (pre k)`, and the bound then has memory, as in a node.
 This toolchain: feature `state-in-function-bounds`, on by default, does the same. Off,
 it is error E0210.
 
-### 14. `--@contract` is a comment, without a word
+### 15. `--@contract` is a comment, without a word
 
 ```lustre
 node n(x: int) returns (y: int);
@@ -322,7 +343,7 @@ says nothing.
 
 This toolchain does the same, with warning W0006.
 
-### 15. A subrange bound may read the variable itself
+### 16. A subrange bound may read the variable itself
 
 ```lustre
 node n(k: int) returns (y: subrange [0, y] of int);
@@ -335,7 +356,7 @@ Kind 2 accepts it and checks `(0 <= y) and (y <= y)`. The upper bound says nothi
 
 This toolchain does the same.
 
-### 16. The text of a narrowed subrange check shows the narrowed bounds
+### 17. The text of a narrowed subrange check shows the narrowed bounds
 
 For `returns (y, w: subrange [0, 3] of int)` with `w = 0`, Kind 2 prints the check of
 `w` as `(0 <= w) and (w <= 0)`; for `y = if c then 1 else 5` with `y` in `[0, 3]`, as
@@ -344,13 +365,13 @@ the output.
 
 ## Limitations of the interpreter
 
-### 17. No inputs of machine integer or array types
+### 18. No inputs of machine integer or array types
 
 Kind 2's interpreter (`--enable interpreter`) reads no machine integer inputs and no
 array inputs. Traces compared with it take such values from `int` inputs converted in
 the program.
 
-### 18. Records are read and printed by field
+### 19. Records are read and printed by field
 
 The interpreter reads a record input as one column per field (`a.x`, `a.y`), and
 prints a record output as one stream per field. That is a format, not a fault; the

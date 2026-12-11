@@ -1,0 +1,21 @@
+node n(c, d: bool; x: int) returns (y, z: int);
+let
+  if c then y = x; fi
+
+  when d then
+    z = 1;
+    assert x > 0;
+  else
+    z = 2;
+  end
+tel
+
+node m(c: bool; x: int) returns (y: int);
+var w: int;
+let
+  frame (y)
+    y = 0;
+  let
+    if c then y = x; w = x; fi
+  tel
+tel

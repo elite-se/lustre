@@ -1,0 +1,38 @@
+error[E0008]: `y` must be defined in every branch, also an implicit `else`
+ --> E0008-blocks.lus:3:13
+  |
+3 |   if c then y = x; fi
+  |   ----------^--------
+  |   |         |
+  |   |         defined in some branches only
+  |   in this block
+  |
+  = note: as in Kind 2, outside a frame block a variable has no value to keep
+  = help: define `y` in every branch, or put the block in `frame (y) ... let ... tel`
+
+error[E0008]: an assertion cannot be in a `when` block
+ --> E0008-blocks.lus:7:5
+  |
+7 |     assert x > 0;
+  |     ^^^^^^^^^^^^^ in a `when` block
+  |
+  = help: move it out of the block
+
+warning[W0201]: local variable `w` is never read
+  --> E0008-blocks.lus:14:5
+   |
+14 | var w: int;
+   |     ^ no equation or property uses it
+   |
+   = help: remove it, or rename it to `_w` if it is unused on purpose
+
+error[E0008]: `w` is defined in the frame, but not in its header
+  --> E0008-blocks.lus:19:22
+   |
+16 |   frame (y)
+   |   ----- this frame
+...
+19 |     if c then y = x; w = x; fi
+   |                      ^ defined here
+   |
+   = help: add `w` to `frame (...)`, or define it outside the frame

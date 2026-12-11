@@ -1,6 +1,7 @@
 //! The `kind2` dialect: runs the generated parser and lowers its parse tree to
 //! the AST. All contact with ANTLR types stays inside this module.
 
+mod blocks;
 mod errors;
 mod hex;
 mod lower;

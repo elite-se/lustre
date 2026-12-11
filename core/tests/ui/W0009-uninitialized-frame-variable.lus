@@ -1,0 +1,7 @@
+node n(c: bool; x: int) returns (y: int);
+let
+  frame (y)
+  let
+    if c then y = x; fi
+  tel
+tel

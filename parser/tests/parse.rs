@@ -2,7 +2,7 @@ use lustre_parser::ast::{
     Clock, ClockValue, Declaration, Expr, ExprKind, Item, MachineType, Node, NodeKind, Program,
     TypeKind, UnaryOp, VarDecl,
 };
-use lustre_parser::{Dialect, Parsed, parse};
+use lustre_parser::{Dialect, Parsed, Severity, parse};
 
 const COUNTER: &str = include_str!("data/counter.lus");
 
@@ -1123,4 +1123,114 @@ fn an_input_can_be_declared_constant() {
         .map(|input| input.constant)
         .collect();
     assert_eq!(constant, [false, true, true]);
+}
+
+/// The equations of a node's body, as `name = tree` lines.
+fn equations_of(body: &str) -> Vec<String> {
+    let source =
+        format!("node n(c, d: bool; x: int) returns (y, z: int); var a: int^3; let {body} tel");
+    let parsed = parse(&source, Dialect::Kind2);
+    let errors: Vec<&str> = parsed
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(errors, Vec::<&str>::new(), "{body}");
+    nodes(&parsed.program)[0]
+        .body
+        .iter()
+        .filter_map(|item| match item {
+            Item::Equation(equation) => Some(format!(
+                "{}{} = {}",
+                equation
+                    .lhs
+                    .iter()
+                    .map(|name| name.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                equation
+                    .indices
+                    .iter()
+                    .map(|index| format!("[{}]", index.name))
+                    .collect::<String>(),
+                sexp(&equation.rhs)
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Checked against Kind 2 3.0.0 (`lustreDesugarIfBlocks.ml`,
+/// `lustreDesugarFrameBlocks.ml`, and traces of its interpreter): each block
+/// becomes one equation per variable it defines.
+#[test]
+fn blocks_become_equations_as_in_kind2() {
+    assert_eq!(
+        equations_of("if c then y = x; z = 1; elsif d then y = 2; z = 2; else y = 0; z = 3; fi"),
+        ["y = (If c x (If d 2 0))", "z = (If c 1 (If d 2 3))",]
+    );
+    // `when` and `cond` blocks are lazy.
+    assert_eq!(
+        equations_of("cond | c: y = 1; | d: y = 2; otherwise: y = x; end z = 0;"),
+        ["y = (LazyIf c 1 (LazyIf d 2 x))", "z = 0"]
+    );
+    // In a frame, an undefined branch keeps the value: from the
+    // initialization in the first step, and `pre` after.
+    assert_eq!(
+        equations_of("frame (y, z) y = 0; let if c then y = x; fi tel"),
+        ["y = (If c x (Arrow 0 (Pre y)))", "z = (Pre z)"]
+    );
+    // A variable that the body defines directly ignores its initialization.
+    assert_eq!(
+        equations_of("frame (y) y = 0; let y = x; tel z = 0;"),
+        ["y = x", "z = 0"]
+    );
+    // Tuples are split; the outputs of a call come from new local variables.
+    assert_eq!(
+        equations_of("if c then y, z = (x, 1); else y, z = f(x); fi"),
+        ["y = (If c x y~1)", "z = (If c 1 z~1)", "y~1, z~1 = (f x)"]
+    );
+    // Arrays: the branches agree on the index variables.
+    assert_eq!(
+        equations_of("if c then a[i] = i + x; else a[j] = j * 2; fi y = 0; z = 0;"),
+        ["a[i] = (If c (Add i x) (Mul i 2))", "y = 0", "z = 0"]
+    );
+}
+
+#[test]
+fn blocks_break_the_rules_of_kind2() {
+    let errors = |body: &str| {
+        messages(&format!(
+            "node n(c, d: bool; x: int) returns (y, z: int); let {body} tel"
+        ))
+    };
+    assert_eq!(
+        errors("if c then y = 1; fi z = 0;"),
+        ["`y` must be defined in every branch, also an implicit `else`"]
+    );
+    assert_eq!(
+        errors("when c then y = 1; z = 1; else y = 2; end"),
+        ["`z` must be defined in every branch of a `when` block"]
+    );
+    assert_eq!(
+        errors("if c then y = 1; assert x > 0; else y = 2; fi z = 0;"),
+        ["an assertion cannot be in an `if` block"]
+    );
+    assert_eq!(
+        errors("when c then if d then y = 1; else y = 2; fi else y = 3; end z = 0;"),
+        ["an `if` block cannot be in a `when` block"]
+    );
+    assert_eq!(
+        errors("frame (y) y = pre x; let y = 1; tel z = 0;"),
+        ["the initialization of a frame has no state"]
+    );
+    assert_eq!(
+        errors("frame (y) let y = 1; z = 2; tel"),
+        ["`z` is defined in the frame, but not in its header"]
+    );
+    assert_eq!(
+        messages("function f(c: bool) returns (y: int); let frame (y) let y = 1; tel tel"),
+        ["a function has no frame block"]
+    );
 }
