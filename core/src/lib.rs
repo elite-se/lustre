@@ -25,6 +25,7 @@ pub mod text;
 pub mod trace;
 mod typecheck;
 mod types;
+mod unguarded;
 mod value;
 
 use std::fmt;
@@ -213,6 +214,7 @@ pub fn analyze_files(mut sources: Sources, includes: &dyn Includes, options: &Op
             &mut diagnostics,
         );
         causality::check(&program, &contracts, &symbols, &mut diagnostics);
+        unguarded::check(&program, &mut diagnostics);
     }
 
     diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);

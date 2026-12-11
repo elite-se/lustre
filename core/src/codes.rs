@@ -25,6 +25,7 @@ pub const UNUSED_VARIABLE: Code = Code("W0201");
 pub const OUT_OF_BOUNDS: Code = Code("W0202");
 pub const HIDDEN_GHOST: Code = Code("W0203");
 pub const DUPLICATE_FIELD: Code = Code("W0204");
+pub const UNGUARDED_PRE: Code = Code("W0205");
 
 macro_rules! explanations {
     ($($code:ident: $summary:literal,)*) => {
@@ -60,4 +61,5 @@ explanations! {
     OUT_OF_BOUNDS: "a constant index outside an array",
     HIDDEN_GHOST: "a ghost variable that an input or output of the same name hides",
     DUPLICATE_FIELD: "a record type that declares a field twice",
+    UNGUARDED_PRE: "a `pre` that may be read in the first step",
 }

@@ -79,11 +79,15 @@ fn sim_reports_an_input_outside_its_subrange() {
         text(&output.stdout),
         "step,shift,up,g\n0,1,false,1\n1,9,false,4\n"
     );
-    assert_eq!(
-        text(&output.stderr),
-        "note: the assumption \"shift in [-1, 1]\" at gear.lus:7:11 is false in step 1; \
-         the inputs are outside what the node assumes\n\
-         \"g in [1, 4]\" at gear.lus:7:62 holds in all 2 steps\n"
+    // After the warnings about `pre g` (W0205), which Kind 2 gives too.
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.ends_with(
+            "note: the assumption \"shift in [-1, 1]\" at gear.lus:7:11 is false in step 1; \
+             the inputs are outside what the node assumes\n\
+             \"g in [1, 4]\" at gear.lus:7:62 holds in all 2 steps\n"
+        ),
+        "{stderr}"
     );
     assert_eq!(output.status.code(), Some(0));
 }

@@ -1,0 +1,10 @@
+node delay(x: int) returns (y: int);
+let
+  y = pre x;
+tel
+
+node main(x: int) returns (y: int);
+let
+  y = 0 -> pre pre x;
+  check true -> pre y >= 0;
+tel

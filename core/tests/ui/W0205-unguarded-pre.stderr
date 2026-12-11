@@ -1,0 +1,17 @@
+warning[W0205]: `pre` has no value in the first step
+ --> W0205-unguarded-pre.lus:3:7
+  |
+3 |   y = pre x;
+  |       ^^^^^ no `->` guards it
+  |
+  = note: in the first step, a proof lets it take any value of its type, and a simulation shows `_`
+  = help: give the first step a value of its own: `v -> pre e`
+
+warning[W0205]: `pre` has no value in the first step
+ --> W0205-unguarded-pre.lus:8:16
+  |
+8 |   y = 0 -> pre pre x;
+  |                ^^^^^ no `->` guards it
+  |
+  = note: in the first step, a proof lets it take any value of its type, and a simulation shows `_`
+  = help: give the first step a value of its own: `v -> pre e`
