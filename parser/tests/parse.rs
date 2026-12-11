@@ -860,6 +860,34 @@ fn real_literals_are_those_of_kind2() {
     );
 }
 
+/// Checked against Kind 2 3.0.0: hexadecimal integers and reals, with a
+/// lowercase `x` and `p`. The AST holds their exact decimal value.
+#[test]
+fn hexadecimal_numbers_are_those_of_kind2() {
+    assert_eq!(tree_of("0x1F + 0xff"), "(Add 31 255)");
+    assert_eq!(
+        tree_of("int (0x1.8 + 0x.8 + 0x1. + 0x1p4 + 0x1.8p-1)"),
+        "(ToInt (Add (Add (Add (Add 1.5 0.5) 1.0) 16.0) 0.75))"
+    );
+    // `e` is a digit, not an exponent.
+    assert_eq!(tree_of("int 0x1.8e1"), "(ToInt 1.554931640625)");
+    let program = "node n(a: int) returns (x: int); let x = NUMBER; tel";
+    let messages_for = |number: &str| messages(&program.replace("NUMBER", number));
+    assert_eq!(
+        messages_for("0X1F"),
+        ["a hexadecimal number starts with a lowercase `0x`"]
+    );
+    assert_eq!(
+        messages_for("int 0x1.8P1"),
+        ["the exponent of a hexadecimal number is written with a lowercase `p`"]
+    );
+    assert_eq!(
+        messages_for("0x"),
+        ["a hexadecimal number needs a digit after `0x`"]
+    );
+    assert_eq!(messages_for("0b101"), ["expected `;`, found `b101`"]);
+}
+
 /// The parser may let a token pass at an optional block and fail on it later.
 /// The error must name what was expected where it failed, not what the
 /// optional block before it would have taken.

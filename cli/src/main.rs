@@ -9,7 +9,7 @@ use anstream::{eprintln, println};
 use clap::{Parser, Subcommand};
 use lustre_core::prove::{Kind, ProveOptions, Replay, Verdict};
 use lustre_core::report::DiagnosticReport;
-use lustre_core::{Analysis, Dialect, Options, Severity, Style};
+use lustre_core::{Analysis, Dialect, Included, Includes, Options, Severity, Sources, Style};
 use lustre_core::{text, trace};
 
 #[derive(Parser)]
@@ -30,13 +30,8 @@ enum Command {
         /// The Lustre source file
         file: PathBuf,
 
-        /// The Lustre dialect the file is written in
-        #[arg(long, default_value = Dialect::Kind2.name(), value_parser = parse_dialect)]
-        dialect: Dialect,
-
-        /// Switch a feature of the dialect on or off, as NAME=on or NAME=off
-        #[arg(long = "feature", value_name = "NAME=on|off", value_parser = parse_feature)]
-        features: Vec<(String, bool)>,
+        #[command(flatten)]
+        reading: Reading,
 
         /// Fail if there are warnings
         #[arg(long)]
@@ -69,13 +64,8 @@ enum Command {
         #[arg(long = "const", value_name = "NAME=VALUE", value_parser = parse_constant)]
         constants: Vec<(String, String)>,
 
-        /// The Lustre dialect the file is written in
-        #[arg(long, default_value = Dialect::Kind2.name(), value_parser = parse_dialect)]
-        dialect: Dialect,
-
-        /// Switch a feature of the dialect on or off, as NAME=on or NAME=off
-        #[arg(long = "feature", value_name = "NAME=on|off", value_parser = parse_feature)]
-        features: Vec<(String, bool)>,
+        #[command(flatten)]
+        reading: Reading,
     },
     /// Prove or refute the properties of a node with an SMT solver
     Prove {
@@ -115,13 +105,8 @@ enum Command {
         #[arg(long)]
         no_path_compression: bool,
 
-        /// The Lustre dialect the file is written in
-        #[arg(long, default_value = Dialect::Kind2.name(), value_parser = parse_dialect)]
-        dialect: Dialect,
-
-        /// Switch a feature of the dialect on or off, as NAME=on or NAME=off
-        #[arg(long = "feature", value_name = "NAME=on|off", value_parser = parse_feature)]
-        features: Vec<(String, bool)>,
+        #[command(flatten)]
+        reading: Reading,
     },
     /// Print the states that runs of a node reach and the transitions between
     /// them, found with an SMT solver
@@ -142,19 +127,32 @@ enum Command {
         #[arg(long, default_value = "z3")]
         solver: String,
 
-        /// The Lustre dialect the file is written in
-        #[arg(long, default_value = Dialect::Kind2.name(), value_parser = parse_dialect)]
-        dialect: Dialect,
-
-        /// Switch a feature of the dialect on or off, as NAME=on or NAME=off
-        #[arg(long = "feature", value_name = "NAME=on|off", value_parser = parse_feature)]
-        features: Vec<(String, bool)>,
+        #[command(flatten)]
+        reading: Reading,
     },
     /// Explain a diagnostic code such as E0002, or list all codes
     Explain {
         /// The code to explain
         code: Option<String>,
     },
+}
+
+/// How to read the file: the options of every command that reads one.
+#[derive(clap::Args)]
+struct Reading {
+    /// The Lustre dialect the file is written in
+    #[arg(long, default_value = Dialect::Kind2.name(), value_parser = parse_dialect)]
+    dialect: Dialect,
+
+    /// Switch a feature of the dialect on or off, as NAME=on or NAME=off
+    #[arg(long = "feature", value_name = "NAME=on|off", value_parser = parse_feature)]
+    features: Vec<(String, bool)>,
+
+    /// A directory in which to look for the files that `include` names, after
+    /// the directory of the file that includes them. May be given more than
+    /// once; the directories are searched in order
+    #[arg(long = "include-dir", value_name = "DIR")]
+    include_dirs: Vec<PathBuf>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -174,12 +172,11 @@ fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Check {
             file,
-            dialect,
-            features,
             deny_warnings,
             format,
-        } => match options(dialect, features) {
-            Ok(options) => check(&file, &options, deny_warnings, format),
+            reading,
+        } => match reading.setup() {
+            Ok(setup) => check(&file, &setup, deny_warnings, format),
             Err(code) => code,
         },
         Command::Sim {
@@ -188,10 +185,9 @@ fn main() -> ExitCode {
             input,
             steps,
             constants,
-            dialect,
-            features,
-        } => match options(dialect, features) {
-            Ok(options) => sim(&file, &options, node, input.as_deref(), steps, constants),
+            reading,
+        } => match reading.setup() {
+            Ok(setup) => sim(&file, &setup, node, input.as_deref(), steps, constants),
             Err(code) => code,
         },
         Command::Prove {
@@ -203,10 +199,9 @@ fn main() -> ExitCode {
             no_invariant_templates,
             sequential,
             no_path_compression,
-            dialect,
-            features,
-        } => match options(dialect, features) {
-            Ok(options) => {
+            reading,
+        } => match reading.setup() {
+            Ok(setup) => {
                 let prove_options = ProveOptions {
                     max_depth,
                     invariant_timeout_ms: (invariant_timeout > 0).then_some(invariant_timeout),
@@ -214,7 +209,7 @@ fn main() -> ExitCode {
                     parallel: !sequential,
                     path_compression: !no_path_compression,
                 };
-                prove(&file, &options, node, &solver, &prove_options)
+                prove(&file, &setup, node, &solver, &prove_options)
             }
             Err(code) => code,
         },
@@ -223,28 +218,91 @@ fn main() -> ExitCode {
             node,
             nested,
             solver,
-            dialect,
-            features,
-        } => match options(dialect, features) {
-            Ok(options) => graph(&file, &options, node, nested, &solver),
+            reading,
+        } => match reading.setup() {
+            Ok(setup) => graph(&file, &setup, node, nested, &solver),
             Err(code) => code,
         },
         Command::Explain { code } => explain(code.as_deref()),
     }
 }
 
-/// The dialect with the feature settings from the command line.
-fn options(dialect: Dialect, features: Vec<(String, bool)>) -> Result<Options, ExitCode> {
-    let mut options = Options::for_dialect(dialect);
-    for (name, enabled) in features {
-        // Feature flags belong to the dialect, so the name can only be checked
-        // once the dialect is known.
-        if let Err(error) = options.set_feature(&name, enabled) {
-            eprintln!("error: {error}");
-            return Err(ExitCode::from(EXIT_FAILURE));
+/// What the commands read a file with.
+struct Setup {
+    options: Options,
+    includes: FileIncludes,
+}
+
+impl Reading {
+    /// The dialect with the feature settings from the command line, and where
+    /// included files are looked for.
+    fn setup(self) -> Result<Setup, ExitCode> {
+        let mut options = Options::for_dialect(self.dialect);
+        for (name, enabled) in self.features {
+            // Feature flags belong to the dialect, so the name can only be
+            // checked once the dialect is known.
+            if let Err(error) = options.set_feature(&name, enabled) {
+                eprintln!("error: {error}");
+                return Err(ExitCode::from(EXIT_FAILURE));
+            }
         }
+        Ok(Setup {
+            options,
+            includes: FileIncludes {
+                dirs: self.include_dirs,
+            },
+        })
     }
-    Ok(options)
+}
+
+/// Reads included files from the file system: first from the directory of the
+/// file that includes them, as Kind 2 does, then from the `--include-dir`
+/// directories.
+struct FileIncludes {
+    dirs: Vec<PathBuf>,
+}
+
+impl Includes for FileIncludes {
+    fn read(&self, from: &str, path: &str) -> Result<Included, String> {
+        let here = Path::new(from).parent().unwrap_or(Path::new(""));
+        // Kind 2 joins an absolute path to the directory too, and so never
+        // finds it (kind2-caveats.md); here it names the file.
+        let mut candidates: Vec<PathBuf> = std::iter::once(here)
+            .chain(self.dirs.iter().map(PathBuf::as_path))
+            .map(|dir| dir.join(path))
+            .collect();
+        // An absolute path is the same from every directory.
+        candidates.dedup();
+        for candidate in &candidates {
+            if !candidate.is_file() {
+                continue;
+            }
+            let shown = candidate.display();
+            let text =
+                fs::read_to_string(candidate).map_err(|error| format!("{shown}: {error}"))?;
+            let key = fs::canonicalize(candidate).map_err(|error| format!("{shown}: {error}"))?;
+            return Ok(Included {
+                key: key.display().to_string(),
+                name: shown.to_string(),
+                text,
+            });
+        }
+        let looked: Vec<String> = candidates
+            .iter()
+            .map(|candidate| {
+                let what = if candidate.is_dir() {
+                    " (a directory)"
+                } else {
+                    ""
+                };
+                format!("`{}`{what}", candidate.display())
+            })
+            .collect();
+        Err(format!(
+            "there is no such file: looked for {}",
+            looked.join(", ")
+        ))
+    }
 }
 
 fn parse_constant(setting: &str) -> Result<(String, String), String> {
@@ -271,19 +329,19 @@ fn parse_feature(setting: &str) -> Result<(String, bool), String> {
     Ok((name.to_owned(), enabled))
 }
 
-/// Reads and analyses `file` and prints what is wrong with it. Returns the
-/// analysis with the number of errors and warnings, or the exit code if the
-/// file cannot be read.
-fn analyze(file: &Path, options: &Options) -> Result<(String, Analysis, usize, usize), ExitCode> {
-    analyze_as(file, options, Format::Text)
+/// Reads and analyses `file`, with the files it includes, and prints what is
+/// wrong with them. Returns the analysis with the number of errors and
+/// warnings, or the exit code if the file cannot be read.
+fn analyze(file: &Path, setup: &Setup) -> Result<(Analysis, usize, usize), ExitCode> {
+    analyze_as(file, setup, Format::Text)
 }
 
 /// Like [`analyze`]; with [`Format::Json`] nothing is printed.
 fn analyze_as(
     file: &Path,
-    options: &Options,
+    setup: &Setup,
     format: Format,
-) -> Result<(String, Analysis, usize, usize), ExitCode> {
+) -> Result<(Analysis, usize, usize), ExitCode> {
     let name = file.display().to_string();
     let source = match fs::read_to_string(file) {
         Ok(source) => source,
@@ -293,7 +351,8 @@ fn analyze_as(
         }
     };
 
-    let analysis = lustre_core::analyze(&source, options);
+    let analysis =
+        lustre_core::analyze_files(Sources::new(&name, source), &setup.includes, &setup.options);
     let printed = if format == Format::Text {
         analysis.diagnostics.as_slice()
     } else {
@@ -301,7 +360,10 @@ fn analyze_as(
     };
     for diagnostic in printed {
         // anstream removes the colours again when stderr is not a terminal.
-        eprintln!("{}\n", diagnostic.render(&name, &source, Style::Colored));
+        eprintln!(
+            "{}\n",
+            diagnostic.render_in(&analysis.sources, Style::Colored)
+        );
     }
 
     let count = |severity| {
@@ -320,11 +382,11 @@ fn analyze_as(
     if !summary.is_empty() && format == Format::Text {
         eprintln!("{name}: {}", summary.join(" and "));
     }
-    Ok((source, analysis, errors, warnings))
+    Ok((analysis, errors, warnings))
 }
 
-fn check(file: &Path, options: &Options, deny_warnings: bool, format: Format) -> ExitCode {
-    let (source, analysis, errors, warnings) = match analyze_as(file, options, format) {
+fn check(file: &Path, setup: &Setup, deny_warnings: bool, format: Format) -> ExitCode {
+    let (analysis, errors, warnings) = match analyze_as(file, setup, format) {
         Ok(analyzed) => analyzed,
         Err(code) => return code,
     };
@@ -332,7 +394,7 @@ fn check(file: &Path, options: &Options, deny_warnings: bool, format: Format) ->
         let name = file.display().to_string();
         let report = serde_json::json!({
             "file": name,
-            "diagnostics": DiagnosticReport::all(&analysis.diagnostics, &name, &source),
+            "diagnostics": DiagnosticReport::all(&analysis.diagnostics, &analysis.sources),
         });
         println!("{report:#}");
     }
@@ -345,13 +407,13 @@ fn check(file: &Path, options: &Options, deny_warnings: bool, format: Format) ->
 
 fn sim(
     file: &Path,
-    options: &Options,
+    setup: &Setup,
     node: Option<String>,
     input: Option<&Path>,
     steps: Option<usize>,
     constants: Vec<(String, String)>,
 ) -> ExitCode {
-    let (source, analysis, errors, _) = match analyze(file, options) {
+    let (analysis, errors, _) = match analyze(file, setup) {
         Ok(analyzed) => analyzed,
         Err(code) => return code,
     };
@@ -386,11 +448,7 @@ fn sim(
         Err(message) => return fail(message),
     };
 
-    let name = file.display().to_string();
-    let place = |span: lustre_core::Span| {
-        let (line, column) = span.line_col(&source);
-        format!("{name}:{line}:{column}")
-    };
+    let place = |span: lustre_core::Span| analysis.sources.locate(span).to_string();
     let run = match trace::simulate(&analysis, &node, &inputs, steps, &constants) {
         Ok(run) => run,
         Err(error) => {
@@ -438,14 +496,8 @@ fn sim(
     }
 }
 
-fn graph(
-    file: &Path,
-    options: &Options,
-    node: Option<String>,
-    nested: bool,
-    solver: &str,
-) -> ExitCode {
-    let (source, analysis, errors, _) = match analyze(file, options) {
+fn graph(file: &Path, setup: &Setup, node: Option<String>, nested: bool, solver: &str) -> ExitCode {
+    let (analysis, errors, _) = match analyze(file, setup) {
         Ok(analyzed) => analyzed,
         Err(code) => return code,
     };
@@ -468,7 +520,6 @@ fn graph(
     let graph = match pollster::block_on(lustre_core::graph::state_graph(
         &analysis,
         &node,
-        &source,
         explore,
         simplify,
         &Default::default(),
@@ -530,12 +581,12 @@ fn print_machine(
 
 fn prove(
     file: &Path,
-    options: &Options,
+    setup: &Setup,
     node: Option<String>,
     solver: &str,
     prove_options: &ProveOptions,
 ) -> ExitCode {
-    let (source, analysis, errors, _) = match analyze(file, options) {
+    let (analysis, errors, _) = match analyze(file, setup) {
         Ok(analyzed) => analyzed,
         Err(code) => return code,
     };
@@ -554,7 +605,6 @@ fn prove(
         return fail("the program has no node to prove".to_owned());
     }
 
-    let name = file.display().to_string();
     let (mut falsified, mut unknown) = (false, false);
     for node in &nodes {
         // A solver that does not start is reported as such, before the proof.
@@ -581,13 +631,13 @@ fn prove(
             println!("node `{node}` has no properties");
         }
         for outcome in &outcomes {
-            let (line, column) = outcome.span.line_col(&source);
+            let place = analysis.sources.locate(outcome.span);
             let described = what(
                 &outcome.kind,
                 outcome.name.as_deref(),
                 outcome.contract.as_deref(),
             );
-            let mut title = format!("{described} at {name}:{line}:{column}");
+            let mut title = format!("{described} at {place}");
             if let Some(instance) = &outcome.instance {
                 title.push_str(&format!(" in {instance}"));
             }

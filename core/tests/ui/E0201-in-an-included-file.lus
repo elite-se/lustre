@@ -1,0 +1,6 @@
+include "typo.lus"
+
+node main(x: int) returns (ok: bool);
+let
+  ok = limit(x);
+tel

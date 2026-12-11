@@ -114,6 +114,19 @@ MAIN_BLOCK     : ('(*' | '/*') [%!] 'MAIN' ;
 CONTRACT_OPEN : '(*@contract' | '/*@contract' ;
 BLOCK_CLOSE   : '*)' | '*/' ;
 
+// Numbers as in the core, and as in Kind 2 also hexadecimal, with a lowercase
+// `x` and `p`: integers `0x1F`, reals `0x1.8`, `0x.8`, `0x1.` and `0x1p4`,
+// whose exponent after `p` is a power of 2. Lowering turns them into decimal
+// digits.
+REAL
+    : [0-9]* '.' [0-9]+ EXPONENT? | [0-9]+ '.'? EXPONENT
+    | '0x' (HEX+ '.' HEX* | '.' HEX+) HEX_EXPONENT? | '0x' HEX+ HEX_EXPONENT
+    ;
+INT : [0-9]+ | '0x' HEX+ ;
+
+fragment HEX          : [0-9a-fA-F] ;
+fragment HEX_EXPONENT : 'p' [+-]? [0-9]+ ;
+
 // Also with a string that the line ends in: the lowering code reports it.
 INCLUDE : 'include' [ \t\r\n]* '"' ~["\r\n]* '"'? ;
 

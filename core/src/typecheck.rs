@@ -217,15 +217,8 @@ impl Checker<'_> {
         }
         for declaration in &program.declarations {
             match declaration {
-                ast::Declaration::Include(include) => self.out.push(
-                    Diagnostic::error(
-                        codes::INCLUDE_UNSUPPORTED,
-                        "`include` is not supported yet",
-                        include.span,
-                    )
-                    .label("this file is not read")
-                    .help("copy the declarations that the program needs into this file"),
-                ),
+                // Replaced by the declarations of the file when it was read.
+                ast::Declaration::Include(_) => {}
                 ast::Declaration::Type(ty) => {
                     if let Some(first) = self.types.get(&ty.name.name) {
                         self.already_declared("type", &ty.name, first.span);

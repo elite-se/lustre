@@ -30,6 +30,11 @@ test("keywords, types, numbers, operators and names", () => {
     ["1.5", "number"],
     [";", null],
   ]);
+  expect(tokens("0x1F + 0x1.8p-1")).toEqual([
+    ["0x1F", "number"],
+    ["+", "operator"],
+    ["0x1.8p-1", "number"],
+  ]);
   expect(tokens("node n(a: int)")[0]).toEqual(["node", "keyword"]);
   expect(tokens("a: int")[2]).toEqual(["int", "typeName"]);
 });

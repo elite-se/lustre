@@ -6,6 +6,7 @@
 
 use annotate_snippets::{Annotation, AnnotationKind, Group, Level, Patch, Renderer, Snippet};
 
+use crate::sources::{SourceFile, Sources};
 use crate::span::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,30 +144,33 @@ impl Diagnostic {
     /// Renders the diagnostic the way the Rust compiler would: a headline, the
     /// source lines with the spans underlined, then notes, help and fixes.
     pub fn render(&self, file: &str, source: &str, style: Style) -> String {
+        self.render_in(&Sources::new(file, source), style)
+    }
+
+    /// Like [`Diagnostic::render`], for a program of several files: each
+    /// file with a span in it is shown, the file of the primary span first.
+    pub fn render_in(&self, sources: &Sources, style: Style) -> String {
         let level = match self.severity {
             Severity::Error => Level::ERROR,
             Severity::Warning => Level::WARNING,
         };
 
-        fn annotate(kind: AnnotationKind, label: &Label) -> Annotation<'_> {
-            let annotation = kind.span(label.span.start..label.span.end);
-            if label.message.is_empty() {
-                annotation
-            } else {
-                annotation.label(label.message.as_str())
-            }
+        let labels = std::iter::once((
+            self.primary.span,
+            AnnotationKind::Primary,
+            self.primary.message.as_str(),
+        ))
+        .chain(
+            self.secondary
+                .iter()
+                .map(|label| (label.span, AnnotationKind::Context, label.message.as_str())),
+        )
+        .collect();
+        let mut main =
+            Group::with_title(level.primary_title(self.message.as_str()).id(self.code.0));
+        for snippet in snippets(sources, labels) {
+            main = main.element(snippet);
         }
-        let mut snippet = Snippet::source(source)
-            .path(file)
-            .annotation(annotate(AnnotationKind::Primary, &self.primary));
-        for label in &self.secondary {
-            snippet = snippet.annotation(annotate(AnnotationKind::Context, label));
-        }
-
-        let mut main = level
-            .primary_title(self.message.as_str())
-            .id(self.code.0)
-            .element(snippet);
         for note in &self.notes {
             main = main.element(Level::NOTE.message(note.as_str()));
         }
@@ -176,18 +180,26 @@ impl Diagnostic {
 
         let mut report: Vec<Group<'_>> = vec![main];
         for suggestion in &self.suggestions {
-            let mut patched = Snippet::source(source).path(file);
+            let mut group =
+                Group::with_title(Level::HELP.secondary_title(suggestion.message.as_str()));
+            let file = |edit: &Edit| sources.file_at(edit.span.start);
+            let mut files: Vec<&SourceFile> = Vec::new();
             for edit in &suggestion.edits {
-                patched = patched.patch(Patch::new(
-                    edit.span.start..edit.span.end,
-                    edit.replacement.as_str(),
-                ));
+                if !files.iter().any(|seen| seen.start == file(edit).start) {
+                    files.push(file(edit));
+                }
             }
-            report.push(
-                Level::HELP
-                    .secondary_title(suggestion.message.as_str())
-                    .element(patched),
-            );
+            for shown in files {
+                let mut patched = Snippet::source(sources.file_text(shown)).path(&*shown.name);
+                for edit in &suggestion.edits {
+                    if file(edit).start == shown.start {
+                        let local = edit.span.start - shown.start..edit.span.end - shown.start;
+                        patched = patched.patch(Patch::new(local, edit.replacement.as_str()));
+                    }
+                }
+                group = group.element(patched);
+            }
+            report.push(group);
         }
 
         let renderer = match style {
@@ -196,6 +208,40 @@ impl Diagnostic {
         };
         renderer.render(&report)
     }
+}
+
+/// One snippet per file that a span is in, in the order of the spans. In a
+/// snippet the spans count from the start of its file.
+fn snippets<'a>(
+    sources: &'a Sources,
+    spans: Vec<(Span, AnnotationKind, &'a str)>,
+) -> Vec<Snippet<'a, Annotation<'a>>> {
+    let mut files: Vec<&SourceFile> = Vec::new();
+    for (span, _, _) in &spans {
+        let file = sources.file_at(span.start);
+        if !files.iter().any(|seen| seen.start == file.start) {
+            files.push(file);
+        }
+    }
+    files
+        .into_iter()
+        .map(|file| {
+            let mut snippet = Snippet::source(sources.file_text(file)).path(&*file.name);
+            for &(span, kind, message) in &spans {
+                if sources.file_at(span.start).start != file.start {
+                    continue;
+                }
+                let local = span.start - file.start..span.end - file.start;
+                let annotation = kind.span(local);
+                snippet = snippet.annotation(if message.is_empty() {
+                    annotation
+                } else {
+                    annotation.label(message)
+                });
+            }
+            snippet
+        })
+        .collect()
 }
 
 /// How [`Diagnostic::render`] decorates its output.

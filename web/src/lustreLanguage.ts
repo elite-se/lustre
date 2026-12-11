@@ -90,6 +90,8 @@ export const lustreParser: StreamParser<State> = {
       }
     }
     if (stream.match(/^"[^"\n]*"/)) return "string";
+    // Hexadecimal first: `0x1F`, `0x1.8`, `0x.8`, `0x1p4`, as the lexer reads them.
+    if (stream.match(/^0x([\da-fA-F]+\.?[\da-fA-F]*|\.[\da-fA-F]+)(p[+-]?\d+)?/)) return "number";
     if (stream.match(/^(\d*\.\d+([eE][+-]?\d+)?|\d+\.?[eE][+-]?\d+|\d+)/)) return "number";
     const word = stream.match(/^[A-Za-z_]\w*/) as RegExpMatchArray | null;
     if (word) {

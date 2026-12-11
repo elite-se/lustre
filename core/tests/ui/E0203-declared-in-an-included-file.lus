@@ -1,0 +1,6 @@
+include "counter.lus"
+
+node counter(reset: bool) returns (n: int);
+let
+  n = 0;
+tel

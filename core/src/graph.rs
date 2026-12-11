@@ -150,12 +150,10 @@ struct GuardInput {
 }
 
 /// Explores the states of `node` that runs reach. `explore` and `simplify`
-/// are two fresh sessions with the same solver; `source` is the program's
-/// text, for the names of the remembered values.
+/// are two fresh sessions with the same solver.
 pub async fn state_graph<E: SolverSession, G: SolverSession>(
     analysis: &Analysis,
     node: &str,
-    source: &str,
     explore: E,
     simplify: G,
     limits: &GraphLimits,
@@ -260,7 +258,7 @@ pub async fn state_graph<E: SolverSession, G: SolverSession>(
             let text = match element_of(delayed.operand, &bound, analysis, node) {
                 Some(Some(element)) => element,
                 Some(None) => continue,
-                None => format!("{}{at}", shorten(&source[span.start..span.end])),
+                None => format!("{}{at}", shorten(span.text(analysis.sources.text()))),
             };
             let width = after.len();
             let types: Vec<Option<&Type>> = match analysis.symbols.expressions.get(&span) {

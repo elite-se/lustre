@@ -31,7 +31,14 @@ import {
   type Settings,
 } from "./engine";
 import { editKey, inputRows, toCsv, type Cell, type Edits } from "./inputs";
-import { Empty, ErrorMessage, ProblemsPanel, ProofPanel, SimulationPanel } from "./Panels";
+import {
+  Empty,
+  ErrorMessage,
+  ProblemsPanel,
+  ProgramName,
+  ProofPanel,
+  SimulationPanel,
+} from "./Panels";
 import type { Session } from "./sessions";
 import { TranscriptDialog, type Transcript } from "./TranscriptDialog";
 import { StateMachinePanel } from "./StateMachine";
@@ -60,6 +67,8 @@ function savedSolver(): SolverName | null {
 
 interface Props {
   session: Session;
+  /** The other programs open in the app, by name, which `include` may name. */
+  others: Record<string, string>;
   /** Whether the toolchain has loaded. */
   ready: boolean;
   solver: SolverState;
@@ -70,7 +79,7 @@ interface Props {
  * One session: the editor with its problems below it, and beside them the
  * simulation and the proof. The app mounts a new one for each session.
  */
-export function Workspace({ session, ready, solver, onSourceChange }: Props) {
+export function Workspace({ session, others, ready, solver, onSourceChange }: Props) {
   const editor = useRef<EditorHandle>(null);
   const [source, setSource] = useState(session.source);
   const [checked, setChecked] = useState<{ source: string; result: CheckResult } | null>(null);
@@ -97,9 +106,16 @@ export function Workspace({ session, ready, solver, onSourceChange }: Props) {
   const [edits, setEdits] = useState<Edits>({});
 
   const settings: Settings = useMemo(
-    () => ({ dialect: session.dialect, features: session.features }),
-    [session.dialect, session.features],
+    () => ({
+      dialect: session.dialect,
+      features: session.features,
+      name: session.name,
+      files: others,
+    }),
+    [session.dialect, session.features, session.name, others],
   );
+  // Places in an included program are listed, but not shown in the editor.
+  const here = (place: Place) => place.file === session.name;
 
   // Check while the user types, a moment after the last key.
   useEffect(() => {
@@ -140,7 +156,9 @@ export function Workspace({ session, ready, solver, onSourceChange }: Props) {
     setEdits((current) => ({ ...current, [editKey(info.name, info.inputs[input], step)]: value }));
   }
 
-  const reveal = (place: Place) => editor.current?.reveal(place.startUtf16, place.endUtf16);
+  const reveal = (place: Place) => {
+    if (here(place)) editor.current?.reveal(place.startUtf16, place.endUtf16);
+  };
 
   async function runProof() {
     setProving(true);
@@ -179,211 +197,226 @@ export function Workspace({ session, ready, solver, onSourceChange }: Props) {
   }
 
   return (
-    <ResizablePanelGroup
-      orientation="horizontal"
-      className="min-h-0 flex-1"
-      defaultLayout={sides.defaultLayout}
-      onLayoutChanged={sides.onLayoutChanged}
-    >
-      <ResizablePanel id="source" defaultSize="55%" minSize="25%">
-        <ResizablePanelGroup
-          orientation="vertical"
-          defaultLayout={stack.defaultLayout}
-          onLayoutChanged={stack.onLayoutChanged}
-        >
-          <ResizablePanel id="editor" defaultSize="72%" minSize="20%">
-            <Editor
-              ref={editor}
-              initial={session.source}
-              checked={
-                checked && { source: checked.source, diagnostics: checked.result.diagnostics }
-              }
-              onChange={(changed) => {
-                setSource(changed);
-                onSourceChange(changed);
-              }}
-            />
-          </ResizablePanel>
-          <ResizableHandle withHandle />
-          <ResizablePanel id="problems" defaultSize="28%" minSize="10%">
-            <Tabs
-              value={bottomTab}
-              onValueChange={(value) => setBottomTab(value as BottomTab)}
-              className="flex h-full flex-col gap-0"
-              aria-label="problems"
-            >
-              <div className="flex items-center gap-2 border-b pr-4 pl-2">
-                <TabsList variant="line" className="justify-start">
-                  <TabsTrigger value="problems">
-                    Problems
-                    <Badge variant={errors > 0 ? "destructive" : "secondary"}>
-                      {result?.diagnostics.length ?? 0}
-                    </Badge>
-                  </TabsTrigger>
-                  <TabsTrigger value="machine" data-action="state-machine">
-                    State machine
-                  </TabsTrigger>
-                </TabsList>
-              </div>
-              <div className="min-h-0 flex-1 overflow-auto px-4 py-2">
-                <TabsContent value="problems">
-                  {result && (
-                    <ProblemsPanel
-                      diagnostics={result.diagnostics}
-                      reveal={reveal}
-                      apply={(fix) => editor.current?.apply(fix)}
-                    />
-                  )}
-                </TabsContent>
-                <TabsContent value="machine">
-                  {checked && usable && bottomTab === "machine" ? (
-                    <StateMachinePanel
-                      source={checked.source}
-                      settings={settings}
-                      nodes={nodeNames}
-                      initialNode={firstToProve}
-                      canSolve={chosenSolver !== null && solver.status !== "failed"}
-                    />
-                  ) : (
-                    <Empty>Fix the errors to see the state machine.</Empty>
-                  )}
-                </TabsContent>
-              </div>
-            </Tabs>
-          </ResizablePanel>
-        </ResizablePanelGroup>
-      </ResizablePanel>
-      <ResizableHandle withHandle />
-      <ResizablePanel id="run" defaultSize="45%" minSize="25%">
-        <Tabs
-          value={tab}
-          onValueChange={(value) => setTab(value as Tab)}
-          className="flex h-full flex-col gap-0"
-        >
-          <TabsList variant="line" className="w-full justify-start border-b px-2">
-            <TabsTrigger value="simulation">Simulation</TabsTrigger>
-            <TabsTrigger value="proof">Proof</TabsTrigger>
-          </TabsList>
-          <div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
-            <TabsContent value="simulation">
-              {result && errors === 0 ? (
-                <SimulationPanel
-                  checked={result}
-                  node={node}
-                  setNode={setSimNode}
-                  steps={steps}
-                  setSteps={setSteps}
-                  regenerate={() => {
-                    setGeneration((current) => current + 1);
-                    setEdits({});
-                  }}
-                  rows={rows}
-                  edit={edit}
-                  simulated={simulated}
-                  reveal={reveal}
-                />
-              ) : (
-                <Empty>Fix the errors to simulate.</Empty>
-              )}
-            </TabsContent>
-            <TabsContent value="proof" className="space-y-4">
-              <div className="flex flex-wrap items-end gap-3">
-                <div className="grid gap-1.5">
-                  <Label htmlFor="solver">Solver</Label>
-                  <div className="relative">
-                    <Select
-                      value={chosenSolver ?? ""}
-                      onValueChange={(value) => chooseSolver(value as SolverName)}
-                    >
-                      <SelectTrigger id="solver" className="w-36" data-action="solver">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="z3">Z3</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    {chosenSolver && (
-                      <button
-                        type="button"
-                        aria-label="clear the solver"
-                        data-action="clear-solver"
-                        onClick={() => chooseSolver(null)}
-                        className="absolute top-1/2 right-8 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                      >
-                        <X className="size-3.5" />
-                      </button>
-                    )}
-                  </div>
+    <ProgramName.Provider value={session.name}>
+      <ResizablePanelGroup
+        orientation="horizontal"
+        className="min-h-0 flex-1"
+        defaultLayout={sides.defaultLayout}
+        onLayoutChanged={sides.onLayoutChanged}
+      >
+        <ResizablePanel id="source" defaultSize="55%" minSize="25%">
+          <ResizablePanelGroup
+            orientation="vertical"
+            defaultLayout={stack.defaultLayout}
+            onLayoutChanged={stack.onLayoutChanged}
+          >
+            <ResizablePanel id="editor" defaultSize="72%" minSize="20%">
+              <Editor
+                ref={editor}
+                initial={session.source}
+                checked={
+                  checked && {
+                    source: checked.source,
+                    diagnostics: checked.result.diagnostics
+                      .filter((diagnostic) => here(diagnostic.primary.place))
+                      .map((diagnostic) => ({
+                        ...diagnostic,
+                        fixes: diagnostic.fixes.filter((fix) =>
+                          fix.edits.every((change) => here(change.place)),
+                        ),
+                      })),
+                  }
+                }
+                onChange={(changed) => {
+                  setSource(changed);
+                  onSourceChange(changed);
+                }}
+              />
+            </ResizablePanel>
+            <ResizableHandle withHandle />
+            <ResizablePanel id="problems" defaultSize="28%" minSize="10%">
+              <Tabs
+                value={bottomTab}
+                onValueChange={(value) => setBottomTab(value as BottomTab)}
+                className="flex h-full flex-col gap-0"
+                aria-label="problems"
+              >
+                <div className="flex items-center gap-2 border-b pr-4 pl-2">
+                  <TabsList variant="line" className="justify-start">
+                    <TabsTrigger value="problems">
+                      Problems
+                      <Badge variant={errors > 0 ? "destructive" : "secondary"}>
+                        {result?.diagnostics.length ?? 0}
+                      </Badge>
+                    </TabsTrigger>
+                    <TabsTrigger value="machine" data-action="state-machine">
+                      State machine
+                    </TabsTrigger>
+                  </TabsList>
                 </div>
-                <div className="grid gap-1.5">
-                  <div className="flex items-center gap-1">
-                    <Label htmlFor="depth">Max depth</Label>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
+                <div className="min-h-0 flex-1 overflow-auto px-4 py-2">
+                  <TabsContent value="problems">
+                    {result && (
+                      <ProblemsPanel
+                        diagnostics={result.diagnostics}
+                        reveal={reveal}
+                        apply={(fix) => {
+                          if (fix.edits.every((change) => here(change.place)))
+                            editor.current?.apply(fix);
+                        }}
+                      />
+                    )}
+                  </TabsContent>
+                  <TabsContent value="machine">
+                    {checked && usable && bottomTab === "machine" ? (
+                      <StateMachinePanel
+                        source={checked.source}
+                        settings={settings}
+                        nodes={nodeNames}
+                        initialNode={firstToProve}
+                        canSolve={chosenSolver !== null && solver.status !== "failed"}
+                      />
+                    ) : (
+                      <Empty>Fix the errors to see the state machine.</Empty>
+                    )}
+                  </TabsContent>
+                </div>
+              </Tabs>
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        </ResizablePanel>
+        <ResizableHandle withHandle />
+        <ResizablePanel id="run" defaultSize="45%" minSize="25%">
+          <Tabs
+            value={tab}
+            onValueChange={(value) => setTab(value as Tab)}
+            className="flex h-full flex-col gap-0"
+          >
+            <TabsList variant="line" className="w-full justify-start border-b px-2">
+              <TabsTrigger value="simulation">Simulation</TabsTrigger>
+              <TabsTrigger value="proof">Proof</TabsTrigger>
+            </TabsList>
+            <div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
+              <TabsContent value="simulation">
+                {result && errors === 0 ? (
+                  <SimulationPanel
+                    checked={result}
+                    node={node}
+                    setNode={setSimNode}
+                    steps={steps}
+                    setSteps={setSteps}
+                    regenerate={() => {
+                      setGeneration((current) => current + 1);
+                      setEdits({});
+                    }}
+                    rows={rows}
+                    edit={edit}
+                    simulated={simulated}
+                    reveal={reveal}
+                  />
+                ) : (
+                  <Empty>Fix the errors to simulate.</Empty>
+                )}
+              </TabsContent>
+              <TabsContent value="proof" className="space-y-4">
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="solver">Solver</Label>
+                    <div className="relative">
+                      <Select
+                        value={chosenSolver ?? ""}
+                        onValueChange={(value) => chooseSolver(value as SolverName)}
+                      >
+                        <SelectTrigger id="solver" className="w-36" data-action="solver">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="z3">Z3</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      {chosenSolver && (
                         <button
                           type="button"
-                          aria-label="what max depth means"
-                          className="text-muted-foreground"
+                          aria-label="clear the solver"
+                          data-action="clear-solver"
+                          onClick={() => chooseSolver(null)}
+                          className="absolute top-1/2 right-8 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                         >
-                          <Info className="size-3.5" />
+                          <X className="size-3.5" />
                         </button>
-                      </TooltipTrigger>
-                      <TooltipContent className="max-w-72">
-                        For k = 0, 1, 2, … the prover looks for a counterexample of k + 1 steps and
-                        tries to prove the property by k-induction. It stops at this k: a property
-                        neither proved nor refuted by then is unknown.
-                      </TooltipContent>
-                    </Tooltip>
+                      )}
+                    </div>
                   </div>
-                  <Input
-                    id="depth"
-                    type="number"
-                    min={0}
-                    max={200}
-                    className="w-24"
-                    value={maxDepth}
-                    onChange={(event) => setMaxDepth(Math.max(0, Number(event.target.value)))}
-                  />
-                </div>
-                <Button onClick={runProof} disabled={!canProve} data-action="prove">
-                  {chosenSolver === "z3" && (solver.status === "loading" || proving) ? (
-                    <Loader2 className="animate-spin" />
-                  ) : (
-                    <Play />
+                  <div className="grid gap-1.5">
+                    <div className="flex items-center gap-1">
+                      <Label htmlFor="depth">Max depth</Label>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label="what max depth means"
+                            className="text-muted-foreground"
+                          >
+                            <Info className="size-3.5" />
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent className="max-w-72">
+                          For k = 0, 1, 2, … the prover looks for a counterexample of k + 1 steps
+                          and tries to prove the property by k-induction. It stops at this k: a
+                          property neither proved nor refuted by then is unknown.
+                        </TooltipContent>
+                      </Tooltip>
+                    </div>
+                    <Input
+                      id="depth"
+                      type="number"
+                      min={0}
+                      max={200}
+                      className="w-24"
+                      value={maxDepth}
+                      onChange={(event) => setMaxDepth(Math.max(0, Number(event.target.value)))}
+                    />
+                  </div>
+                  <Button onClick={runProof} disabled={!canProve} data-action="prove">
+                    {chosenSolver === "z3" && (solver.status === "loading" || proving) ? (
+                      <Loader2 className="animate-spin" />
+                    ) : (
+                      <Play />
+                    )}
+                    {chosenSolver === "z3" && solver.status === "loading"
+                      ? "Loading Z3"
+                      : proving
+                        ? "Proving"
+                        : "Prove"}
+                  </Button>
+                  <TranscriptDialog transcript={transcript} />
+                  {!usable && result && (
+                    <span className="pb-2 text-sm text-muted-foreground">
+                      Fix the errors to prove.
+                    </span>
                   )}
-                  {chosenSolver === "z3" && solver.status === "loading"
-                    ? "Loading Z3"
-                    : proving
-                      ? "Proving"
-                      : "Prove"}
-                </Button>
-                <TranscriptDialog transcript={transcript} />
-                {!usable && result && (
-                  <span className="pb-2 text-sm text-muted-foreground">
-                    Fix the errors to prove.
-                  </span>
+                </div>
+                {chosenSolver === "z3" && solver.status === "failed" && (
+                  <ErrorMessage>{solver.message}</ErrorMessage>
                 )}
-              </div>
-              {chosenSolver === "z3" && solver.status === "failed" && (
-                <ErrorMessage>{solver.message}</ErrorMessage>
-              )}
-              {proofError && <ErrorMessage>{proofError}</ErrorMessage>}
-              {outcomes && <ProofPanel outcomes={outcomes} reveal={reveal} />}
-              {chosenSolver === null && <Empty>Choose a solver to prove.</Empty>}
-              {chosenSolver === "z3" &&
-                !proving &&
-                !outcomes &&
-                !proofError &&
-                solver.status !== "failed" && (
-                  <Empty>
-                    Prove checks every property with Z3, in this browser. Afterwards, SMT-LIB shows
-                    what the prover sent to Z3 and what Z3 answered.
-                  </Empty>
-                )}
-            </TabsContent>
-          </div>
-        </Tabs>
-      </ResizablePanel>
-    </ResizablePanelGroup>
+                {proofError && <ErrorMessage>{proofError}</ErrorMessage>}
+                {outcomes && <ProofPanel outcomes={outcomes} reveal={reveal} />}
+                {chosenSolver === null && <Empty>Choose a solver to prove.</Empty>}
+                {chosenSolver === "z3" &&
+                  !proving &&
+                  !outcomes &&
+                  !proofError &&
+                  solver.status !== "failed" && (
+                    <Empty>
+                      Prove checks every property with Z3, in this browser. Afterwards, SMT-LIB
+                      shows what the prover sent to Z3 and what Z3 answered.
+                    </Empty>
+                  )}
+              </TabsContent>
+            </div>
+          </Tabs>
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </ProgramName.Provider>
   );
 }

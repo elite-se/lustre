@@ -1,0 +1,4 @@
+node counter(reset: bool) returns (n: int);
+let
+  n = 0 -> if reset then 0 else pre n + 1;
+tel

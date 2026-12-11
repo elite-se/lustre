@@ -8,7 +8,7 @@ import {
   Shuffle,
   Wand2,
 } from "lucide-react";
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,9 +32,15 @@ import { TraceView } from "./TraceView";
 
 type Reveal = (place: Place) => void;
 
+/** The name of the program in the editor. Places in other programs, which it
+ * includes, are shown with their program's name. */
+export const ProgramName = createContext("");
+
 function Where({ place }: { place: Place }) {
+  const here = useContext(ProgramName) === place.file;
   return (
     <span className="mr-2 font-mono text-xs text-muted-foreground tabular-nums">
+      {!here && `${place.file}:`}
       {place.line}:{place.column}
     </span>
   );

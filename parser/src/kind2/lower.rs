@@ -9,7 +9,7 @@ use antlr4rust::parser_rule_context::ParserRuleContext;
 use antlr4rust::token::Token;
 use antlr4rust::tree::TerminalNode;
 
-use super::span_from;
+use super::{hex, span_from};
 use crate::generated::kind2parser::*;
 use crate::generated::kind2parser::{
     Kind2_BOOL as TOKEN_BOOL, Kind2_IDENT as TOKEN_IDENT, Kind2_INT as TOKEN_INT,
@@ -50,13 +50,32 @@ struct Lowerer<'a> {
 }
 
 impl Lowerer<'_> {
+    /// The decimal digits of a number token, which may be hexadecimal.
+    fn number<'t>(&mut self, token: &(impl Token<Data = str> + ?Sized + 't)) -> Option<String> {
+        let decimal = hex::decimal(token.get_text());
+        if decimal.is_none() {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    codes::UNSUPPORTED,
+                    "this exponent is too large",
+                    token_span(token),
+                )
+                .label(format!(
+                    "a power of 2 beyond {} either way is not supported",
+                    hex::MAX_EXPONENT
+                )),
+            );
+        }
+        decimal
+    }
+
     fn include(&mut self, ctx: &IncludeContextAll<'_>) -> Option<ast::Include> {
         // `include "file.lus"`, as one token.
         let token = real_token(ctx.directive.as_deref()?)?;
         let directive = token.get_text();
         let quoted = directive.trim_start_matches("include").trim_start();
+        let start = token_span(token).end - quoted.len();
         if !(quoted.len() >= 2 && quoted.ends_with('"')) {
-            let start = token_span(token).end - quoted.len();
             self.diagnostics.push(
                 Diagnostic::error(
                     codes::UNKNOWN_CHARACTER,
@@ -65,10 +84,13 @@ impl Lowerer<'_> {
                 )
                 .label("this string is not closed on its line"),
             );
+            // Where the path ends is unknown, so no file is read.
+            return None;
         }
         let path = quoted.trim_matches('"');
         Some(ast::Include {
             path: path.to_owned(),
+            path_span: Span::new(start, token_span(token).end),
             span: ctx_span(ctx),
         })
     }
@@ -606,8 +628,8 @@ impl Lowerer<'_> {
                 match literal.value.as_deref().and_then(real_token) {
                     Some(token) => match token.get_token_type() {
                         TOKEN_BOOL => ExprKind::Bool(token.get_text() == "true"),
-                        TOKEN_INT => ExprKind::Int(token.get_text().to_owned()),
-                        TOKEN_REAL => ExprKind::Real(token.get_text().to_owned()),
+                        TOKEN_INT => self.number(token).map_or(ExprKind::Error, ExprKind::Int),
+                        TOKEN_REAL => self.number(token).map_or(ExprKind::Error, ExprKind::Real),
                         _ => ExprKind::Error,
                     },
                     None => ExprKind::Error,
@@ -1015,7 +1037,10 @@ fn type_name(ctx: &TypeNameContextAll<'_>) -> Option<ast::Type> {
         let element = type_name(&element)?;
         let size = match (size.INT(), size.IDENT(), size.expr()) {
             (Some(int), _, _) => ast::Expr {
-                kind: ast::ExprKind::Int(real_token(&*int.symbol)?.get_text().to_owned()),
+                kind: ast::ExprKind::Int(
+                    hex::decimal(real_token(&*int.symbol)?.get_text())
+                        .expect("an integer has no exponent"),
+                ),
                 span: token_span(&*int.symbol),
             },
             (_, Some(name), _) => ast::Expr {

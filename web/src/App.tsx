@@ -1,5 +1,5 @@
 import { BookOpen, ChevronUp, FileCode, Plus, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import {
   DropdownMenu,
@@ -65,6 +65,17 @@ export function App() {
   useEffect(() => saveSessions(state), [state]);
 
   const active = state.sessions.find((session) => session.id === state.active) ?? state.sessions[0];
+  // The other programs, which `include` may name. Typing in the active one
+  // leaves them as they are, and so the object too.
+  const othersKey = JSON.stringify(
+    state.sessions
+      .filter((session) => session.id !== active.id)
+      .map((session) => [session.name, session.source]),
+  );
+  const others = useMemo(
+    () => Object.fromEntries(JSON.parse(othersKey) as [string, string][]),
+    [othersKey],
+  );
 
   function update(id: string, change: Partial<Session>) {
     setState((current) => ({
@@ -190,6 +201,7 @@ export function App() {
           <Workspace
             key={active.id}
             session={active}
+            others={others}
             ready={ready}
             solver={solver}
             onSourceChange={(source) => update(active.id, { source })}

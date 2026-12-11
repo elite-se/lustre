@@ -1,0 +1,10 @@
+error[E0203]: node `counter` is already declared
+ --> E0203-declared-in-an-included-file.lus:3:6
+  |
+3 | node counter(reset: bool) returns (n: int);
+  |      ^^^^^^^ declared again here
+  |
+ ::: include/counter.lus:1:6
+  |
+1 | node counter(reset: bool) returns (n: int);
+  |      ------- first declared here

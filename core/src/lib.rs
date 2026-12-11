@@ -11,6 +11,7 @@ pub mod contract;
 mod encode;
 mod engines;
 pub mod graph;
+mod include;
 mod interp;
 mod intervals;
 mod invgen;
@@ -28,13 +29,15 @@ mod value;
 
 use std::fmt;
 
+pub use include::{Included, Includes, NoIncludes};
 pub use interp::{SimError, Simulator, Step};
 pub use typecheck::{Signature, Symbols};
 pub use types::{Range, Size, Type};
 pub use value::Value;
 
 pub use lustre_parser::{
-    Code, Diagnostic, Dialect, Edit, Explanation, Label, Severity, Span, Style, Suggestion, ast,
+    Code, Diagnostic, Dialect, Edit, Explanation, Label, Location, Severity, SourceFile, Sources,
+    Span, Style, Suggestion, ast,
 };
 
 /// How to read a program: the dialect it is written in, together with the
@@ -149,6 +152,9 @@ impl std::error::Error for UnknownFeature {}
 /// A program after all checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Analysis {
+    /// The program's files: the one given and those it includes. Every span
+    /// indexes their joined text.
+    pub sources: Sources,
     pub program: ast::Program,
     /// The dialect and its feature flags that the program was read with.
     pub options: Options,
@@ -168,43 +174,53 @@ impl Analysis {
     }
 }
 
-/// Parses and checks `source`: syntax, the dialect's feature flags, names,
-/// types, and causality.
+/// Parses and checks `source`, a program of one file that includes no other:
+/// syntax, the dialect's feature flags, names, types, and causality.
 pub fn analyze(source: &str, options: &Options) -> Analysis {
-    let parsed = lustre_parser::parse(source, options.dialect());
-    let mut diagnostics = parsed.diagnostics;
+    analyze_files(Sources::new("input.lus", source), &NoIncludes, options)
+}
 
-    // After a syntax error parts of the program are missing. Checking the rest
-    // would report the gaps as unknown names and missing equations.
+/// Parses and checks the program whose first file is the one in `sources`,
+/// with the files it includes, read by `includes`.
+pub fn analyze_files(mut sources: Sources, includes: &dyn Includes, options: &Options) -> Analysis {
+    let mut diagnostics = Vec::new();
+    let program =
+        include::read_program(&mut sources, includes, options.dialect(), &mut diagnostics);
+
+    // After a syntax error, or without an included file, parts of the program
+    // are missing. Checking the rest would report the gaps as unknown names
+    // and missing equations.
     let complete = !diagnostics.iter().any(|diagnostic| {
         [
             lustre_parser::codes::UNKNOWN_CHARACTER,
             lustre_parser::codes::SYNTAX_ERROR,
+            codes::INCLUDE_NOT_FOUND,
         ]
         .contains(&diagnostic.code)
     });
 
     match options {
-        Options::Kind2(features) => kind2::check(&parsed.program, features, &mut diagnostics),
+        Options::Kind2(features) => kind2::check(&program, features, &mut diagnostics),
     }
-    let contracts = contract::Contracts::of(&parsed.program);
+    let contracts = contract::Contracts::of(&program);
     let mut symbols = Symbols::default();
     if complete {
         symbols = typecheck::check(
-            &parsed.program,
+            &program,
             &contracts,
             options,
-            source,
+            sources.text(),
             &mut diagnostics,
         );
-        causality::check(&parsed.program, &contracts, &symbols, &mut diagnostics);
+        causality::check(&program, &contracts, &symbols, &mut diagnostics);
     }
 
     diagnostics.sort_by_key(|diagnostic| diagnostic.primary.span.start);
     // A type that is written once can be resolved in several passes.
     diagnostics.dedup();
     Analysis {
-        program: parsed.program,
+        sources,
+        program,
         options: options.clone(),
         contracts,
         symbols,

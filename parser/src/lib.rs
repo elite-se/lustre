@@ -8,6 +8,8 @@ pub mod ast;
 pub mod codes;
 mod diagnostic;
 mod kind2;
+mod shift;
+mod sources;
 mod span;
 
 /// Output of the ANTLR tool; see `scripts/generate.sh`. Never edit by hand.
@@ -24,6 +26,7 @@ mod generated {
 }
 
 pub use diagnostic::{Code, Diagnostic, Edit, Explanation, Label, Severity, Style, Suggestion};
+pub use sources::{Location, SourceFile, Sources};
 pub use span::Span;
 
 /// A named variant of the Lustre language.
@@ -80,4 +83,17 @@ pub fn parse(source: &str, dialect: Dialect) -> Parsed {
     match dialect {
         Dialect::Kind2 => kind2::parse(source),
     }
+}
+
+/// Parses file `file` of `sources`. Its spans index the text of all files.
+pub fn parse_file(sources: &Sources, file: usize, dialect: Dialect) -> Parsed {
+    use shift::Shift as _;
+
+    let file = &sources.files()[file];
+    let mut parsed = parse(sources.file_text(file), dialect);
+    if file.start > 0 {
+        parsed.program.shift(file.start);
+        parsed.diagnostics.shift(file.start);
+    }
+    parsed
 }

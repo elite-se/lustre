@@ -2,7 +2,8 @@
 //!
 //! Each `tests/ui/NAME.lus` is checked, and what a user would see is compared
 //! with `tests/ui/NAME.stderr`. A first line of the form
-//! `-- features: NAME=on|off ...` sets feature flags for that file.
+//! `-- features: NAME=on|off ...` sets feature flags for that file. Included
+//! files are read from `tests/ui/include/`.
 //!
 //! After an intended change, regenerate the snapshots and review the diff:
 //!
@@ -13,7 +14,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lustre_core::{Options, Style, check, explanations};
+use lustre_core::{Included, Includes, Options, Sources, Style, analyze_files, explanations};
 
 fn ui_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ui")
@@ -47,12 +48,32 @@ fn options_for(source: &str) -> Options {
     options
 }
 
+/// Reads included files from `tests/ui/include/`, where they are not taken
+/// for tests themselves.
+struct UiIncludes;
+
+impl Includes for UiIncludes {
+    fn read(&self, _from: &str, path: &str) -> Result<Included, String> {
+        let name = format!("include/{path}");
+        let text =
+            fs::read_to_string(ui_dir().join(&name)).map_err(|error| format!("{name}: {error}"))?;
+        Ok(Included {
+            key: name.clone(),
+            name,
+            text,
+        })
+    }
+}
+
 fn render(path: &Path) -> String {
     let source = fs::read_to_string(path).expect("a readable source file");
     let file = path.file_name().unwrap().to_string_lossy();
-    let rendered: Vec<String> = check(&source, &options_for(&source))
+    let options = options_for(&source);
+    let analysis = analyze_files(Sources::new(file, source), &UiIncludes, &options);
+    let rendered: Vec<String> = analysis
+        .diagnostics
         .iter()
-        .map(|diagnostic| diagnostic.render(&file, &source, Style::Plain))
+        .map(|diagnostic| diagnostic.render_in(&analysis.sources, Style::Plain))
         .collect();
     // The renderer pads some lines; trailing spaces would only be noise in
     // the snapshots.

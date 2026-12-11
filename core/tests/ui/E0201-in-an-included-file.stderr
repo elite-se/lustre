@@ -1,0 +1,8 @@
+error[E0201]: `+` cannot be applied to `int` and `bool`
+ --> include/typo.lus:3:9
+  |
+3 |   y = x + true;
+  |       - ^ ---- `bool`
+  |       | |
+  |       | takes two `int` or two `real` operands
+  |       `int`

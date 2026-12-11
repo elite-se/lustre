@@ -466,6 +466,7 @@ They agree except for the following, where we are stricter or not there yet:
 - `returns ()`, a node without outputs, is accepted by Kind 2 and rejected by us.
   Accepted since M5.
 - Hexadecimal integers such as `0x1F` are accepted by Kind 2 and rejected by us. M8.
+  Done in M8 (section 7.20).
 - Kind 2 rejects `pre` and `->` inside a `function`. We do not check that yet; it
   belongs to the typechecker in M2. Done (E0210).
 
@@ -534,13 +535,14 @@ New diagnostic codes, each with an explanation and a snapshot:
 | `E0209` | Recursive node |
 | `E0210` | State in a function |
 | `E0211` | Constant that depends on a variable |
-| `E0212` | `include`, which is not resolved yet |
+| `E0212` | `include` of a file that cannot be read (until M8: `include` at all) |
 | `W0201` | Local variable that nothing reads |
 
 **Not done, and why.**
 
 - `include` is reported as unsupported (`E0212`). Reading other files needs spans
-  that name their file, which touches every diagnostic. Moved to M3, now M8.
+  that name their file, which touches every diagnostic. Moved to M3, now M8. Done
+  in M8 (section 7.19).
 - JSON output of diagnostics. Moved to M3, and done there.
 - No warning yet for a `pre` that is read in the first step without `->`. M8.
 - An input of an abstract type cannot be simulated, because no value of it can be
@@ -1150,7 +1152,7 @@ k-induction is complete for it.
 More solvers and an LSP were in M7's first scope. The goal needs neither, and they
 are dropped; the solver session takes any SMT-LIB solver should one be wanted.
 
-### 7.18 M8 results so far: clocks
+### 7.18 M8 results: clocks
 
 **Kind 2's clocks work**, probed in Kind 2 3.0.0 first: 130 probes of syntax,
 clock rules, meaning (traces from Kind 2's interpreter) and verdicts. All agree,
@@ -1184,6 +1186,49 @@ except one program on which Kind 2 fails (`kind2-caveats.md`, entry 6).
   its 40-step trace agrees with Kind 2's interpreter.
 - **Not yet**: the state graph and the state machine of the web app reject a
   program with activated or restarted nodes.
+
+### 7.19 M8 results: `include`
+
+**`include` reads other files**, as Kind 2 3.0.0 does; 24 probes agree, except for
+absolute paths (below).
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| `include "f.lus"` among the declarations, with or without `;`, before or after others: the declarations of `f.lus` stand in its place, and its own includes are read the same way. | Same. |
+| The path is read from the directory of the file that contains the `include`, never from the current directory; then from each `--include_dir`, in order. | Same, with `--include-dir`. In the web app, the path names another open program: `include "lib.lus"` reads the one named `lib.lus`, or else `lib`. |
+| A file is read once, however its path is written (`lib.lus`, `./lib.lus`, `sub/../lib.lus`): a second `include` adds nothing, and cycles end. The file given to Kind 2 does not count as read, so a file that includes itself declares everything twice. | Same: files are compared by their canonical path. |
+| A missing file, an empty path or a directory is an error. | Same (E0212); names are then not checked, so a missing file reports nothing else. |
+| An error in an included file is reported at its place in that file. | Same: the message shows each file it has places in. |
+| An absolute path is never found (`kind2-caveats.md`, entry 7). | The file is read: Kind 2's failure comes from how it joins paths, not from the language. |
+
+- **Places** (`parser/src/sources.rs`): the texts of all files are laid end to end,
+  each after a line break, so that a `Span` still is two offsets and says by them
+  which file it is in. `Sources` turns an offset into a file, a line and a column.
+  A file is parsed alone and its spans are then moved by its offset
+  (`parser/src/shift.rs`). Diagnostics render one snippet per file.
+- **Reading** (`core/src/include.rs`): the core does no I/O; the host implements
+  `Includes`. The CLI reads the file system, the web app passes its other programs
+  in the settings (`name`, `files`), and `analyze` on a single text reads nothing.
+- **Reports**: a `Place` names its file, and counts its offsets, line and column
+  from the start of that file. The web app underlines in the editor only what is in
+  the program shown, lists the rest with the file's name, and applies only fixes to
+  the program shown.
+- **Not yet**: the names of called instances (`clamp@254`) use the call's offset in
+  the joined text, not a line and column of its file.
+
+### 7.20 M8 results: hexadecimal numbers
+
+**Hexadecimal numbers are read as in Kind 2 3.0.0**: 65 probes agree, except for
+integers of 62 bits and more (below).
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| Integers `0x1F`, `0x1f`, `0x00ff`, with a lowercase `x`: everywhere an integer may stand, in array sizes, subrange bounds, constants and conversions. | Same. |
+| Reals `0x1.8`, `0x.8`, `0x1.`, `0xA.8` and `0x1p4`, `0x1.8p-1`: the exponent after a lowercase `p` is a decimal power of 2; in `0x1.8e1`, `e` is a digit. Their value is exact, also beyond what a double holds (`0x1.00000000000001 > 1.0`, `0x1p-1080 > 0.0`). | Same. Lowering turns them into exact decimal digits, so nothing after the parser knows them. An exponent beyond 10000 either way is rejected (E0007). |
+| `0X1F`, `0x1.8P1`, `0x`, `0x.`, `0xp1`, `0b101`, `0o17`, `1_000`: syntax errors. | Same; the first three say what is wrong, with a fix for the uppercase letters. |
+| A literal of 2^62 or more is misread (hexadecimal, up to 2^63 - 1, as a negative number) or ends Kind 2 (`kind2-caveats.md`, entry 8). | Read exactly. The verdicts then differ where Kind 2 misreads: `0x4000000000000000 > 0` is valid here, falsified by Kind 2. This comes from how Kind 2 is built (OCaml's 63-bit `int_of_string`), not from the language. |
+
+The editor highlights them as numbers.
 
 ## 8. Risks
 

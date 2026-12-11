@@ -79,6 +79,8 @@ pub enum Declaration {
 pub struct Include {
     /// The path as written, without the quotes.
     pub path: String,
+    /// Where the path is written, with its quotes.
+    pub path_span: Span,
     pub span: Span,
 }
 

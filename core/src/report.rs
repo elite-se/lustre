@@ -2,9 +2,9 @@
 //! JSON output and the web app. Enabled by the `report` feature.
 //!
 //! The library returns Rust types; this is a presentation of them. Every place
-//! in the source is given three ways, because each reader counts differently:
-//! UTF-8 byte offsets (Rust), UTF-16 offsets (JavaScript strings, and so the
-//! editor), and a line and column for people.
+//! in the source is given in its file, three ways, because each reader counts
+//! differently: UTF-8 byte offsets (Rust), UTF-16 offsets (JavaScript strings,
+//! and so the editor), and a line and column for people.
 //!
 //! With the `typescript` feature, every type here also has a TypeScript
 //! declaration; the wasm package's tests write them to its TypeScript.
@@ -17,13 +17,16 @@ use crate::prove::{Kind, Outcome, Replay, Verdict};
 use crate::trace::{Role, Run, Trace};
 use crate::types::Type;
 use crate::value::Value;
-use crate::{Diagnostic, Severity, Span};
+use crate::{Diagnostic, Severity, Sources, Span};
 
-/// A place in the source, counted three ways.
+/// A place in one file of the program, counted three ways from the start of
+/// the file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "typescript", derive(TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Place {
+    /// The file given, or a file that it includes.
+    pub file: String,
     /// UTF-8 byte offset of the start.
     pub start: usize,
     /// UTF-8 byte offset of the end.
@@ -39,16 +42,20 @@ pub struct Place {
 }
 
 impl Place {
-    pub fn of(span: Span, source: &str) -> Place {
-        let utf16 = |offset: usize| source[..offset].encode_utf16().count();
-        let (line, column) = span.line_col(source);
+    pub fn of(span: Span, sources: &Sources) -> Place {
+        let file = sources.file_at(span.start);
+        let text = sources.file_text(file);
+        let (start, end) = (span.start - file.start, span.end - file.start);
+        let utf16 = |offset: usize| text[..offset].encode_utf16().count();
+        let location = sources.locate(span);
         Place {
-            start: span.start,
-            end: span.end,
-            start_utf16: utf16(span.start),
-            end_utf16: utf16(span.end),
-            line,
-            column,
+            file: file.name.clone(),
+            start,
+            end,
+            start_utf16: utf16(start),
+            end_utf16: utf16(end),
+            line: location.line,
+            column: location.column,
         }
     }
 }
@@ -103,9 +110,9 @@ pub struct DiagnosticReport {
 }
 
 impl DiagnosticReport {
-    pub fn of(diagnostic: &Diagnostic, file: &str, source: &str) -> Self {
+    pub fn of(diagnostic: &Diagnostic, sources: &Sources) -> Self {
         let label = |label: &crate::Label| LabelReport {
-            place: Place::of(label.span, source),
+            place: Place::of(label.span, sources),
             message: label.message.clone(),
         };
         DiagnosticReport {
@@ -128,20 +135,20 @@ impl DiagnosticReport {
                         .edits
                         .iter()
                         .map(|edit| EditReport {
-                            place: Place::of(edit.span, source),
+                            place: Place::of(edit.span, sources),
                             replacement: edit.replacement.clone(),
                         })
                         .collect(),
                 })
                 .collect(),
-            rendered: diagnostic.render(file, source, crate::Style::Plain),
+            rendered: diagnostic.render_in(sources, crate::Style::Plain),
         }
     }
 
-    pub fn all(diagnostics: &[Diagnostic], file: &str, source: &str) -> Vec<Self> {
+    pub fn all(diagnostics: &[Diagnostic], sources: &Sources) -> Vec<Self> {
         diagnostics
             .iter()
-            .map(|diagnostic| Self::of(diagnostic, file, source))
+            .map(|diagnostic| Self::of(diagnostic, sources))
             .collect()
     }
 }
@@ -262,14 +269,14 @@ pub struct RunReport {
 }
 
 impl RunReport {
-    pub fn of(run: &Run, source: &str) -> Self {
+    pub fn of(run: &Run, sources: &Sources) -> Self {
         RunReport {
             trace: (&run.trace).into(),
             properties: run
                 .properties
                 .iter()
                 .map(|property| PropertyRunReport {
-                    place: Place::of(property.span, source),
+                    place: Place::of(property.span, sources),
                     name: property.name.clone(),
                     kind: (&property.kind).into(),
                     violated_at: property.violated_at,
@@ -280,7 +287,7 @@ impl RunReport {
                 .failed_assertions
                 .iter()
                 .map(|assertion| AssertionReport {
-                    place: Place::of(assertion.span, source),
+                    place: Place::of(assertion.span, sources),
                     name: assertion.name.clone(),
                     contract: assertion.contract,
                     step: assertion.step,
@@ -383,7 +390,7 @@ pub struct OutcomeReport {
 }
 
 impl OutcomeReport {
-    pub fn of(node: &str, outcome: &Outcome, source: &str) -> Self {
+    pub fn of(node: &str, outcome: &Outcome, sources: &Sources) -> Self {
         let verdict = match &outcome.verdict {
             Verdict::Valid { depth } => VerdictReport::Valid { depth: *depth },
             Verdict::Reachable { step, trace } => VerdictReport::Reachable {
@@ -416,7 +423,7 @@ impl OutcomeReport {
         };
         OutcomeReport {
             node: node.to_owned(),
-            place: Place::of(outcome.span, source),
+            place: Place::of(outcome.span, sources),
             name: outcome.name.clone(),
             kind: (&outcome.kind).into(),
             contract: outcome.contract.clone(),

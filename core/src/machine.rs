@@ -94,13 +94,8 @@ pub struct MachineProperty {
     pub after: String,
 }
 
-/// The state machine of `node`, with every call inlined. `source` is the
-/// program's text, for the places of calls and of `pre`.
-pub fn state_machine(
-    analysis: &Analysis,
-    node: &str,
-    source: &str,
-) -> Result<StateMachine, String> {
+/// The state machine of `node`, with every call inlined.
+pub fn state_machine(analysis: &Analysis, node: &str) -> Result<StateMachine, String> {
     if analysis.has_errors() {
         return Err("the program has errors".to_owned());
     }
@@ -140,7 +135,8 @@ pub fn state_machine(
             Some((_, call)) => {
                 let (callee, start) = call.rsplit_once('@').unwrap_or((call, "0"));
                 let start = start.parse().unwrap_or(0);
-                let (line, column) = Span::new(start, start).line_col(source);
+                let location = analysis.sources.locate(Span::new(start, start));
+                let (line, column) = (location.line, location.column);
                 machine.instances.push(MachineInstance {
                     name: name.clone(),
                     node: callee.to_owned(),
@@ -207,9 +203,10 @@ pub fn state_machine(
             .and_then(|(_, node)| delayed_at(node, start))
             .map_or_else(
                 || "pre".to_owned(),
-                |span| shorten(&source[span.start..span.end]),
+                |span| shorten(span.text(analysis.sources.text())),
             );
-        let (line, column) = Span::new(start, start).line_col(source);
+        let location = analysis.sources.locate(Span::new(start, start));
+        let (line, column) = (location.line, location.column);
         let within = match prefixes
             .get(path)
             .map(|prefix| prefix.trim_end_matches('.'))

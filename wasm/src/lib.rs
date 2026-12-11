@@ -16,17 +16,18 @@ use lustre_core::prove::{ProveOptions, SessionRole, prove as prove_node};
 use lustre_core::report::{DiagnosticReport, OutcomeReport, RunReport, ShapeReport};
 use lustre_core::smt::{SolverError, SolverSession};
 use lustre_core::trace::{nodes_to_prove, root_nodes, simulate as simulate_node};
-use lustre_core::{Analysis, Dialect, Options, analyze, text};
+use lustre_core::{Analysis, Dialect, Included, Includes, Options, Sources, analyze_files, text};
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "typescript")]
 use ts_rs::TS;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
-/// The name under which positions in the source are reported.
+/// The name of the program when the settings give none.
 const FILE: &str = "input.lus";
 
-/// How to read the program: the dialect, and its feature flags.
+/// How to read the program: the dialect, its feature flags, and the other
+/// programs that it may include.
 #[derive(Default, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS))]
 #[serde(default)]
@@ -37,6 +38,14 @@ pub struct Settings {
     /// Feature name to on (`true`) or off (`false`).
     #[cfg_attr(feature = "typescript", ts(optional))]
     pub features: Option<BTreeMap<String, bool>>,
+    /// The program's name: places in it are reported with it, and its
+    /// includes are found from it. Default: `input.lus`.
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub name: Option<String>,
+    /// The programs that `include` may name, by name. `include "lib.lus"`
+    /// reads the program named `lib.lus`, or else the one named `lib`.
+    #[cfg_attr(feature = "typescript", ts(optional))]
+    pub files: Option<BTreeMap<String, String>>,
 }
 
 /// An input or an output of a node.
@@ -75,13 +84,29 @@ pub struct CheckResult {
     pub provable: Vec<String>,
 }
 
-fn options(settings: &str) -> Result<Options, JsError> {
+/// Reads and checks `source` with its settings.
+fn read(source: &str, settings: &str) -> Result<Analysis, JsError> {
     let settings: Settings = if settings.trim().is_empty() {
         Settings::default()
     } else {
         serde_json::from_str(settings)
             .map_err(|error| JsError::new(&format!("settings: {error}")))?
     };
+    let name = settings.name.clone().unwrap_or_else(|| FILE.to_owned());
+    let mut files = settings.files.clone().unwrap_or_default();
+    // As with Kind 2, a program can include itself.
+    files
+        .entry(name.clone())
+        .or_insert_with(|| source.to_owned());
+    let options = options(settings)?;
+    Ok(analyze_files(
+        Sources::new(name, source),
+        &Programs { files },
+        &options,
+    ))
+}
+
+fn options(settings: Settings) -> Result<Options, JsError> {
     let dialect = match settings.dialect.as_deref() {
         None => Dialect::default(),
         Some(name) => Dialect::from_name(name)
@@ -101,7 +126,7 @@ fn options(settings: &str) -> Result<Options, JsError> {
 /// simulation and proof.
 #[wasm_bindgen]
 pub fn check(source: &str, settings: &str) -> Result<String, JsError> {
-    let analysis = analyze(source, &options(settings)?);
+    let analysis = read(source, settings)?;
     let usable = !analysis.has_errors();
     let params = |params: &[(String, lustre_core::Type)], constant: &[bool]| -> Vec<Param> {
         params
@@ -116,7 +141,7 @@ pub fn check(source: &str, settings: &str) -> Result<String, JsError> {
             .collect()
     };
     let result = CheckResult {
-        diagnostics: DiagnosticReport::all(&analysis.diagnostics, FILE, source),
+        diagnostics: DiagnosticReport::all(&analysis.diagnostics, &analysis.sources),
         nodes: if usable {
             analysis
                 .symbols
@@ -169,7 +194,10 @@ pub fn simulate(
     };
     let run = simulate_node(&analysis, node, &inputs, steps, &BTreeMap::new())
         .map_err(|error| JsError::new(&error.message))?;
-    Ok(serde_json::to_string(&RunReport::of(&run, source)).expect("a report serializes"))
+    Ok(
+        serde_json::to_string(&RunReport::of(&run, &analysis.sources))
+            .expect("a report serializes"),
+    )
 }
 
 /// Proves the properties of `node`, or of the nodes that Kind 2 would analyse
@@ -209,7 +237,7 @@ pub async fn prove(
         reports.extend(
             outcomes
                 .iter()
-                .map(|outcome| OutcomeReport::of(&node, outcome, &source)),
+                .map(|outcome| OutcomeReport::of(&node, outcome, &analysis.sources)),
         );
     }
     Ok(serde_json::to_string(&reports).expect("a report serializes"))
@@ -220,7 +248,7 @@ pub async fn prove(
 #[wasm_bindgen]
 pub fn state_machine(source: &str, settings: &str, node: &str) -> Result<String, JsError> {
     let analysis = usable(source, settings)?;
-    let machine = lustre_core::machine::state_machine(&analysis, node, source)
+    let machine = lustre_core::machine::state_machine(&analysis, node)
         .map_err(|error| JsError::new(&format!("node `{node}`: {error}")))?;
     Ok(serde_json::to_string(&machine).expect("a state machine serializes"))
 }
@@ -239,16 +267,10 @@ pub async fn state_graph(
     let analysis = usable(&source, &settings)?;
     let explore = JsSession::open(&open_session, &node, "graph")?;
     let simplify = JsSession::open(&open_session, &node, "guards")?;
-    let graph = lustre_core::graph::state_graph(
-        &analysis,
-        &node,
-        &source,
-        explore,
-        simplify,
-        &Default::default(),
-    )
-    .await
-    .map_err(|error| JsError::new(&format!("node `{node}`: {error}")))?;
+    let graph =
+        lustre_core::graph::state_graph(&analysis, &node, explore, simplify, &Default::default())
+            .await
+            .map_err(|error| JsError::new(&format!("node `{node}`: {error}")))?;
     Ok(serde_json::to_string(&graph).expect("a state graph serializes"))
 }
 
@@ -298,11 +320,55 @@ pub fn dialects() -> String {
 }
 
 fn usable(source: &str, settings: &str) -> Result<Analysis, JsError> {
-    let analysis = analyze(source, &options(settings)?);
+    let analysis = read(source, settings)?;
     if analysis.has_errors() {
         return Err(JsError::new("the program has errors"));
     }
     Ok(analysis)
+}
+
+/// The programs open in the host, which `include` reads.
+struct Programs {
+    files: BTreeMap<String, String>,
+}
+
+impl Includes for Programs {
+    fn read(&self, from: &str, path: &str) -> Result<Included, String> {
+        // Names may contain `/`: a path is read from the "directory" of the
+        // name of the program that includes it.
+        let mut parts: Vec<&str> = if path.starts_with('/') {
+            Vec::new()
+        } else {
+            from.split('/').collect()
+        };
+        parts.pop();
+        for part in path.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                part => parts.push(part),
+            }
+        }
+        let resolved = parts.join("/");
+        let candidates = [Some(resolved.as_str()), resolved.strip_suffix(".lus")];
+        for name in candidates.into_iter().flatten() {
+            if let Some(text) = self.files.get(name) {
+                return Ok(Included {
+                    key: name.to_owned(),
+                    name: name.to_owned(),
+                    text: text.clone(),
+                });
+            }
+        }
+        let names: Vec<String> = candidates
+            .into_iter()
+            .flatten()
+            .map(|name| format!("`{name}`"))
+            .collect();
+        Err(format!("no program named {} is open", names.join(" or ")))
+    }
 }
 
 /// A solver session that the host implements in JavaScript.

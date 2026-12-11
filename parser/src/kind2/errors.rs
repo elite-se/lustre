@@ -209,6 +209,54 @@ fn unknown_character(source: &str, start: usize) -> Diagnostic {
     .label("not part of any Lustre token")
 }
 
+/// `0X1F`, `0x1.8P1` and `0x`: a hexadecimal number written as Kind 2 does not
+/// read it. The lexer splits it into a number and a name, and the name is
+/// what the parser finds.
+fn hexadecimal_mistake(source: &str, found: Span) -> Option<Diagnostic> {
+    // The letters, digits and points that touch the found token from before.
+    let before = &source[..found.start];
+    let number = &before[before
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
+        .map_or(0, |at| at + 1)..];
+    let found_text = found.text(source);
+    let first = Span::new(found.start, found.start + 1);
+
+    if number == "0" && found_text.starts_with('X') {
+        return Some(
+            Diagnostic::error(
+                codes::SYNTAX_ERROR,
+                "a hexadecimal number starts with a lowercase `0x`",
+                first,
+            )
+            .label("uppercase")
+            .suggest("write a lowercase `x`", first, "x"),
+        );
+    }
+    if number.starts_with("0x") && found_text.starts_with('P') {
+        return Some(
+            Diagnostic::error(
+                codes::SYNTAX_ERROR,
+                "the exponent of a hexadecimal number is written with a lowercase `p`",
+                first,
+            )
+            .label("uppercase")
+            .suggest("write a lowercase `p`", first, "p"),
+        );
+    }
+    let digitless = found_text == "x" || found_text.starts_with("xp") || found_text == "x.";
+    if number == "0" && digitless {
+        return Some(
+            Diagnostic::error(
+                codes::SYNTAX_ERROR,
+                "a hexadecimal number needs a digit after `0x`",
+                Span::new(found.start - 1, found.start + 1),
+            )
+            .label("no digit follows"),
+        );
+    }
+    None
+}
+
 fn syntax_error(
     source: &str,
     tokens: &TokenEnds,
@@ -243,6 +291,10 @@ fn syntax_error(
         )
         .label("nothing follows the point")
         .suggest("add a zero", after_point, "0");
+    }
+
+    if let Some(diagnostic) = hexadecimal_mistake(source, found_span) {
+        return diagnostic;
     }
 
     match kind {

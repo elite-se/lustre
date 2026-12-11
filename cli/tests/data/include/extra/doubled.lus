@@ -1,0 +1,4 @@
+node doubled(x: int) returns (y: int);
+let
+  y = 2 * x;
+tel

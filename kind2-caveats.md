@@ -147,9 +147,54 @@ Runtime failure in property directed reachability (QE): Falsified property 'SubR
 
 This toolchain repeats the analysis as it is, with feature `subrange-candidates`.
 
+### 7. An absolute path in `include` is never found
+
+```lustre
+include "/home/me/lib.lus"
+```
+
+Kind 2 fails, though the file exists:
+
+```text
+Parser error at main.lus:1:27: Include file '/home/me/lib.lus' was not found in search path
+```
+
+Kind 2 looks for an included file in the directory of the file that includes it, then
+in each `--include_dir`, and joins the path to each directory, an absolute one too.
+The joined path names no file, wherever the including file is. Only `--include_dir /`
+makes the path work: `/` joined to it names the file.
+
+This toolchain reads the file that the absolute path names.
+
+### 8. Integer literals of 62 bits and more are misread or crash
+
+```lustre
+node n(x: int) returns (y: int);
+let
+  y = x;
+  check 0x4000000000000000 > 0;
+tel
+```
+
+Kind 2 falsifies the property: it reads `0x4000000000000000`, which is 2^62, as -2^62.
+Kind 2 reads integer literals into OCaml's 63-bit integers (`int_of_string`). A
+hexadecimal literal from 2^62 to 2^63 - 1 wraps around to a negative number:
+`0x7FFFFFFFFFFFFFFF = -1` is valid. A larger one, and a decimal literal from 2^62
+(`4611686018427387904`), fail:
+
+```text
+Error opening input file 'n.lus': Failure("int_of_string")
+```
+
+`int` is unbounded everywhere else in Kind 2, so the literal's value is lost only on
+the way in.
+
+This toolchain reads every literal exactly: the property is valid. Hexadecimal reals
+(`0x1.8p-1`) are exact in Kind 2 too, and here.
+
 ## Questionable behaviour
 
-### 7. Slicing drops the assertions of a call that nothing checked reads
+### 9. Slicing drops the assertions of a call that nothing checked reads
 
 ```lustre
 node f(a: int) returns (b: int);
@@ -178,7 +223,7 @@ slicing changes a verdict looks unintended.
 This toolchain: feature `slicing`, on by default, does the same. Off, every call
 counts, and `z > 0` is valid.
 
-### 8. Slicing keeps some calls and not others for no clear reason
+### 10. Slicing keeps some calls and not others for no clear reason
 
 Slicing leaves out a call that nothing checked reads, with its properties and contract
 checks. A call of a node whose output has a subrange with constant bounds is kept, and
@@ -206,7 +251,7 @@ on `b` instead of the subrange, the call is left out and nothing of `f` is repor
 
 This toolchain: feature `slicing` keeps the same calls.
 
-### 9. A record type may declare a field twice
+### 11. A record type may declare a field twice
 
 ```lustre
 type reading = struct { value: int; value: bool };
@@ -220,7 +265,7 @@ value of the type can be written.
 This toolchain: feature `duplicate-fields`, on by default, accepts the type with
 warning W0204. Off, it is error E0203.
 
-### 10. A ghost variable may have the name of an input or an output
+### 12. A ghost variable may have the name of an input or an output
 
 ```lustre
 node n(x: int) returns (y: int);
@@ -238,7 +283,7 @@ falsifiable, and the ghost is never read.
 
 This toolchain does the same, with warning W0203.
 
-### 11. A function's subrange bound may have state
+### 13. A function's subrange bound may have state
 
 ```lustre
 function f(k: int; x: subrange [0, pre k] of int) returns (y: int);
@@ -255,7 +300,7 @@ expression (pre k)`, and the bound then has memory, as in a node.
 This toolchain: feature `state-in-function-bounds`, on by default, does the same. Off,
 it is error E0210.
 
-### 12. `--@contract` is a comment, without a word
+### 14. `--@contract` is a comment, without a word
 
 ```lustre
 node n(x: int) returns (y: int);
@@ -271,7 +316,7 @@ says nothing.
 
 This toolchain does the same, with warning W0006.
 
-### 13. A subrange bound may read the variable itself
+### 15. A subrange bound may read the variable itself
 
 ```lustre
 node n(k: int) returns (y: subrange [0, y] of int);
@@ -284,7 +329,7 @@ Kind 2 accepts it and checks `(0 <= y) and (y <= y)`. The upper bound says nothi
 
 This toolchain does the same.
 
-### 14. The text of a narrowed subrange check shows the narrowed bounds
+### 16. The text of a narrowed subrange check shows the narrowed bounds
 
 For `returns (y, w: subrange [0, 3] of int)` with `w = 0`, Kind 2 prints the check of
 `w` as `(0 <= w) and (w <= 0)`; for `y = if c then 1 else 5` with `y` in `[0, 3]`, as
@@ -293,13 +338,13 @@ the output.
 
 ## Limitations of the interpreter
 
-### 15. No inputs of machine integer or array types
+### 17. No inputs of machine integer or array types
 
 Kind 2's interpreter (`--enable interpreter`) reads no machine integer inputs and no
 array inputs. Traces compared with it take such values from `int` inputs converted in
 the program.
 
-### 16. Records are read and printed by field
+### 18. Records are read and printed by field
 
 The interpreter reads a record input as one column per field (`a.x`, `a.y`), and
 prints a record output as one stream per field. That is a format, not a fault; the

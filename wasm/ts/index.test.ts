@@ -59,6 +59,25 @@ test("places count UTF-16 for the editor", () => {
   expect(place.start - place.startUtf16).toBe(1);
 });
 
+test("include reads another program, and places name the program they are in", () => {
+  const main =
+    'include "lib.lus"\nnode main(x: int) returns (y: int);\nlet\n  y = twice(x);\ntel\n';
+  const lib = "node twice(x: int) returns (y: int);\nlet\n  y = x + true;\ntel\n";
+  const settings = { name: "main", files: { lib } };
+  const result = check(main, settings);
+  const [diagnostic] = result.diagnostics;
+  expect(diagnostic.code).toBe("E0201");
+  expect(diagnostic.primary.place).toMatchObject({ file: "lib", line: 3, column: 9, start: 49 });
+
+  const fixed = check(main, { name: "main", files: { lib: lib.replace("true", "x") } });
+  expect(fixed.diagnostics).toEqual([]);
+  expect(fixed.rootNodes).toEqual(["main"]);
+
+  const missing = check(main, { name: "main" });
+  expect(missing.diagnostics[0].message).toBe("cannot read `lib.lus`");
+  expect(missing.diagnostics[0].notes).toEqual(["no program named `lib.lus` or `lib` is open"]);
+});
+
 test("check describes the nodes", () => {
   const result = check(counter);
   expect(result.diagnostics).toEqual([]);
@@ -155,7 +174,10 @@ tel
 test("prove handles a program that calls a node", async () => {
   // Calls give solver names with `/` and `@`. Before the session code kept
   // its commands on the heap, a browser saw garbled commands here.
-  const source = readFileSync(new URL("../../core/tests/corpus/counter.lus", import.meta.url), "utf8");
+  const source = readFileSync(
+    new URL("../../core/tests/corpus/counter.lus", import.meta.url),
+    "utf8",
+  );
   const outcomes = await prove(source, openSession);
   expect(outcomes.map((outcome) => outcome.verdict.kind)).toEqual(["valid", "valid"]);
 });
@@ -191,7 +213,8 @@ test("an enumeration carries its values, as inputs, columns and counterexample v
 
   // The solver sees the enumeration as a datatype.
   const [outcome] = await prove(light, openSession);
-  if (outcome.verdict.kind !== "falsified") throw new Error(`not falsified: ${outcome.verdict.kind}`);
+  if (outcome.verdict.kind !== "falsified")
+    throw new Error(`not falsified: ${outcome.verdict.kind}`);
   expect(outcome.verdict.replay).toBe("confirmed");
   expect(outcome.verdict.trace.steps.map((values) => values[1])).toEqual(["red", "amber", "green"]);
 });
@@ -219,7 +242,8 @@ tel
   expect(run.trace.steps.map((values) => values[1])).toEqual(["{x = 0; y = 0}", "{x = 3; y = 4}"]);
 
   const [outcome] = await prove(source, openSession);
-  if (outcome.verdict.kind !== "falsified") throw new Error(`not falsified: ${outcome.verdict.kind}`);
+  if (outcome.verdict.kind !== "falsified")
+    throw new Error(`not falsified: ${outcome.verdict.kind}`);
   expect(outcome.verdict.replay).toBe("confirmed");
   expect(outcome.verdict.trace.steps[1][1]).toMatch(/^\{x = -?[1-9]\d*; y = -?\d+\}$/);
 });
@@ -241,7 +265,8 @@ tel
 
   const [outcome] = await prove(source, openSession);
   expect(outcome.name).toBe("g in [1, 4]");
-  if (outcome.verdict.kind !== "falsified") throw new Error(`not falsified: ${outcome.verdict.kind}`);
+  if (outcome.verdict.kind !== "falsified")
+    throw new Error(`not falsified: ${outcome.verdict.kind}`);
   expect(outcome.verdict.replay).toBe("confirmed");
   // The counterexample keeps the input in its range.
   for (const values of outcome.verdict.trace.steps) {
@@ -291,7 +316,10 @@ tel
 });
 
 test("the state machine inlines calls and names the next state with a prime", () => {
-  const source = readFileSync(new URL("../../core/tests/corpus/counter.lus", import.meta.url), "utf8");
+  const source = readFileSync(
+    new URL("../../core/tests/corpus/counter.lus", import.meta.url),
+    "utf8",
+  );
   const machine = stateMachine(source, "counter_observer");
   expect(machine.instances).toEqual([{ name: "counter#1", node: "counter", call: "20:15" }]);
   expect(machine.variables[0]).toEqual({ name: "reset", type: "bool", kind: "input", note: null });

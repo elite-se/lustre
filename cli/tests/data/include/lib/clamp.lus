@@ -1,0 +1,8 @@
+-- From lib/, so this is lib/limits.lus.
+include "limits.lus"
+
+node clamp(x: int) returns (y: int);
+let
+  y = if x < 0 then 0 else if x > limit then limit else x;
+  check "never above" y <= limit + 1;
+tel

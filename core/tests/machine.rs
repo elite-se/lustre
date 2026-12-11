@@ -6,7 +6,7 @@ use lustre_core::{Dialect, Options, analyze};
 fn machine_of(source: &str, node: &str) -> lustre_core::machine::StateMachine {
     let analysis = analyze(source, &Options::for_dialect(Dialect::Kind2));
     assert!(!analysis.has_errors(), "{:?}", analysis.diagnostics);
-    state_machine(&analysis, node, source).expect("a state machine")
+    state_machine(&analysis, node).expect("a state machine")
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! the AST. All contact with ANTLR types stays inside this module.
 
 mod errors;
+mod hex;
 mod lower;
 mod strategy;
 

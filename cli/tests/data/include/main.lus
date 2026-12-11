@@ -1,0 +1,10 @@
+-- Paths are read from the directory of the file that includes them, and a
+-- file is read once however it is named: the second include adds nothing.
+include "lib/clamp.lus"
+include "./lib/../lib/clamp.lus"
+
+node main(x: int) returns (y: int);
+let
+  y = clamp(x);
+  check "in range" 0 <= y and y <= limit;
+tel
