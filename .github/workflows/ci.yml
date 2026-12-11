@@ -20,11 +20,32 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
       - run: moon ci
-      # The web app's bundle, also when `moon ci` found it unaffected; moon's
-      # cache makes this free when it was just built.
-      - run: moon run web:build
-      - uses: actions/upload-artifact@v4
+      # On main only: the web app's bundle for GitHub Pages, also when
+      # `moon ci` found it unaffected (moon's cache makes this free when it was
+      # just built).
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: moon run web:build
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
         with:
-          name: web
           path: web/dist
-          if-no-files-found: error
+
+  # Publishes the bundle at https://elite-se.github.io/lustre/. Pages sends no
+  # COOP and COEP headers; coi-serviceworker adds them (see web/index.html).
+  pages:
+    name: GitHub Pages
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

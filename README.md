@@ -72,6 +72,9 @@ cargo run -p lustre-cli -- sim core/tests/corpus/stopwatch.lus --node stopwatch 
 
 ## Web app
 
+The web app of `main` runs at <https://elite-se.github.io/lustre/>; CI publishes
+it on every push to `main`.
+
 ```sh
 moon run web:dev        # http://localhost:5173
 ```
@@ -82,8 +85,11 @@ from the Rust types (`moon run wasm:types`), and so is the module itself
 
 The page must be served with `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp`; Z3 needs them for its threads.
-The dev server and `vite preview` set them. `moon run web:build` writes the site
-to `web/dist/`, about 41 MB, most of it Z3.
+The dev server and `vite preview` set them. A host that cannot, such as GitHub
+Pages, gets them from `coi-serviceworker`, which adds them to every response
+of the site and reloads the page once on the first visit. `moon run web:build`
+writes the site to `web/dist/`, about 41 MB, most of it Z3. It runs from any
+path.
 
 ## Diagnostics
 

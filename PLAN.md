@@ -1321,7 +1321,9 @@ Every row is probed in detail before it is built, as the rows before were.
    today (section 7.3)?~~ Yes, by the compatibility rule: nodes without outputs
    since M5, hexadecimal integers in M8.
 6. Under which terms may the web interface's examples be redistributed? They carry
-   no licence notice. This matters before the repository is published.
+   no licence notice. The repository is public since 2026-12-11, with them in
+   `core/tests/corpus/kind2-web/`; the web app does not include them. Still to
+   check.
 7. `const` is accepted on outputs and local variables too, and ignored there. Find
    out what Kind 2 does and match it.
 8. Does the MCP server (M12) wrap the CLI or call `core` directly? Over the CLI it

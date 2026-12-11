@@ -4,12 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Lustre</title>
+    <!-- Isolates the page where the host sends no COOP and COEP headers, as on
+         GitHub Pages: it reloads once, under a service worker that adds them. -->
+    <script src="./coi-serviceworker.js"></script>
     <!-- z3-solver's browser build reads `global`, which browsers do not have. -->
     <script>
       globalThis.global = globalThis;
     </script>
     <!-- Must load as a plain script; it defines `initZ3`. See vite.config.ts. -->
-    <script src="/z3/z3-built.js"></script>
+    <script src="./z3/z3-built.js"></script>
   </head>
   <body>
     <div id="root"></div>
