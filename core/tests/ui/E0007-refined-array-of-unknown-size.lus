@@ -1,0 +1,7 @@
+const n: int;
+type Pos = subtype { v: int | v > 0 };
+
+node n(a: Pos^n) returns (y: int);
+let
+  y = a[0];
+tel

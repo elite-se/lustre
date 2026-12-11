@@ -713,6 +713,7 @@ fn what(kind: &Kind, name: Option<&str>, contract: Option<&str>) -> String {
             None => "property".to_owned(),
         },
         Kind::Subrange => format!("\"{}\"", name.unwrap_or("subrange")),
+        Kind::Refinement => format!("\"{}\"", name.unwrap_or("refinement")),
         Kind::Assumption => format!("{}{of_contract}", named("assumption")),
         Kind::Guarantee => format!("{}{of_contract}", named("guarantee")),
         Kind::Ensure { mode } => format!("{} of mode `{mode}`{of_contract}", named("ensure")),

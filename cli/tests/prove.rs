@@ -309,3 +309,40 @@ fn the_small_forms_of_kind2_get_its_verdicts() {
     assert!(!stdout.contains("could not confirm"), "{stdout}");
     assert_eq!(output.status.code(), Some(1));
 }
+
+/// As in Kind 2: what a refinement type requires is assumed of the inputs of
+/// the node analysed and of the outputs of an imported node, and checked of
+/// the inputs of a call, ghosts and constants. Checked against Kind 2 3.0.0.
+#[test]
+fn refinement_types_are_assumed_and_checked_as_in_kind2() {
+    let output = lustre(&["prove", "refinements.lus", "--sequential"]);
+    assert_eq!(text(&output.stderr), "");
+    let stdout = text(&output.stdout);
+    let verdicts: Vec<String> = stdout
+        .lines()
+        .filter(|line| !line.starts_with(' '))
+        .map(|line| {
+            // The call's place is an offset; the verdict and the line count.
+            let line = line.split(" in main/").next().unwrap_or(line);
+            line.split(": false in step")
+                .next()
+                .unwrap_or(line)
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        verdicts,
+        [
+            "valid      \"positive reading\" at refinements.lus:22:3 (0-inductive)",
+            "valid      \"x assumed\" at refinements.lus:23:3 (0-inductive)",
+            "falsified  \"z\" at refinements.lus:24:3",
+            "valid      guarantee at refinements.lus:18:3 (0-inductive)",
+            "valid      \"n: Pos\" at refinements.lus:10:11",
+            "falsified  \"n: Pos\" at refinements.lus:10:11",
+            "falsified  \"doubled: Pos\" at refinements.lus:17:7",
+            "falsified  \"constant offset\" at refinements.lus:6:7",
+        ]
+    );
+    // The interpreter cannot run the imported node, so it confirms none of
+    // these runs; the verdicts were compared with Kind 2's.
+}

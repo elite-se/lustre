@@ -18,6 +18,7 @@ mod invgen;
 pub mod kind2;
 pub mod machine;
 pub mod prove;
+mod refine;
 #[cfg(feature = "report")]
 pub mod report;
 pub mod smt;
@@ -185,8 +186,9 @@ pub fn analyze(source: &str, options: &Options) -> Analysis {
 /// with the files it includes, read by `includes`.
 pub fn analyze_files(mut sources: Sources, includes: &dyn Includes, options: &Options) -> Analysis {
     let mut diagnostics = Vec::new();
-    let program =
+    let mut program =
         include::read_program(&mut sources, includes, options.dialect(), &mut diagnostics);
+    refine::generate(&mut program, &mut sources, &mut diagnostics);
 
     // After a syntax error, or without an included file, parts of the program
     // are missing. Checking the rest would report the gaps as unknown names

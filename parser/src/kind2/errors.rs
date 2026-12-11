@@ -508,7 +508,7 @@ const GROUPS: &[Group] = &[
     Group {
         description: "a type",
         required: &["'bool'", "'int'", "'real'", "IDENT"],
-        optional: &["MACHINE_TYPE", "'subrange'"],
+        optional: &["MACHINE_TYPE", "'subrange'", "'subtype'"],
     },
     Group {
         description: "an operator",
@@ -587,7 +587,6 @@ const RESERVED: &[&str] = &[
     "transparent",
     "uint",
     "sint",
-    "subtype",
     "history",
     "map",
     "set",

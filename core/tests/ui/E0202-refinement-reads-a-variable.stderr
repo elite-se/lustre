@@ -1,0 +1,8 @@
+error[E0202]: `limit` is not a constant
+ --> E0202-refinement-reads-a-variable.lus:1:37
+  |
+1 | type Below = subtype { v: int | v < limit };
+  |                                     ^^^^^ read by a named type
+  |
+  = note: the predicate of a named type reads its variable `v` and constants
+  = help: refine the type of the variable itself, `x: T | p`, to read other variables

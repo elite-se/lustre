@@ -48,8 +48,12 @@ impl<A: Shift, B: Shift> Shift for (A, B) {
 
 impl Shift for Program {
     fn shift(&mut self, by: usize) {
-        let Program { declarations } = self;
+        let Program {
+            declarations,
+            constraints,
+        } = self;
         declarations.shift(by);
+        constraints.shift(by);
     }
 }
 
@@ -118,8 +122,10 @@ impl Shift for Node {
             is_main: _,
             imported: _,
             contract,
+            constraints,
             span,
         } = self;
+        constraints.shift(by);
         name.shift(by);
         inputs.shift(by);
         outputs.shift(by);
@@ -128,6 +134,18 @@ impl Shift for Node {
         body.shift(by);
         contract.shift(by);
         span.shift(by);
+    }
+}
+
+impl Shift for Constraint {
+    fn shift(&mut self, by: usize) {
+        let Constraint {
+            variable,
+            role: _,
+            expr,
+        } = self;
+        variable.shift(by);
+        expr.shift(by);
     }
 }
 
@@ -312,6 +330,15 @@ impl Shift for Type {
                 low.shift(by);
                 high.shift(by);
             }
+            TypeKind::Refinement {
+                variable,
+                base,
+                predicate,
+            } => {
+                variable.shift(by);
+                base.shift(by);
+                predicate.shift(by);
+            }
         }
         span.shift(by);
     }
@@ -459,5 +486,13 @@ impl Shift for Edit {
             replacement: _,
         } = self;
         span.shift(by);
+    }
+}
+
+impl Expr {
+    /// Moves every span of the expression by `by`: for a copy of it, placed
+    /// in a file of its own in [`Sources`](crate::Sources).
+    pub fn shift_spans(&mut self, by: usize) {
+        Shift::shift(self, by);
     }
 }

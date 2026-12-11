@@ -78,6 +78,21 @@ pub(crate) fn check(
         nodes: BTreeMap::new(),
     };
     checker.declare_globals(program);
+    // What the refinement types of the global constants require.
+    for constraint in &program.constraints {
+        let found = checker.infer(&constraint.expr, None, Context::Constant);
+        if !Type::Bool.accepts(&found) {
+            checker.mismatch(
+                &Type::Bool,
+                &found,
+                &constraint.expr,
+                Some((
+                    constraint.variable.span,
+                    "the predicate of this constant's type",
+                )),
+            );
+        }
+    }
     let variables = checker.check_bodies(program);
     Symbols {
         nodes: checker.nodes,
@@ -444,6 +459,12 @@ impl Checker<'_> {
                         high: bound(high),
                     });
                 }
+                // A refinement type is its base type wherever a value is used;
+                // what it requires is checked apart (`refine.rs`).
+                ast::TypeKind::Refinement { base, .. } => {
+                    let base = base.clone();
+                    return self.resolve(&base);
+                }
                 // Only the definition of a named type, handled below.
                 ast::TypeKind::Enum(_) | ast::TypeKind::Record(_) => return Type::Error,
                 ast::TypeKind::Named(name)
@@ -632,6 +653,7 @@ impl Checker<'_> {
                     self.check_type(field, node);
                 }
             }
+            ast::TypeKind::Refinement { base, .. } => self.check_type(base, node),
             ast::TypeKind::Subrange(low, high) => {
                 // In a node, a bound is an expression of the node, checked
                 // with its body; elsewhere it is made of constants.
@@ -962,6 +984,15 @@ impl Checker<'_> {
             }
         }
 
+        // What the refinement types of the variables require: `bool`
+        // expressions of the node. Those of ghosts are checked with the
+        // contract, where the ghosts are.
+        for constraint in &node.constraints {
+            if constraint.role != ast::Role::Ghost {
+                self.constraint(constraint, scope, context);
+            }
+        }
+
         self.unused_locals(scope);
     }
 
@@ -1021,6 +1052,11 @@ impl Checker<'_> {
         }
         let mut inner = Scope { node, vars };
         let outer_modes = self.modes.replace(ModeScope::of(contract));
+        for constraint in &node.constraints {
+            if constraint.role == ast::Role::Ghost {
+                self.constraint(constraint, &inner, context);
+            }
+        }
 
         for ghost in contract.ghosts() {
             let found = self.infer(&ghost.value, Some(&inner), context);
@@ -1523,6 +1559,22 @@ impl Checker<'_> {
             };
         }
         ty
+    }
+
+    /// A predicate of a refinement type, with the variable in place.
+    fn constraint(&mut self, constraint: &ast::Constraint, scope: &Scope<'_>, context: Context) {
+        let found = self.infer(&constraint.expr, Some(scope), context);
+        if !Type::Bool.accepts(&found) {
+            self.mismatch(
+                &Type::Bool,
+                &found,
+                &constraint.expr,
+                Some((
+                    constraint.variable.span,
+                    "the predicate of this variable's type",
+                )),
+            );
+        }
     }
 
     fn cannot_define(&mut self, target: &ast::Ident, what: &str, declared: Option<Span>) {

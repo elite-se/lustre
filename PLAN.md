@@ -1272,7 +1272,8 @@ accepts and proves nearly all of it. 74 probes, each run through Kind 2:
 | `assumption_vars x;` in a contract | Accepted. | To probe: what it changes. |
 | `opaque node`, `transparent node` | Opaque: a call is known by its contract alone (`f(x) = x + 1` is then not provable from `y >= x`); needs a contract. Transparent: the body. | Medium: the contracts of M6 exist. |
 | `if c then ... elsif ... else ... fi`, `when c then ... else ... end`, `cond \| c: ... otherwise: ... end`, `frame (y) init let ... tel` in node bodies | Accepted; a variable that a branch does not define keeps its value in a frame. | Done (section 7.24). |
-| `subtype { n: int \| p }`, `x: int \| p`; `any { ... }`, `choose { ... }`, `any@<T>` | Inputs assume it, outputs and locals check it (`SubType` properties). | Medium. |
+| `subtype { n: int \| p }`, `x: int \| p` | Inputs assume it, outputs and locals check it (`SubType` properties). | Done (section 7.25), but for arrays of unknown size. |
+| `any { ... }`, `choose { ... }`, `any@<T>` | Generated nodes with a guarantee (`lustreGenNodes.ml`). | Medium: next. |
 | `check reachable p` with `from`, `within`, `at`; `check p provided q` | Reachability verdicts (reachable at step k, unreachable); `provided` checks that its guard is reachable too. | Medium: new property kinds, in the prover, the reports and the web app. |
 | Tuples: `[int, bool]`, `'(x, true)`, `t[0]` | Accepted. | Medium. |
 | Functional updates: `r[a := x]`, `a[1 := x]` | Accepted. | Medium. |
@@ -1341,6 +1342,30 @@ on which Kind 2 fails (`kind2-caveats.md`, entry 9).
 - **CI**: besides the tests, CI now builds `lustre` for Linux, Windows and macOS on
   amd64 and arm64 (macOS amd64 is cross-compiled; tried locally), from a parser
   generated once.
+
+### 7.25 M8 results: refinement types
+
+**Refinement types work as in Kind 2**, which treats them as it treats subranges
+(`lustreAstNormalizer.ml`): 32 probes and two test programs give Kind 2's verdicts,
+property by property.
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| `subtype { v: T \| p }` wherever a type stands, and `x: T \| p` for one variable (not for several). A refinement of a refinement requires both; a record field's or an array element's refinement is required of `r.a`, `a[0]`, ... The predicate may read `pre`, functions and, for a variable's own type, other variables; that of a named type only its variable and constants. | Same (E0002, E0202). An array whose size is not known needs a quantified constraint: E0007 until quantifiers come (M8). |
+| The inputs of the node analysed are assumed to satisfy theirs, and the outputs of a called imported node. Every other one is checked as a property `SubType`: the outputs and local variables of the node, the inputs, outputs and locals of every call, ghosts, and global constants. Unlike a subrange, no interval analysis narrows a check. Slicing leaves out a call that nothing checked reads, with its checks. | Same, as properties `x: Pos`. Kind 2 places the check of a local variable or a constant at `var` or `const`; here at its name. |
+
+- **How** (`core/src/refine.rs`, before typechecking): for each variable, the
+  predicate of its type with the variable written in place of the type's own; the
+  results, `ast::Node::constraints`, are boolean expressions of the node, which the
+  typechecker, the prover and the interpreter read like assertions and properties.
+  So a `pre` in a predicate has its memory, a call its instance.
+- **One predicate, many variables**: later passes key what they know of an
+  expression by its place, so the second copy of a predicate gets a place of its
+  own, in a copy of its text added to `Sources`. Two variables of `type Mono =
+  subtype { v: int | true -> v >= pre v }` keep apart memories; Kind 2 agrees.
+- **Corpus**: `refinements.lus`, with refinement types on inputs, outputs, a local
+  variable and a called node; its 30-step trace agrees with Kind 2's interpreter, its
+  six properties are valid in both tools.
 
 ## 8. Risks
 

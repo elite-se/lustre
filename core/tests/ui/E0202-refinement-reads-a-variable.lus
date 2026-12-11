@@ -1,0 +1,6 @@
+type Below = subtype { v: int | v < limit };
+
+node n(limit: int; x: Below) returns (y: int);
+let
+  y = x;
+tel

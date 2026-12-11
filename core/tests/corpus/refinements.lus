@@ -1,0 +1,22 @@
+-- Refinement types: the values of a type that satisfy a predicate. The
+-- inputs of the node analysed are assumed to satisfy theirs; its outputs,
+-- its local variables and the inputs and outputs of the nodes it calls are
+-- checked.
+type Percent = subtype { p: int | 0 <= p and p <= 100 };
+type Rising = subtype { v: int | true -> v >= pre v };
+
+node clamp(x: int) returns (y: Percent);
+let
+  y = if x < 0 then 0 else if x > 100 then 100 else x;
+tel
+
+node refinements(demand: int | demand > -1000; boost: bool)
+returns (level: Percent; total: Rising; margin: int | margin >= 0);
+var raw: int | raw >= demand;
+let
+  raw = demand + (if boost then 10 else 0);
+  level = clamp(raw);
+  total = 0 -> pre total + level;
+  margin = 100 - level;
+  check "boost adds" boost and demand >= 0 and demand <= 90 => level = demand + 10;
+tel

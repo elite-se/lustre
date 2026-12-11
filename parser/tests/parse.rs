@@ -1234,3 +1234,34 @@ fn blocks_break_the_rules_of_kind2() {
         ["a function has no frame block"]
     );
 }
+
+/// Checked against Kind 2 3.0.0: `subtype { v: T | p }` anywhere a type
+/// stands, and `x: T | p` for one variable.
+#[test]
+fn refinement_types_parse_as_in_kind2() {
+    let parsed = parse_ok(
+        "type Pos = subtype { v: int | v > 0 }; \
+         node n(x: int | x > 0; y: subtype { w: Pos | w < 10 }) returns (z: int); \
+         let z = x; tel",
+    );
+    let inputs: Vec<String> = nodes(&parsed.program)[0]
+        .inputs
+        .iter()
+        .map(|decl| match &decl.ty.kind {
+            TypeKind::Refinement {
+                variable,
+                base,
+                predicate,
+            } => format!("{}: {:?} | {}", variable.name, base.kind, sexp(predicate)),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        inputs,
+        ["x: Int | (Gt x 0)", "w: Named(\"Pos\") | (Lt w 10)"]
+    );
+    assert_eq!(
+        messages("node n(x, y: int | x > 0) returns (z: int); let z = x; tel"),
+        ["`x: T | p` refines the type of one variable"]
+    );
+}

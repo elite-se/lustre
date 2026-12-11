@@ -17,6 +17,8 @@ export function describeProperty(
       return name === null ? "property" : `"${name}"`;
     case "subrange":
       return `"${name ?? "subrange"}"`;
+    case "refinement":
+      return `"${name ?? "refinement"}"`;
     case "assumption":
       return named("assumption") + ofContract;
     case "guarantee":

@@ -1,0 +1,8 @@
+error[E0007]: the elements of this array have a refinement type, and its size is not known
+ --> E0007-refined-array-of-unknown-size.lus:4:11
+  |
+4 | node n(a: Pos^n) returns (y: int);
+  |           ^^^^^ not supported yet
+  |
+  = note: Kind 2 requires the predicate of every element, a quantified constraint
+  = help: give the array a size that is a number, or a constant with one

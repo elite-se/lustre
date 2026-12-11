@@ -45,6 +45,7 @@ pub(crate) fn parse(source: &str) -> Parsed {
             }
             ast::Program {
                 declarations: Vec::new(),
+                constraints: Vec::new(),
             }
         }
     };

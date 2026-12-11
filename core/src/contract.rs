@@ -55,7 +55,7 @@ impl Contracts {
             let Some(contract) = &node.contract else {
                 continue;
             };
-            let own = without_body(
+            let mut own = without_body(
                 node.kind,
                 key_of(&node.name.name),
                 contract.span,
@@ -63,6 +63,13 @@ impl Contracts {
                 &node.outputs,
                 contract,
             );
+            // What the types of the ghosts require goes with the ghosts.
+            own.constraints = node
+                .constraints
+                .iter()
+                .filter(|constraint| constraint.role == ast::Role::Ghost)
+                .cloned()
+                .collect();
             contracts.nodes.insert(own.name.name.clone(), own);
             let arguments = node
                 .inputs
@@ -151,6 +158,7 @@ fn without_body(
         is_main: false,
         imported: true,
         contract: Some(contract.clone()),
+        constraints: Vec::new(),
         span: contract.span,
     }
 }

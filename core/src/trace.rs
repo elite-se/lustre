@@ -115,6 +115,7 @@ fn property_name(analysis: &Analysis, node: &str, span: Span) -> Option<String> 
     written
         .or_else(|| contract_condition(analysis, span).and_then(|(_, name)| name))
         .or_else(|| range_name(analysis, node, span, false))
+        .or_else(|| refinement_at(analysis, node, span))
 }
 
 /// What the property at `span` is: written in the body, an item of a
@@ -149,7 +150,50 @@ fn property_kind(analysis: &Analysis, span: Span) -> Kind {
             _ => {}
         }
     }
-    Kind::Subrange
+    let refined = analysis
+        .program
+        .nodes()
+        .flat_map(|node| &node.constraints)
+        .chain(&analysis.program.constraints)
+        .any(|constraint| constraint.variable.span == span);
+    let ranged = analysis.program.nodes().any(|node| {
+        node.outputs.iter().chain(&node.locals).any(|decl| {
+            decl.name.span == span
+                && analysis
+                    .symbols
+                    .variables
+                    .get(&node.name.name)
+                    .and_then(|variables| variables.get(&decl.name.name))
+                    .is_some_and(Type::has_range)
+        })
+    });
+    if refined && !ranged {
+        Kind::Refinement
+    } else {
+        Kind::Subrange
+    }
+}
+
+/// What a refinement type requires of the variable of `node`, or the global
+/// constant, named at `span`: `x: Pos`.
+fn refinement_at(analysis: &Analysis, node: &str, span: Span) -> Option<String> {
+    if let Some(constraint) = analysis
+        .program
+        .constraints
+        .iter()
+        .find(|constraint| constraint.variable.span == span)
+    {
+        return Some(format!("constant {}", constraint.variable.name));
+    }
+    let root = analysis
+        .program
+        .nodes()
+        .find(|each| each.name.name == node)?;
+    let constraint = root
+        .constraints
+        .iter()
+        .find(|constraint| constraint.variable.span == span)?;
+    Some(crate::refine::name(analysis, root, &constraint.variable))
 }
 
 /// The item of a contract at `span`, a condition or an `ensure`: whether it
@@ -191,7 +235,8 @@ fn range_name(analysis: &Analysis, node: &str, span: Span, input: bool) -> Optio
     };
     let decl = decls.find(|decl| decl.name.span == span)?;
     let ty = analysis.symbols.variables.get(node)?.get(&decl.name.name)?;
-    Some(format!("{} in {}", decl.name.name, ty.range_text()))
+    ty.has_range()
+        .then(|| format!("{} in {}", decl.name.name, ty.range_text()))
 }
 
 /// Runs `node` on `inputs`: one entry per step, with one value per input in
@@ -356,7 +401,8 @@ pub fn simulate(
                     span,
                     name: match &assumed {
                         Some((_, name)) => name.clone(),
-                        None => range_name(analysis, node, span, true),
+                        None => range_name(analysis, node, span, true)
+                            .or_else(|| refinement_at(analysis, node, span)),
                     },
                     contract: assumed.is_some(),
                     step,

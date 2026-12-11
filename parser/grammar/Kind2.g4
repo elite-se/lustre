@@ -69,7 +69,7 @@ modeItem
 // clock, `int when c`, is parsed so that the lowering code can say that Kind 2
 // does not support it.
 paramGroup
-    : constant='const'? IDENT (',' IDENT)* ':' typeName ('when' clock)?
+    : constant='const'? IDENT (',' IDENT)* ':' typeName ('|' refinement=expr)? ('when' clock)?
     ;
 
 // As in Kind 2, an enumeration or a record can only be the whole definition
@@ -187,7 +187,7 @@ RESERVED
     : 'in' | 'any' | 'choose' | 'forall'
     | 'exists' | 'at' | 'within' | 'from' | 'provided' | 'reachable'
     | 'assumption_vars' | 'opaque' | 'transparent'
-    | 'uint' | 'sint' | 'subtype'
+    | 'uint' | 'sint'
     | 'history' | 'map' | 'set'
     ;
 

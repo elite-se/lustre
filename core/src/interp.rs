@@ -131,6 +131,7 @@ impl<'a> Simulator<'a> {
                 .collect(),
             expressions: &analysis.symbols.expressions,
             root_ranges: root_ranges(analysis, root),
+            constraints: &analysis.program.constraints,
         };
         // A constant's value may name a value of an enumeration.
         for variant in analysis.symbols.variants.keys() {
@@ -187,6 +188,8 @@ struct Program<'a> {
     /// The variables of the root that have a subrange to stay in: the
     /// declared type, and the type to check (see `in_range`).
     root_ranges: HashMap<&'a str, (&'a Type, Type)>,
+    /// What the refinement types of the global constants require.
+    constraints: &'a [ast::Constraint],
 }
 
 /// One copy of a node, with its memory: the root, or the target of one call.
@@ -282,7 +285,7 @@ fn body_exprs(node: &ast::Node) -> Vec<&ast::Expr> {
         .constants
         .iter()
         .filter_map(|constant| constant.value.as_ref());
-    let mut exprs: Vec<&ast::Expr> = items.chain(constants).chain(node.bounds()).collect();
+    let mut exprs: Vec<&ast::Expr> = items.chain(constants).chain(node.type_exprs()).collect();
     if let Some(contract) = node
         .contract
         .as_ref()
@@ -604,6 +607,26 @@ impl<'a> Machine<'a> {
             } else {
                 properties.push((decl.name.span, Value::Bool(inside)));
             }
+        }
+
+        // Refinement types, as in Kind 2: what the types of the inputs
+        // require is assumed, that of the outputs, local variables and global
+        // constants checked.
+        for constraint in &node.constraints {
+            match constraint.role {
+                ast::Role::Input => {
+                    if self.eval(0, &constraint.expr)? == Value::Bool(false) {
+                        failed_assertions.push(constraint.variable.span);
+                    }
+                }
+                ast::Role::Output | ast::Role::Local => {
+                    properties.push((constraint.variable.span, self.eval(0, &constraint.expr)?));
+                }
+                ast::Role::Ghost | ast::Role::Constant => {}
+            }
+        }
+        for constraint in self.program.constraints {
+            properties.push((constraint.variable.span, self.eval(0, &constraint.expr)?));
         }
 
         // Phase 2: what `pre` and `fby` will read in the next step, in every

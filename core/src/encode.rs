@@ -293,6 +293,57 @@ impl<'a> System<'a> {
                 });
             }
         }
+        // Refinement types, as in Kind 2: what the type of a variable requires
+        // is assumed of the inputs of the root and of the outputs of a called
+        // imported node (`position`), and checked everywhere else: the other
+        // variables of the root, the variables of every call, the ghosts of
+        // the contracts that are checked, and the global constants.
+        for (instance, each) in system.instances.iter().enumerate() {
+            let checked_here = if each.is_contract() {
+                matches!(system.role(each.owner), Role::Root | Role::Called)
+            } else {
+                each.body || (instance != 0 && each.node.imported)
+            };
+            if !checked_here {
+                continue;
+            }
+            for constraint in &each.node.constraints {
+                let assumed = match constraint.role {
+                    ast::Role::Input => instance == 0,
+                    ast::Role::Output => each.node.imported,
+                    _ => false,
+                };
+                // A ghost is a variable of its contract's instance only.
+                let elsewhere = (constraint.role == ast::Role::Ghost) != each.is_contract();
+                if assumed || elsewhere {
+                    continue;
+                }
+                properties.push(Property {
+                    span: constraint.variable.span,
+                    name: Some(crate::refine::name(
+                        analysis,
+                        each.node,
+                        &constraint.variable,
+                    )),
+                    kind: Kind::Refinement,
+                    instance,
+                    owner: each.owner,
+                    check: Check::Expr(&constraint.expr),
+                });
+            }
+        }
+        if system.instances[0].body {
+            for constraint in &analysis.program.constraints {
+                properties.push(Property {
+                    span: constraint.variable.span,
+                    name: Some(format!("constant {}", constraint.variable.name)),
+                    kind: Kind::Refinement,
+                    instance: 0,
+                    owner: 0,
+                    check: Check::Expr(&constraint.expr),
+                });
+            }
+        }
         // What slicing leaves out has no properties.
         properties.retain(|property| !system.sliced[property.owner]);
         // The contract alone is analysed for its modes, nothing else.
@@ -341,7 +392,7 @@ impl<'a> System<'a> {
                 ast::Item::Equation(_) => {}
             }
         }
-        for bound in root.bounds() {
+        for bound in root.type_exprs() {
             names_in(bound, &mut read);
             kept_spans.push(bound.span);
         }
@@ -657,7 +708,7 @@ impl<'a> System<'a> {
                 }
             }
         }
-        for bound in node.bounds() {
+        for bound in node.type_exprs() {
             bound.walk(&mut collect);
         }
         let is_contract = crate::contract::is_contract(&node.name.name);
@@ -723,7 +774,11 @@ impl<'a> System<'a> {
         for (instance, each) in self.instances.iter().enumerate() {
             // The bounds of subranges are read in every step, like assertions;
             // so are the ghosts and the assumptions of a contract.
-            let bounds = each.node.bounds().into_iter().map(|bound| (bound, None));
+            let bounds = each
+                .node
+                .type_exprs()
+                .into_iter()
+                .map(|bound| (bound, None));
             let contract = each
                 .node
                 .contract
@@ -1655,6 +1710,30 @@ impl<'a> Unrolling<'a> {
                     self.in_range(0, ty, Term::var(format!("{}.{name}@{k}", root.path)), k)?
             {
                 position.constraints.push(in_range);
+            }
+        }
+
+        // What the refinement types of the root's inputs require, and of the
+        // outputs of a called imported node in its steps: assumptions, as in
+        // Kind 2.
+        for constraint in &root.node.constraints {
+            if constraint.role == ast::Role::Input {
+                position
+                    .constraints
+                    .extend(self.term(0, &constraint.expr, k)?);
+            }
+        }
+        for (index, instance) in system.instances.iter().enumerate().skip(1) {
+            if !instance.node.imported || instance.is_contract() {
+                continue;
+            }
+            let act = self.act(index, k)?;
+            for constraint in &instance.node.constraints {
+                if constraint.role == ast::Role::Output {
+                    for term in self.term(index, &constraint.expr, k)? {
+                        position.constraints.push(implies(act.clone(), term));
+                    }
+                }
             }
         }
 

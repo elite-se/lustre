@@ -1,0 +1,25 @@
+-- Where Kind 2 assumes what a refinement type requires, and where it checks
+-- it: the inputs of the node analysed and the outputs of an imported node
+-- are assumed; a call's inputs, ghosts and constants are checked.
+type Pos = subtype { v: int | v > 0 };
+
+const offset: Pos = 0;
+
+node imported sensor(x: int) returns (reading: Pos);
+
+node half(n: Pos) returns (h: int);
+let
+  h = n div 2;
+tel
+
+node main(x: Pos; y: int) returns (z: int);
+(*@contract
+  var doubled: Pos = 2 * y;
+  guarantee true;
+*)
+let
+  z = half(x) + half(y) + sensor(y);
+  check "positive reading" sensor(y) > 0;
+  check "x assumed" x > 0;
+  check "z" z >= offset;
+tel

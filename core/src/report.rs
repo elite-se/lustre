@@ -343,6 +343,8 @@ pub enum KindReport {
     Property,
     /// A variable of a subrange type stays in its range.
     Subrange,
+    /// A variable of a refinement type satisfies its predicate.
+    Refinement,
     /// An assumption of a called node's contract, checked at the call.
     Assumption,
     Guarantee,
@@ -363,6 +365,7 @@ impl From<&Kind> for KindReport {
         match kind {
             Kind::Property => KindReport::Property,
             Kind::Subrange => KindReport::Subrange,
+            Kind::Refinement => KindReport::Refinement,
             Kind::Assumption => KindReport::Assumption,
             Kind::Guarantee => KindReport::Guarantee,
             Kind::Ensure { mode } => KindReport::Ensure { mode: mode.clone() },

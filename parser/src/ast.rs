@@ -5,6 +5,9 @@ use crate::span::Span;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
     pub declarations: Vec<Declaration>,
+    /// What the refinement types of the global constants require. Not
+    /// written: `core` generates them from the types.
+    pub constraints: Vec<Constraint>,
 }
 
 impl Program {
@@ -126,10 +129,45 @@ pub struct Node {
     /// `node imported`: a node without a body, known only by its contract.
     pub imported: bool,
     pub contract: Option<Contract>,
+    /// What the refinement types of its variables require. Not written:
+    /// `core` generates them from the types.
+    pub constraints: Vec<Constraint>,
     pub span: Span,
 }
 
+/// What a refinement type requires of one variable or constant: the
+/// predicate, with the variable in place of the type's own, `v` in
+/// `subtype { v: int | v > 0 }`. For a record or an array, one per field or
+/// element.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Constraint {
+    /// The variable whose type requires it.
+    pub variable: Ident,
+    pub role: Role,
+    pub expr: Expr,
+}
+
+/// What a variable is to its node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Input,
+    Output,
+    Local,
+    /// A ghost variable of the node's contract.
+    Ghost,
+    /// A global constant.
+    Constant,
+}
+
 impl Node {
+    /// The expressions of the node's types that are read in every step: the
+    /// bounds of its subranges and what its refinement types require.
+    pub fn type_exprs(&self) -> Vec<&Expr> {
+        let mut exprs = self.bounds();
+        exprs.extend(self.constraints.iter().map(|constraint| &constraint.expr));
+        exprs
+    }
+
     /// The bounds of the subranges in the types of the node's variables:
     /// `k` in `x: subrange [0, k] of int`. They are expressions of the node,
     /// read in every step like its equations.
@@ -374,6 +412,13 @@ pub enum TypeKind {
     /// `subrange [low, high] of int`: an `int` between two constant
     /// expressions; `None` for a side left open with `*`.
     Subrange(Option<Box<Expr>>, Option<Box<Expr>>),
+    /// `subtype { v: T | p }`, or `x: T | p` for one variable `x`: the
+    /// values of `T` that make `p` true, `v` standing for the value.
+    Refinement {
+        variable: Ident,
+        base: Box<Type>,
+        predicate: Box<Expr>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

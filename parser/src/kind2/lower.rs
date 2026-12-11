@@ -40,7 +40,10 @@ pub(super) fn program(
         ast::Declaration::Node(node) => node.span.start,
         ast::Declaration::Contract(contract) => contract.span.start,
     });
-    ast::Program { declarations }
+    ast::Program {
+        declarations,
+        constraints: Vec::new(),
+    }
 }
 
 type Terminal<'input> = TerminalNode<'input, Kind2ParserContextType>;
@@ -147,17 +150,18 @@ impl Lowerer<'_> {
         }
     }
 
+    fn params(&mut self, list: &Option<Rc<ParamListContextAll<'_>>>) -> Vec<ast::VarDecl> {
+        list.as_ref()
+            .map(|list| var_decls(&list.paramGroup_all(), self.diagnostics))
+            .unwrap_or_default()
+    }
+
     fn contract_decl(&mut self, ctx: &ContractDeclContextAll<'_>) -> Option<ast::ContractDecl> {
-        let params = |list: &Option<Rc<ParamListContextAll<'_>>>| {
-            list.as_ref()
-                .map(|list| var_decls(&list.paramGroup_all()))
-                .unwrap_or_default()
-        };
         let span = ctx_span(ctx);
         Some(ast::ContractDecl {
             name: ident(ctx.name.as_deref()?)?,
-            inputs: params(&ctx.inputs),
-            outputs: params(&ctx.outputs),
+            inputs: self.params(&ctx.inputs),
+            outputs: self.params(&ctx.outputs),
             contract: ast::Contract {
                 items: self.contract_items(&ctx.contractItem_all()),
                 span,
@@ -473,11 +477,6 @@ impl Lowerer<'_> {
             "function" => ast::NodeKind::Function,
             _ => ast::NodeKind::Node,
         };
-        let params = |list: &Option<Rc<ParamListContextAll<'_>>>| {
-            list.as_ref()
-                .map(|list| var_decls(&list.paramGroup_all()))
-                .unwrap_or_default()
-        };
         for list in [&ctx.inputs, &ctx.outputs].into_iter().flatten() {
             self.check_clocked_declarations(&list.paramGroup_all(), "an input or output");
         }
@@ -488,7 +487,7 @@ impl Lowerer<'_> {
             match &*local {
                 LocalDeclContextAll::LocalVarsContext(vars) => {
                     self.check_clocked_declarations(&vars.paramGroup_all(), "a local variable");
-                    locals.extend(var_decls(&vars.paramGroup_all()));
+                    locals.extend(var_decls(&vars.paramGroup_all(), self.diagnostics));
                 }
                 LocalDeclContextAll::LocalConstsContext(consts) => {
                     for definition in consts.constDef_all() {
@@ -538,8 +537,8 @@ impl Lowerer<'_> {
             );
         }
 
-        let inputs = params(&ctx.inputs);
-        let outputs = params(&ctx.outputs);
+        let inputs = self.params(&ctx.inputs);
+        let outputs = self.params(&ctx.outputs);
         let items: Vec<BodyItem> = ctx
             .bodyItem_all()
             .iter()
@@ -574,6 +573,7 @@ impl Lowerer<'_> {
             }),
             imported,
             contract: ctx.contract().map(|contract| self.contract(&contract)),
+            constraints: Vec::new(),
             span,
         })
     }
@@ -1218,15 +1218,50 @@ fn clock(ctx: &ClockContextAll<'_>) -> Option<ast::Clock> {
     })
 }
 
-fn var_decls(groups: &[Rc<ParamGroupContextAll<'_>>]) -> Vec<ast::VarDecl> {
+fn var_decls(
+    groups: &[Rc<ParamGroupContextAll<'_>>],
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<ast::VarDecl> {
     let mut decls = Vec::new();
     for group in groups {
         // Without a type there is nothing to declare.
-        let Some(ty) = group.typeName().and_then(|ty| type_name(&ty)) else {
+        let Some(mut ty) = group.typeName().and_then(|ty| type_name(&ty)) else {
             continue;
         };
         let constant = group.constant.as_deref().and_then(real_token).is_some();
-        for name in idents(&group.IDENT_all()) {
+        let names = idents(&group.IDENT_all());
+        // `x: int | x > 0`: a refinement type, whose variable is `x`.
+        if let Some(predicate) = &group.refinement {
+            let predicate = Lowerer { diagnostics }.expr(predicate);
+            match names.as_slice() {
+                [name] => {
+                    let span = ty.span.to(predicate.span);
+                    ty = ast::Type {
+                        kind: ast::TypeKind::Refinement {
+                            variable: name.clone(),
+                            base: Box::new(ty),
+                            predicate: Box::new(predicate),
+                        },
+                        span,
+                    };
+                }
+                [first, .., last] => {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            codes::SYNTAX_ERROR,
+                            "`x: T | p` refines the type of one variable",
+                            first.span.to(last.span),
+                        )
+                        .label("several variables")
+                        .help(
+                            "write `subtype { v: T | p }` for a type that several variables share",
+                        ),
+                    );
+                }
+                [] => {}
+            }
+        }
+        for name in names {
             decls.push(ast::VarDecl {
                 name,
                 ty: ty.clone(),
@@ -1265,6 +1300,25 @@ fn type_name(ctx: &TypeNameContextAll<'_>) -> Option<ast::Type> {
         };
         return Some(ast::Type {
             kind: ast::TypeKind::Array(Box::new(element), Box::new(size)),
+            span: ctx_span(ctx),
+        });
+    }
+    // `subtype { v: T | p }`.
+    if let (Some(variable), Some(predicate)) = (ctx.variable.as_deref(), ctx.predicate.as_ref()) {
+        let base = ctx.typeName()?;
+        let base = type_name(&base)?;
+        // The parser has reported any syntax error inside.
+        let mut ignored = Vec::new();
+        let predicate = Lowerer {
+            diagnostics: &mut ignored,
+        }
+        .expr(predicate);
+        return Some(ast::Type {
+            kind: ast::TypeKind::Refinement {
+                variable: ident(variable)?,
+                base: Box::new(base),
+                predicate: Box::new(predicate),
+            },
             span: ctx_span(ctx),
         });
     }

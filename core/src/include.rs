@@ -55,6 +55,7 @@ pub(crate) fn read_program(
     };
     ast::Program {
         declarations: reader.file(0),
+        constraints: Vec::new(),
     }
 }
 

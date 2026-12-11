@@ -117,6 +117,8 @@ pub enum Kind {
     Property,
     /// A variable of a subrange type stays in its range.
     Subrange,
+    /// A variable of a refinement type satisfies its predicate.
+    Refinement,
     /// An assumption of a called node's contract, checked at the call.
     Assumption,
     /// A guarantee of a contract.
