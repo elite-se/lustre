@@ -30,6 +30,69 @@ jobs:
         with:
           path: web/dist
 
+  # The parser generated from the grammars, once, for the builds below: the
+  # ANTLR tool needs Java, which they then need not install.
+  parser:
+    name: Generate the parser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The Java of mise.toml.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - run: bash parser/scripts/generate.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parser-generated
+          path: parser/src/generated
+          if-no-files-found: error
+
+  # The CLI for each operating system and processor. Each build keeps its
+  # `lustre` as an artifact, `lustre-<os>-<arch>`.
+  cli:
+    name: CLI ${{ matrix.os }}-${{ matrix.arch }}
+    needs: parser
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, arch: amd64, runner: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: windows, arch: amd64, runner: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows, arch: arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc }
+          # Built on Apple silicon; amd64 is cross-compiled, which the macOS SDK
+          # supports.
+          - { os: darwin, arch: amd64, runner: macos-latest, target: x86_64-apple-darwin }
+          - { os: darwin, arch: arm64, runner: macos-latest, target: aarch64-apple-darwin }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: parser-generated
+          path: parser/src/generated
+      # The Rust version pinned in mise.toml.
+      - id: rust
+        shell: bash
+        run: echo "version=$(sed -n 's/^rust = { version = "\([^"]*\)".*/\1/p' mise.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked -p lustre-cli --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lustre-${{ matrix.os }}-${{ matrix.arch }}
+          path: |
+            target/${{ matrix.target }}/release/lustre
+            target/${{ matrix.target }}/release/lustre.exe
+          if-no-files-found: error
+
   # Publishes the bundle at https://elite-se.github.io/lustre/. Pages sends no
   # COOP and COEP headers; coi-serviceworker adds them (see web/index.html).
   pages:
