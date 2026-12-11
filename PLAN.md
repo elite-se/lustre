@@ -299,10 +299,10 @@ generated from the Rust types.
 simulation traces and counterexamples. The WASM module and the solver run in a Web
 Worker.
 
-**lsp** (M10). A language server over stdio, on `core`: diagnostics, quick fixes,
+**lsp** (M11). A language server over stdio, on `core`: diagnostics, quick fixes,
 hover and go to definition.
 
-**vscode** (M10). A VS Code extension that starts `lsp` and adds syntax
+**vscode** (M11). A VS Code extension that starts `lsp` and adds syntax
 highlighting and the dialect's settings.
 
 ## 6. Testing
@@ -329,11 +329,12 @@ highlighting and the dialect's settings.
 | M4 ✓ | WASM build and web app with in-browser solving. | A property is proved and a counterexample is shown, with no server. Done 2026-12-04; see section 7.7. |
 | M5 ✓ | Machine integers, enums, records, arrays, subranges. | Verdicts match Kind 2 on programs using them. Done; see sections 7.8 to 7.13. |
 | M6 ✓ | Contracts and compositional verification. | Verdicts match Kind 2 on contract examples. Done; see section 7.14. |
-| M7 ✓ | IC3, invariant generation, path compression for k-induction, parallel engines. More solvers and an LSP were first in scope too; the goal needs neither, and they are dropped; the LSP returns in M10. | Every property of the web examples that Kind 2 decides is decided. Done 2026-12-07; see sections 7.15 to 7.17. |
-| M8 | The rest of Kind 2's language (section 4.3): clocks (`when`, `current`, `merge`, `activate`, `restart`) first, then refinement types, `any`, quantifiers, `frame` and `if` blocks, polymorphic nodes. With them, what earlier milestones left: `include`, hexadecimal integers, the warning for an unguarded `pre`. | Each feature is probed in Kind 2 3.0.0 first, and accepted, rejected and proved as Kind 2 does. |
-| M9 | Web app, after M8: the simulation opens in a popover, with room for long runs and many inputs. In the simulation's input table, one action selects or deselects every value of a row, and one every value of a column. The nested shape of the state graph is removed and replaced by the graph without unrolling: probably a single state, whose transitions are the step relation, as the Formulas tab writes it. | Each works in the web app and is covered by its tests. |
-| M10 | A language server (`lsp`, Rust, over stdio) on `core`, and a VS Code extension (`vscode`) that starts it. The server reports the diagnostics of `check` as the user types, with their fixes as quick fixes, and follows `include` across files; it shows types on hover and goes to the definition of nodes, contracts, types, constants and variables. The extension adds syntax highlighting and the settings of the dialect and its feature flags. Proving from the editor can come later. | In VS Code, a file shows the same diagnostics as `lustre check`, and hover and go to definition work across included files. |
-| M11 | An MCP server, so that AI assistants can check, simulate and prove Lustre programs: tools for `check` (diagnostics as JSON), `sim` (a trace from inputs), `prove` (verdicts with counterexamples) and `explain`. Open: whether it wraps the CLI, whose `check` already writes JSON, or calls `core` directly, as the language server will (section 9). | An assistant connected to it checks, simulates and proves the corpus programs, with the same results as the CLI. |
+| M7 ✓ | IC3, invariant generation, path compression for k-induction, parallel engines. More solvers and an LSP were first in scope too; the goal needs neither, and they are dropped; the LSP returns in M11. | Every property of the web examples that Kind 2 decides is decided. Done 2026-12-07; see sections 7.15 to 7.17. |
+| M8 | The rest of Kind 2's language (section 4.3). Done: clocks, `include`, hexadecimal numbers, the warning for an unguarded `pre`. Left, from Kind 2 3.0.0's own grammar (section 7.22): refinement types with `any` and `choose`, quantifiers, `if`, `when`, `cond` and `frame` blocks, polymorphic nodes, contracts and types, the property forms `reachable` and `provided`, `opaque` and `transparent`, `param`, `assumption_vars`, tuples, functional updates, sets and maps, bit-vectors of any width, and smaller forms. | Each feature is probed in Kind 2 3.0.0 first, and accepted, rejected and proved as Kind 2 does. |
+| M9 | A large test suite that checks this toolchain against Kind 2 3.0.0. Programs from every source: the probes of M1 to M8 (about 1,200, kept in the scratchpad until now), Kind 2's own regression tests and examples (licence permitting), and programs generated from the grammar, typed and untyped. For each, Kind 2's answer is recorded and checked in: accepted or rejected, the warnings, the verdict of every property, and traces of its interpreter. A test compares ours with the record, without Kind 2; a script records again where Kind 2 is installed. Each difference is either fixed or listed with its reason in `kind2-caveats.md`. | The suite runs in CI and agrees with Kind 2 on every program, except the listed caveats. |
+| M10 | Web app, after M9: the simulation opens in a popover, with room for long runs and many inputs. In the simulation's input table, one action selects or deselects every value of a row, and one every value of a column. The nested shape of the state graph is removed and replaced by the graph without unrolling: probably a single state, whose transitions are the step relation, as the Formulas tab writes it. | Each works in the web app and is covered by its tests. |
+| M11 | A language server (`lsp`, Rust, over stdio) on `core`, and a VS Code extension (`vscode`) that starts it. The server reports the diagnostics of `check` as the user types, with their fixes as quick fixes, and follows `include` across files; it shows types on hover and goes to the definition of nodes, contracts, types, constants and variables. The extension adds syntax highlighting and the settings of the dialect and its feature flags. Proving from the editor can come later. | In VS Code, a file shows the same diagnostics as `lustre check`, and hover and go to definition work across included files. |
+| M12 | An MCP server, so that AI assistants can check, simulate and prove Lustre programs: tools for `check` (diagnostics as JSON), `sim` (a trace from inputs), `prove` (verdicts with counterexamples) and `explain`. Open: whether it wraps the CLI, whose `check` already writes JSON, or calls `core` directly, as the language server will (section 9). | An assistant connected to it checks, simulates and proves the corpus programs, with the same results as the CLI. |
 
 ### 7.1 M0 results
 
@@ -1255,6 +1256,33 @@ files), give the same places (`core/src/unguarded.rs`).
 | Equations, assertions, properties, contracts (assumptions, guarantees, ghosts, modes, contract declarations) and subrange bounds, also of a function, and nodes that nothing calls. | Same. The body and contract of a function, where a `pre` is an error (E0210), and the operands of `and then` and `or else`, which E0210 covers too, are left out. |
 | A warning at the `pre`, which Kind 2 repeats for a subrange bound. | Once, with the first step's value explained: any value in a proof, `_` in a simulation. |
 
+### 7.22 M8: what is left
+
+The list of M8 named the features in Kind 2's documentation. Kind 2 3.0.0's own
+grammar (`src/lustre/lustreParser.mly` at tag v3.0.0) has more, and the binary
+accepts and proves nearly all of it. 74 probes, each run through Kind 2:
+
+| Feature | Kind 2 3.0.0 | Size here |
+|---|---|---|
+| `check invariant p;`, `==>` (implication), `when c then a else b` (a lazy `if`), `(e : T)` (type ascription) | Accepted; mean what their plain forms mean. | Small: syntax only. |
+| `(activate f every c initial default d restart every r)(x)`, `condact(c, (restart f every r)(x), d)` | Accepted. | Small: forms of what M8 has. |
+| `&&`, `||` on machine integers | Bitwise and, or. We reject them (E0003): a mistake of M5. | Small. |
+| `param k: int;` | A constant without a value, as `const k: int;`. | Small, once probed. |
+| `assumption_vars x;` in a contract | Accepted. | To probe: what it changes. |
+| `opaque node`, `transparent node` | Opaque: a call is known by its contract alone (`f(x) = x + 1` is then not provable from `y >= x`); needs a contract. Transparent: the body. | Medium: the contracts of M6 exist. |
+| `if c then ... elsif ... else ... fi`, `when c then ... else ... end`, `cond \| c: ... otherwise: ... end`, `frame (y) init let ... tel` in node bodies | Accepted; a variable that a branch does not define keeps its value in a frame. | Medium: lowered to equations. |
+| `subtype { n: int \| p }`, `x: int \| p`; `any { ... }`, `choose { ... }`, `any@<T>` | Inputs assume it, outputs and locals check it (`SubType` properties). | Medium. |
+| `check reachable p` with `from`, `within`, `at`; `check p provided q` | Reachability verdicts (reachable at step k, unreachable); `provided` checks that its guard is reachable too. | Medium: new property kinds, in the prover, the reports and the web app. |
+| Tuples: `[int, bool]`, `'(x, true)`, `t[0]` | Accepted. | Medium. |
+| Functional updates: `r[a := x]`, `a[1 := x]` | Accepted. | Medium. |
+| Polymorphism: `node id<T>(x: T)`, `id@<int>(x)` or `id(x)`, `type Pair<T> = ...`, `contract c<T>`, `Box@<int> { ... }` | Accepted; `node f = id<int>;` is not supported. | Large: type parameters and inference. |
+| Quantifiers: `forall`, `exists`, over `int`, subranges and `history(x)` | Only in properties and contracts. | Large: the interpreter cannot evaluate them over `int`; the prover needs quantified SMT. |
+| Bit-vectors `sint<N>`, `uint<N>`, `uint@<N> e`, `a ++ b`, `a[3:0]` | Accepted. | Large: machine integers of any width. |
+| Sets and maps: `set<T>`, `{1, 2}`, `x in s`; `map<K, V>`, `map[1 := 2]`, `m[k]` | Accepted. | Large: new types and values, SMT arrays. |
+| `current`, `fby(a, n, b)`, `#(...)`, `with`, array slices and `\|` | Rejected by Kind 2 too. | Nothing to do. |
+
+Every row is probed in detail before it is built, as the rows before were.
+
 ## 8. Risks
 
 - **R1: `antlr4rust` is not an official ANTLR target.** Its generator lives in a fork
@@ -1284,7 +1312,8 @@ files), give the same places (`core/src/unguarded.rs`).
 
 1. Which Kind 2 version is the reference in the long run? The checks so far used
    3.0.0, the latest release. Its development branch already differs (`fby`).
-2. How to run Kind 2 in CI as the oracle (M3).
+2. How to run Kind 2 in CI as the oracle (M3). Planned answer (M9): CI runs
+   without Kind 2, against Kind 2's answers recorded and checked in.
 3. Should `prove` offer a Luke-style option that treats every boolean output of the
    main node as a property?
 4. Project and binary name. `lustre` is a placeholder.
@@ -1295,10 +1324,10 @@ files), give the same places (`core/src/unguarded.rs`).
    no licence notice. This matters before the repository is published.
 7. `const` is accepted on outputs and local variables too, and ignored there. Find
    out what Kind 2 does and match it.
-8. Does the MCP server (M11) wrap the CLI or call `core` directly? Over the CLI it
+8. Does the MCP server (M12) wrap the CLI or call `core` directly? Over the CLI it
    is small, but `sim` and `prove` need JSON output first, it starts a process per
    call, and it needs the binary and a solver installed. On `core`, it shares the
-   work of the language server (M10) and can keep a program analysed between calls.
+   work of the language server (M11) and can keep a program analysed between calls.
 
 ## 10. References
 
