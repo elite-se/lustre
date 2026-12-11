@@ -299,6 +299,12 @@ generated from the Rust types.
 simulation traces and counterexamples. The WASM module and the solver run in a Web
 Worker.
 
+**lsp** (M10). A language server over stdio, on `core`: diagnostics, quick fixes,
+hover and go to definition.
+
+**vscode** (M10). A VS Code extension that starts `lsp` and adds syntax
+highlighting and the dialect's settings.
+
 ## 6. Testing
 
 - **Parser:** snapshot tests of ASTs.
@@ -323,8 +329,11 @@ Worker.
 | M4 ✓ | WASM build and web app with in-browser solving. | A property is proved and a counterexample is shown, with no server. Done 2026-12-04; see section 7.7. |
 | M5 ✓ | Machine integers, enums, records, arrays, subranges. | Verdicts match Kind 2 on programs using them. Done; see sections 7.8 to 7.13. |
 | M6 ✓ | Contracts and compositional verification. | Verdicts match Kind 2 on contract examples. Done; see section 7.14. |
-| M7 ✓ | IC3, invariant generation, path compression for k-induction, parallel engines. More solvers and an LSP were first in scope too; the goal needs neither, and they are dropped. | Every property of the web examples that Kind 2 decides is decided. Done 2026-12-07; see sections 7.15 to 7.17. |
+| M7 ✓ | IC3, invariant generation, path compression for k-induction, parallel engines. More solvers and an LSP were first in scope too; the goal needs neither, and they are dropped; the LSP returns in M10. | Every property of the web examples that Kind 2 decides is decided. Done 2026-12-07; see sections 7.15 to 7.17. |
 | M8 | The rest of Kind 2's language (section 4.3): clocks (`when`, `current`, `merge`, `activate`, `restart`) first, then refinement types, `any`, quantifiers, `frame` and `if` blocks, polymorphic nodes. With them, what earlier milestones left: `include`, hexadecimal integers, the warning for an unguarded `pre`. | Each feature is probed in Kind 2 3.0.0 first, and accepted, rejected and proved as Kind 2 does. |
+| M9 | Web app, after M8: the simulation opens in a popover, with room for long runs and many inputs. In the simulation's input table, one action selects or deselects every value of a row, and one every value of a column. The nested shape of the state graph is removed and replaced by the graph without unrolling: probably a single state, whose transitions are the step relation, as the Formulas tab writes it. | Each works in the web app and is covered by its tests. |
+| M10 | A language server (`lsp`, Rust, over stdio) on `core`, and a VS Code extension (`vscode`) that starts it. The server reports the diagnostics of `check` as the user types, with their fixes as quick fixes, and follows `include` across files; it shows types on hover and goes to the definition of nodes, contracts, types, constants and variables. The extension adds syntax highlighting and the settings of the dialect and its feature flags. Proving from the editor can come later. | In VS Code, a file shows the same diagnostics as `lustre check`, and hover and go to definition work across included files. |
+| M11 | An MCP server, so that AI assistants can check, simulate and prove Lustre programs: tools for `check` (diagnostics as JSON), `sim` (a trace from inputs), `prove` (verdicts with counterexamples) and `explain`. Open: whether it wraps the CLI, whose `check` already writes JSON, or calls `core` directly, as the language server will (section 9). | An assistant connected to it checks, simulates and proves the corpus programs, with the same results as the CLI. |
 
 ### 7.1 M0 results
 
@@ -545,6 +554,7 @@ New diagnostic codes, each with an explanation and a snapshot:
   in M8 (section 7.19).
 - JSON output of diagnostics. Moved to M3, and done there.
 - No warning yet for a `pre` that is read in the first step without `->`. M8.
+  Done in M8 (section 7.21).
 - An input of an abstract type cannot be simulated, because no value of it can be
   written.
 
@@ -1230,6 +1240,21 @@ integers of 62 bits and more (below).
 
 The editor highlights them as numbers.
 
+### 7.21 M8 results: the unguarded `pre`
+
+**Warning W0205 marks a `pre` that may be read in the first step**, where it has no
+value, at the places Kind 2 3.0.0 warns: 54 probes, and every program of the
+earlier probes, the corpus and the Kind 2 web examples that Kind 2 parses (331
+files), give the same places (`core/src/unguarded.rs`).
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| The right operand of `->` is guarded, everything in it too: `0 -> if c then pre x else 1`, `0 -> pre z + pre x`, `0 -> a[pre i]`, `0 -> merge(...)`. The guard is yes or no, not a count: `0 -> 0 -> pre pre x` warns. | Same. |
+| The operand of a `pre` is not guarded: `0 -> pre pre x` and `pre (pre x)` warn about the inner `pre`; `0 -> pre (0 -> pre x)` does not. | Same. |
+| The arguments of a call are not guarded, of a node, an imported node or a function alike, and of an activated call and `condact`; the `every` of an activation and its defaults are. | Same. Only the arguments of a node can matter: a function keeps no state. |
+| Equations, assertions, properties, contracts (assumptions, guarantees, ghosts, modes, contract declarations) and subrange bounds, also of a function, and nodes that nothing calls. | Same. The body and contract of a function, where a `pre` is an error (E0210), and the operands of `and then` and `or else`, which E0210 covers too, are left out. |
+| A warning at the `pre`, which Kind 2 repeats for a subrange bound. | Once, with the first step's value explained: any value in a proof, `_` in a simulation. |
+
 ## 8. Risks
 
 - **R1: `antlr4rust` is not an official ANTLR target.** Its generator lives in a fork
@@ -1270,6 +1295,10 @@ The editor highlights them as numbers.
    no licence notice. This matters before the repository is published.
 7. `const` is accepted on outputs and local variables too, and ignored there. Find
    out what Kind 2 does and match it.
+8. Does the MCP server (M11) wrap the CLI or call `core` directly? Over the CLI it
+   is small, but `sim` and `prove` need JSON output first, it starts a process per
+   call, and it needs the binary and a solver installed. On `core`, it shares the
+   work of the language server (M10) and can keep a program analysed between calls.
 
 ## 10. References
 
