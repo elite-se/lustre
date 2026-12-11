@@ -282,3 +282,30 @@ fn prove_leaves_narrowed_output_subranges_unchecked_like_kind2() {
         "{all}"
     );
 }
+
+/// Kind 2's small forms (`&&`, `||`, `==>`, `when c then a else b`, `param`,
+/// `check invariant`) get Kind 2's verdicts, and the counterexample replays.
+#[test]
+fn the_small_forms_of_kind2_get_its_verdicts() {
+    let output = lustre(&["prove", "small-forms.lus", "--sequential"]);
+    assert_eq!(text(&output.stderr), "");
+    let stdout = text(&output.stdout);
+    let verdicts: Vec<&str> = stdout
+        .lines()
+        .filter(|line| !line.starts_with(' '))
+        .map(|line| line.split(" at ").next().unwrap_or(line))
+        .collect();
+    assert_eq!(
+        verdicts,
+        [
+            "valid      \"masks\"",
+            "valid      \"constants\"",
+            "valid      \"signed\"",
+            "valid      \"tighter than *\"",
+            "valid      \"lazy\"",
+            "falsified  \"not every bit\"",
+        ]
+    );
+    assert!(!stdout.contains("could not confirm"), "{stdout}");
+    assert_eq!(output.status.code(), Some(1));
+}

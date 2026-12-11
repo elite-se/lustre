@@ -102,9 +102,15 @@ impl Check<'_> {
             }
             // Their operands have no state at all, or error E0210 says so.
             ExprKind::Binary {
-                op: ast::BinaryOp::AndThen | ast::BinaryOp::OrElse,
+                op: ast::BinaryOp::AndThen | ast::BinaryOp::OrElse | ast::BinaryOp::LazyImplies,
                 ..
             } => {}
+            // So have the branches of `when c then a else b`.
+            ExprKind::If {
+                condition,
+                lazy: true,
+                ..
+            } => self.expr(condition, guarded),
             ExprKind::Call { args, clock, .. } => {
                 for part in clock.iter().flat_map(|clock| clock.exprs()) {
                     self.expr(part, guarded);

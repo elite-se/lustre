@@ -104,6 +104,27 @@ impl Lowerer<'_> {
                         .map(ast::Declaration::Const),
                 );
             }
+        } else if let Some(params) = ctx.paramDecl() {
+            // `param k: int;` is `const k: int;`. Kind 2 has no value here.
+            for definition in params.constDef_all() {
+                let constants = self.constants(&definition);
+                if let Some(value) = constants
+                    .iter()
+                    .find_map(|constant| constant.value.as_ref())
+                {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            codes::SYNTAX_ERROR,
+                            "a `param` has no value",
+                            value.span,
+                        )
+                        .label("a value")
+                        .note("the value of a `param` comes from outside the program")
+                        .help("declare a constant with a value with `const`"),
+                    );
+                }
+                out.extend(constants.into_iter().map(ast::Declaration::Const));
+            }
         } else if let Some(types) = ctx.typeDecl() {
             for (index, definition) in types.typeDef_all().iter().enumerate() {
                 if index > 0 {
@@ -750,6 +771,10 @@ impl Lowerer<'_> {
                 condition: Box::new(self.operand(ite.expr(0), span)),
                 then_branch: Box::new(self.operand(ite.expr(1), span)),
                 else_branch: Box::new(self.operand(ite.expr(2), span)),
+                lazy: ite
+                    .kind
+                    .as_deref()
+                    .is_some_and(|kind| kind.get_text() == "when"),
             },
             ExprContextAll::CallContext(call) => match call.callee.as_deref().and_then(ident) {
                 Some(callee) => ExprKind::Call {
@@ -773,11 +798,19 @@ impl Lowerer<'_> {
                 }
             }
             ExprContextAll::CondactContext(condact) => {
-                match condact.callee.as_deref().and_then(ident) {
+                // `condact(c, f(x), d)` or `condact(c, (restart f every r)(x), d)`.
+                let activated = condact.activated();
+                match activated
+                    .as_ref()
+                    .and_then(|activated| activated.callee.as_deref().and_then(ident))
+                {
                     Some(callee) => {
                         let mut exprs = condact.expr_all().into_iter();
                         let every = exprs.next().map(|every| self.expr(&every));
                         let defaults = exprs.map(|default| self.expr(&default)).collect();
+                        let restart = activated
+                            .and_then(|activated| activated.expr())
+                            .map(|restart| self.expr(&restart));
                         let keyword = token_span(&*condact.start());
                         ExprKind::Call {
                             callee,
@@ -785,7 +818,7 @@ impl Lowerer<'_> {
                             clock: Some(Box::new(ast::CallClock {
                                 form: ast::CallForm::Condact,
                                 every,
-                                restart: None,
+                                restart,
                                 defaults: Some(defaults),
                                 span: keyword,
                             })),
@@ -816,6 +849,26 @@ impl Lowerer<'_> {
                         cases
                             .iter()
                             .filter_map(|case| {
+                                if let Some(unlabelled) = &case.unlabelled {
+                                    let span = ctx_span(&**unlabelled);
+                                    self.diagnostics.push(
+                                        Diagnostic::error(
+                                            codes::SYNTAX_ERROR,
+                                            "a case of `merge` needs a label",
+                                            Span::new(span.start, span.start),
+                                        )
+                                        .label("expected a value of the clock and `->`")
+                                        .note(
+                                            "a case of `merge c (...) (...)` is a value of `c`, \
+                                             `->` and an expression",
+                                        )
+                                        .help(
+                                            "write `merge c (true -> a) (false -> b)`, or \
+                                             `merge(c; a; b)`",
+                                        ),
+                                    );
+                                    return None;
+                                }
                                 let token = real_token(case.label.as_deref()?)?;
                                 let label = match token.get_text() {
                                     "true" => ast::ClockValue::True,
@@ -866,18 +919,53 @@ impl Lowerer<'_> {
             return Some((callee, clock));
         };
         let callee = ident(activated.callee.as_deref()?)?;
-        let restart = activated.expr().map(|restart| self.expr(&restart));
-        // `initial default (a, b)` gives one value per output.
-        let defaults = ctx
-            .defaults
-            .as_ref()
-            .map(|defaults| match self.expr(defaults) {
-                ast::Expr {
-                    kind: ast::ExprKind::Tuple(elements),
-                    ..
-                } => elements,
-                single => vec![single],
-            });
+        // `activate (restart f every r) every c`, or `... restart every r` at
+        // the end; Kind 2 has no form with both.
+        let inner = activated.expr().map(|restart| self.expr(&restart));
+        let outer = ctx.restart.as_ref().map(|restart| self.expr(restart));
+        if let (Some(_), Some(outer)) = (&inner, &outer) {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    codes::SYNTAX_ERROR,
+                    "the node is restarted twice",
+                    outer.span,
+                )
+                .label("a second `restart every`")
+                .help("restart the node once, inside the parentheses or at the end"),
+            );
+        }
+        let restart = inner.or(outer);
+        // `initial default a, b`, or `initial default (a, b)`, gives one value
+        // per output.
+        let defaults = ctx.initial.is_some().then(|| {
+            let defaults: Vec<ast::Expr> = ctx
+                .expr_all()
+                .iter()
+                .filter(|expr| {
+                    !ctx.every
+                        .as_ref()
+                        .is_some_and(|every| Rc::ptr_eq(every, expr))
+                })
+                .filter(|expr| {
+                    !ctx.restart
+                        .as_ref()
+                        .is_some_and(|restart| Rc::ptr_eq(restart, expr))
+                })
+                .map(|expr| self.expr(expr))
+                .collect();
+            match <[ast::Expr; 1]>::try_from(defaults) {
+                Ok(
+                    [
+                        ast::Expr {
+                            kind: ast::ExprKind::Tuple(elements),
+                            ..
+                        },
+                    ],
+                ) => elements,
+                Ok([single]) => vec![single],
+                Err(defaults) => defaults,
+            }
+        });
         let clock = ast::CallClock {
             form: ast::CallForm::Activate,
             every,
@@ -962,7 +1050,7 @@ impl Lowerer<'_> {
 }
 
 /// Operators that the grammar accepts only so that they can be reported.
-const FOREIGN_OPERATORS: &[&str] = &["==", "!=", "&&", "||", ":="];
+const FOREIGN_OPERATORS: &[&str] = &["==", "!=", ":="];
 
 fn token_span<T: Token + ?Sized>(token: &T) -> Span {
     span_from(token.get_start(), token.get_stop())
@@ -1166,13 +1254,18 @@ fn binary_op(text: &str) -> Option<(ast::BinaryOp, &'static str)> {
         "<=" => (Le, "<="),
         ">" => (Gt, ">"),
         ">=" => (Ge, ">="),
-        "and" | "&&" => (And, "and"),
-        "or" | "||" => (Or, "or"),
+        "and" => (And, "and"),
+        "or" => (Or, "or"),
+        // Whether they are right depends on the type of their operands; the
+        // typechecker tells.
+        "&&" => (BitAnd, "&&"),
+        "||" => (BitOr, "||"),
         // With any space between the two words.
         text if text.starts_with("and") && text.ends_with("then") => (AndThen, "and then"),
         text if text.starts_with("or") && text.ends_with("else") => (OrElse, "or else"),
         "xor" => (Xor, "xor"),
         "=>" => (Implies, "=>"),
+        "==>" => (LazyImplies, "==>"),
         "->" => (Arrow, "->"),
         "fby" => (Fby, "fby"),
         "lsh" => (Lsh, "lsh"),

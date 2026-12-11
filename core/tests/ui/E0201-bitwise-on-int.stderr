@@ -1,0 +1,10 @@
+error[E0201]: `&&` cannot be applied to `int` and `int`
+ --> E0201-bitwise-on-int.lus:3:9
+  |
+3 |   z = x && y;
+  |       - ^^ - `int`
+  |       | |
+  |       | takes two machine integers of the same type
+  |       `int`
+  |
+  = help: `&&` works bit by bit on two machine integers of one type, such as `uint8`

@@ -1364,9 +1364,11 @@ impl Checker<'_> {
         }
     }
 
-    /// The operands of `and then` and `or else` have no state and call no
-    /// node, as in Kind 2: the right one may not be computed at all.
-    fn stateless_operands(&mut self, symbol: &str, lhs: &ast::Expr, rhs: &ast::Expr) {
+    /// The operands of `and then`, `or else` and `==>`, and the branches of
+    /// `when c then a else b`, have no state and call no node, as in Kind 2:
+    /// they may not be computed at all. `place` says where they are, such as
+    /// "an operand of `and then`"; `plain` is the operator without the limit.
+    fn stateless_operands(&mut self, place: &str, plain: &str, operands: &[&ast::Expr]) {
         let mut found = None;
         let mut visit = |expr: &ast::Expr| {
             if found.is_some() {
@@ -1394,23 +1396,21 @@ impl Checker<'_> {
                 _ => None,
             };
         };
-        lhs.walk(&mut visit);
-        rhs.walk(&mut visit);
+        for operand in operands {
+            operand.walk(&mut visit);
+        }
         if let Some((span, what)) = found {
             self.out.push(
                 Diagnostic::error(
                     codes::STATE_IN_FUNCTION,
-                    format!("{what} cannot be an operand of `{symbol}`"),
+                    format!("{what} cannot be {place}"),
                     span,
                 )
                 .label("keeps state")
                 .note(format!(
-                    "as in Kind 2, the operands of `{symbol}` have no state: a function may be called, a node may not"
+                    "as in Kind 2, {place} has no state: it may call a function, but not a node"
                 ))
-                .help(format!(
-                    "use `{}`, which has no such limit",
-                    symbol.split(' ').next().unwrap_or(symbol)
-                )),
+                .help(format!("use `{plain}`, which has no such limit")),
             );
         }
     }
@@ -1633,7 +1633,15 @@ impl Checker<'_> {
                 condition,
                 then_branch,
                 else_branch,
+                lazy,
             } => {
+                if *lazy {
+                    self.stateless_operands(
+                        "a branch of `when ... then ... else`",
+                        "if ... then ... else",
+                        &[then_branch, else_branch],
+                    );
+                }
                 let found = self.infer(condition, scope, context);
                 if !Type::Bool.accepts(&found) {
                     self.mismatch(&Type::Bool, &found, condition, None);
@@ -2566,11 +2574,41 @@ impl Checker<'_> {
     ) -> Type {
         use BinaryOp::*;
         let symbol = binary_symbol(op);
-        if matches!(op, AndThen | OrElse) {
-            self.stateless_operands(symbol, lhs, rhs);
+        if let Some(plain) = match op {
+            AndThen => Some("and"),
+            OrElse => Some("or"),
+            LazyImplies => Some("=>"),
+            _ => None,
+        } {
+            self.stateless_operands(&format!("an operand of `{symbol}`"), plain, &[lhs, rhs]);
         }
         if matches!(op, Lsh | Rsh) {
             return self.shift(symbol, op_span, (lhs, left), (rhs, right));
+        }
+        // Next to a `bool`, `&&` and `||` are the `and` and `or` of other
+        // languages. They bind tighter than comparisons, so `a && x > 0`
+        // reads as `(a && x) > 0`: an operand may be the `int` of a comparison.
+        let on_bool = |ty: &Type| matches!(ty, Type::Bool);
+        let on_machine = |ty: &Type| matches!(ty, Type::Machine(_));
+        if matches!(op, BitAnd | BitOr)
+            && (on_bool(&left) || on_bool(&right))
+            && !on_machine(&left)
+            && !on_machine(&right)
+        {
+            let lustre = if op == BitAnd { "and" } else { "or" };
+            self.out.push(
+                Diagnostic::error(
+                    lustre_parser::codes::FOREIGN_OPERATOR,
+                    format!("`{symbol}` is not a Lustre operator on `bool`"),
+                    op_span,
+                )
+                .label(format!("Lustre writes `{lustre}`"))
+                .note(format!(
+                    "on machine integers, `{symbol}` is a bitwise {lustre}; it binds tighter than `*`"
+                ))
+                .suggest(format!("use `{lustre}`"), op_span, lustre),
+            );
+            return Type::Bool;
         }
         let machine = |ty: &Type| matches!(ty, Type::Machine(_));
         let machines = machine(&left) || machine(&right);
@@ -2580,10 +2618,11 @@ impl Checker<'_> {
             }
             Add | Sub | Mul | Div => ("two `int` or two `real` operands", None),
             IntDiv | Mod if machines => ("two machine integers of the same type", None),
+            BitAnd | BitOr => ("two machine integers of the same type", None),
             IntDiv | Mod => ("two `int` operands", None),
             Lt | Le | Gt | Ge => ("two `int` or two `real` operands", None),
             Eq | Ne => ("two operands of the same type", Some(Type::Bool)),
-            And | AndThen | Or | OrElse | Xor | Implies => {
+            And | AndThen | Or | OrElse | Xor | Implies | LazyImplies => {
                 ("two `bool` operands", Some(Type::Bool))
             }
             Arrow | Fby | Lsh | Rsh => ("two operands of the same type", None),
@@ -2597,7 +2636,8 @@ impl Checker<'_> {
             // On machine integers, `/` is `div`, as in Kind 2.
             Div => ty.is_number(),
             IntDiv | Mod => Type::Int.accepts(ty) || machine(ty),
-            And | AndThen | Or | OrElse | Xor | Implies => Type::Bool.accepts(ty),
+            And | AndThen | Or | OrElse | Xor | Implies | LazyImplies => Type::Bool.accepts(ty),
+            BitAnd | BitOr => machine(ty) || *ty == Type::Error,
             Eq | Ne | Arrow | Fby | Lsh | Rsh => true,
         };
 
@@ -2633,6 +2673,9 @@ impl Checker<'_> {
             Some(((span, replacement), ty)) => {
                 diagnostic.suggest(format!("write the literal as `{ty}`"), span, replacement)
             }
+            None if matches!(op, BitAnd | BitOr) => diagnostic.help(format!(
+                "`{symbol}` works bit by bit on two machine integers of one type, such as `uint8`"
+            )),
             None if left.is_numeric() && right.is_numeric() => {
                 diagnostic.help("convert one operand with `real` or `int`")
             }
@@ -2897,10 +2940,13 @@ fn binary_symbol(op: BinaryOp) -> &'static str {
         BinaryOp::OrElse => "or else",
         BinaryOp::Xor => "xor",
         BinaryOp::Implies => "=>",
+        BinaryOp::LazyImplies => "==>",
         BinaryOp::Arrow => "->",
         BinaryOp::Fby => "fby",
         BinaryOp::Lsh => "lsh",
         BinaryOp::Rsh => "rsh",
+        BinaryOp::BitAnd => "&&",
+        BinaryOp::BitOr => "||",
     }
 }
 

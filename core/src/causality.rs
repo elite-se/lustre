@@ -234,6 +234,7 @@ impl Pass<'_> {
                 condition,
                 then_branch,
                 else_branch,
+                ..
             } => {
                 let condition: BTreeSet<String> =
                     self.needs(condition)?.into_iter().flatten().collect();

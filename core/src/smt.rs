@@ -563,7 +563,7 @@ const OPERATORS: &[&str] = &[
     "and", "or", "not", "=>", "=", "<", "<=", ">", ">=", "+", "-", "*", "/", "div", "mod", "ite",
     "xor", "to_real", "to_int", "bvadd", "bvsub", "bvmul", "bvneg", "bvnot", "bvsdiv", "bvudiv",
     "bvsrem", "bvurem", "bvshl", "bvashr", "bvlshr", "bvslt", "bvsle", "bvsgt", "bvsge", "bvult",
-    "bvule", "bvugt", "bvuge", "bv2nat",
+    "bvule", "bvugt", "bvuge", "bv2nat", "bvand", "bvor",
 ];
 
 /// A formula in a solver's reply as a term; `None` for anything else, such

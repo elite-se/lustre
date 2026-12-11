@@ -85,33 +85,39 @@ With a variable on either side, `/` on machine integers works and means `div`:
 
 This toolchain: `/` on machine integers is `div`, also between constants.
 
-### 4. A machine integer division by a variable that may be zero crashes
+### 4. The inductive step fails on a falsifiable property over machine integers
 
 ```lustre
-node n(x: int8) returns (y: int8);
+node n(a, b: uint8) returns (y: uint8);
 let
-  y = (int8 5) div x;
-  check x = (int8 0) => y = (int8 0);
+  y = a;
+  check y = b;
 tel
 ```
 
-Kind 2 fails:
+Kind 2 reports the property falsified, and fails:
 
 ```text
-Runtime failure in inductive step: SMT solver failed: "line 124 column 58: Sorts (_ BitVec 64) and (_ BitVec 2) are incompatible"
+Runtime failure in inductive step: SMT solver failed: "line 63 column 57: Sorts (_ BitVec 64) and (_ BitVec 2) are incompatible"
 ```
 
-Kind 2 builds an ill-sorted SMT term. Whether a run shows the failure depends on
-timing: Kind 2 runs its engines in parallel, and when bounded model checking or IC3
-falsifies the property before the inductive step fails, the run ends with the
-property falsified and no error. The same holds for `a / b` with two `int8` inputs.
-With a constant zero divisor,
-`a div (int8 0)`, it reports `Caught exception in invariant generator:
+Kind 2's inductive step builds an ill-sorted SMT term whenever a property over
+machine integers narrower than 64 bits is falsifiable: the same for `int8`,
+`uint16` and `int32`, with any operators, but not for `uint64`, and not for a
+valid property. Whether a run shows the failure depends on timing: Kind 2 runs its
+engines in parallel, and when bounded model checking or IC3 falsifies the property
+first, the run ends with the property falsified and no error. The verdicts are
+right either way.
+
+It first showed up with a division by a variable that may be zero, `(int8 5) div x`
+with `check x = (int8 0) => y = (int8 0)`. With a constant zero divisor,
+`a div (int8 0)`, Kind 2 reports `Caught exception in invariant generator:
 Division_by_zero` and goes on.
 
-This toolchain gives a division by zero the value that SMT-LIB gives it (`bvsdiv` and
-`bvudiv`: all ones for `bvudiv`, `-1` or `1` for `bvsdiv`), in the prover and the
-interpreter alike. Here the property is falsified with `x = 0`, `y = -1`.
+This toolchain has no such failure. It gives a division by zero the value that
+SMT-LIB gives it (`bvsdiv` and `bvudiv`: all ones for `bvudiv`, `-1` or `1` for
+`bvsdiv`), in the prover and the interpreter alike; the division above is falsified
+with `x = 0`, `y = -1`.
 
 ### 5. The interpreter loses the sign of `-0.5`
 

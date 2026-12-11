@@ -1,0 +1,17 @@
+-- Kind 2's small forms: bitwise `&&` and `||` on machine integers, which bind
+-- tighter than `*`; `==>` and `when c then a else b`, lazy `=>` and `if`;
+-- `param` and `check invariant`.
+param base: uint8;
+
+node small(a, b: uint8; p, q: bool) returns (y: uint8; z: uint8);
+let
+  y = (a && b) || (a && !b);
+  z = when p then a else base;
+  check invariant "masks" y = a;
+  check "constants" ((uint8 12) && (uint8 10)) = (uint8 8)
+                    and ((uint8 12) || (uint8 10)) = (uint8 14);
+  check "signed" ((int8 (-1)) && (int8 5)) = (int8 5);
+  check "tighter than *" (uint8 2) * (uint8 3) && (uint8 1) = (uint8 2);
+  check "lazy" (p ==> q) = (p => q) and (z = (if p then a else base));
+  check "not every bit" y = b;
+tel

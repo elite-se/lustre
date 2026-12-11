@@ -11,9 +11,16 @@ include
 
 declaration
     : constDecl
+    | paramDecl
     | typeDecl
     | nodeDecl
     | contractDecl
+    ;
+
+// `param k: int;`: a constant whose value comes from outside the program, as
+// `const k: int;`. The lowering code reports a value.
+paramDecl
+    : 'param' (constDef ';')+
     ;
 
 // As in Kind 2: a contract comes after the signature and before the local
@@ -91,10 +98,11 @@ bodyItem
     | mainAnnotation
     ;
 
-// Also in a block comment, one property each: `(*%PROPERTY e; *)`.
+// Also in a block comment, one property each: `(*%PROPERTY e; *)`. Kind 2
+// allows `invariant` before the name, which changes nothing.
 property
-    : ('check' | PROPERTY) name=STRING? expr ';'
-    | PROPERTY_BLOCK name=STRING? expr ';' BLOCK_CLOSE
+    : ('check' | PROPERTY) 'invariant'? name=STRING? expr ';'
+    | PROPERTY_BLOCK 'invariant'? name=STRING? expr ';' BLOCK_CLOSE
     ;
 
 // Marks the node as the one to analyse.
@@ -135,9 +143,9 @@ INCLUDE : 'include' [ \t\r\n]* '"' ~["\r\n]* '"'? ;
 RESERVED
     : 'in' | 'frame' | 'any' | 'choose' | 'forall'
     | 'exists' | 'at' | 'within' | 'from' | 'provided' | 'reachable'
-    | 'invariant' | 'assumption_vars' | 'opaque' | 'transparent' | 'elsif'
+    | 'assumption_vars' | 'opaque' | 'transparent' | 'elsif'
     | 'fi' | 'cond' | 'otherwise' | 'end' | 'uint' | 'sint' | 'subtype'
-    | 'history' | 'map' | 'set' | 'param'
+    | 'history' | 'map' | 'set'
     ;
 
 // A block comment, unless a contract or an annotation starts it:

@@ -1,0 +1,17 @@
+error[E0210]: `pre` cannot be an operand of `==>`
+ --> E0210-lazy-operators.lus:8:13
+  |
+8 |   y = a ==> pre b;
+  |             ^^^ keeps state
+  |
+  = note: as in Kind 2, an operand of `==>` has no state: it may call a function, but not a node
+  = help: use `=>`, which has no such limit
+
+error[E0210]: a call of node `count` cannot be a branch of `when ... then ... else`
+ --> E0210-lazy-operators.lus:9:19
+  |
+9 |   z = when a then count(x) else 0;
+  |                   ^^^^^ keeps state
+  |
+  = note: as in Kind 2, a branch of `when ... then ... else` has no state: it may call a function, but not a node
+  = help: use `if ... then ... else`, which has no such limit

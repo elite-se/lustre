@@ -425,6 +425,7 @@ impl Expr {
                 condition,
                 then_branch,
                 else_branch,
+                ..
             } => vec![condition, then_branch, else_branch],
             ExprKind::Call { args, clock, .. } => clock
                 .iter()
@@ -461,6 +462,7 @@ impl Expr {
                 condition,
                 then_branch,
                 else_branch,
+                ..
             } => {
                 condition.walk(visit);
                 then_branch.walk(visit);
@@ -519,6 +521,9 @@ pub enum ExprKind {
         condition: Box<Expr>,
         then_branch: Box<Expr>,
         else_branch: Box<Expr>,
+        /// `when c then a else b`: Kind 2's lazy `if`, whose branches have no
+        /// state. It means what `if` means.
+        lazy: bool,
     },
     /// A call, perhaps clocked: `(activate f every c)(x)`.
     Call {
@@ -636,6 +641,8 @@ pub enum BinaryOp {
     OrElse,
     Xor,
     Implies,
+    /// `a ==> b`: `=>`, with operands that have no state, as in Kind 2.
+    LazyImplies,
     /// `a -> b`: `a` in the first step, `b` afterwards.
     Arrow,
     /// `a fby b`: `a` in the first step, the previous value of `b` afterwards.
@@ -644,4 +651,8 @@ pub enum BinaryOp {
     Lsh,
     /// `a rsh b`: shifted right, keeping the sign if the type is signed.
     Rsh,
+    /// `a && b`: the bitwise and of two machine integers, as in Kind 2.
+    BitAnd,
+    /// `a || b`: the bitwise or of two machine integers.
+    BitOr,
 }

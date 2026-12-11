@@ -35,12 +35,13 @@ help: use `not`
 4 +   other = not same && a != b || false;
   |
 
-error[E0003]: `&&` is not a Lustre operator
+error[E0003]: `&&` is not a Lustre operator on `bool`
  --> E0003-foreign-operators.lus:4:17
   |
 4 |   other = !same && a != b || false;
   |                 ^^ Lustre writes `and`
   |
+  = note: on machine integers, `&&` is a bitwise and; it binds tighter than `*`
 help: use `and`
   |
 4 -   other = !same && a != b || false;
@@ -59,12 +60,13 @@ help: use `<>`
 4 +   other = !same && a <> b || false;
   |
 
-error[E0003]: `||` is not a Lustre operator
+error[E0003]: `||` is not a Lustre operator on `bool`
  --> E0003-foreign-operators.lus:4:27
   |
 4 |   other = !same && a != b || false;
   |                           ^^ Lustre writes `or`
   |
+  = note: on machine integers, `||` is a bitwise or; it binds tighter than `*`
 help: use `or`
   |
 4 -   other = !same && a != b || false;

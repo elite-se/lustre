@@ -1,0 +1,5 @@
+node n(x, y: int; a, b: uint8) returns (z: int; c: uint8);
+let
+  z = x && y;
+  c = a || b;
+tel

@@ -38,6 +38,8 @@ const keywords = new Set([
   "default",
   "condact",
   "current",
+  "param",
+  "invariant",
 ]);
 const types = new Set([
   "bool",
@@ -100,7 +102,7 @@ export const lustreParser: StreamParser<State> = {
       if (types.has(word[0])) return "typeName";
       return "variableName";
     }
-    if (stream.match(/^(->|=>|<>|<=|>=|[-+*/=<>])/)) return "operator";
+    if (stream.match(/^(==>|->|=>|<>|<=|>=|&&|\|\||[-+*/=<>!])/)) return "operator";
     stream.next();
     return null;
   },

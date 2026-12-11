@@ -1,0 +1,8 @@
+error[E0002]: expected a clock after `when`, found `false`
+ --> E0002-clock-after-when.lus:3:51
+  |
+3 |   y = merge c (true -> x when c) (false -> 0 when false(c));
+  |                                                   ^^^^^ not a clock
+  |
+  = note: a clock is a variable `c`, `not c`, or `A(c)` for a value `A` of an enumeration
+  = help: for the steps where `c` is false, write `not c`

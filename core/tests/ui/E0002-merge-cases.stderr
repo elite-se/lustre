@@ -1,8 +1,17 @@
-error[E0002]: expected `->`, found `when`
- --> E0002-merge-cases.lus:4:18
+error[E0002]: a case of `merge` needs a label
+ --> E0002-merge-cases.lus:4:16
   |
 4 |   y = merge c (x when c) (0 when not c);
-  |                  ^^^^ expected `->`
+  |                ^ expected a value of the clock and `->`
+  |
+  = note: a case of `merge c (...) (...)` is a value of `c`, `->` and an expression
+  = help: write `merge c (true -> a) (false -> b)`, or `merge(c; a; b)`
+
+error[E0002]: a case of `merge` needs a label
+ --> E0002-merge-cases.lus:4:27
+  |
+4 |   y = merge c (x when c) (0 when not c);
+  |                           ^ expected a value of the clock and `->`
   |
   = note: a case of `merge c (...) (...)` is a value of `c`, `->` and an expression
   = help: write `merge c (true -> a) (false -> b)`, or `merge(c; a; b)`

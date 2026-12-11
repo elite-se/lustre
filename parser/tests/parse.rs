@@ -41,8 +41,10 @@ fn sexp(expr: &Expr) -> String {
             condition,
             then_branch,
             else_branch,
+            lazy,
         } => format!(
-            "(If {} {} {})",
+            "({} {} {} {})",
+            if *lazy { "LazyIf" } else { "If" },
             sexp(condition),
             sexp(then_branch),
             sexp(else_branch)
@@ -238,6 +240,74 @@ fn clocks_parse_as_in_kind2() {
     assert_eq!(
         tree_of("condact(a, f(b), 0)"),
         "(Condact every a default 0 (f b))"
+    );
+    // Kind 2's other spellings: the defaults as a list, a restart at the end,
+    // and a restarted node in `condact`.
+    assert_eq!(
+        tree_of("(activate f every a initial default 1, 2 restart every c)(b)"),
+        "(Activate every a restart c default 1 2 (f b))"
+    );
+    assert_eq!(
+        tree_of("(activate f every a restart every c)(b)"),
+        "(Activate every a restart c (f b))"
+    );
+    assert_eq!(
+        tree_of("condact(a, (restart f every c)(b), 0)"),
+        "(Condact every a restart c default 0 (f b))"
+    );
+    assert_eq!(
+        messages(
+            "node n(a, c: bool) returns (x: int); \
+             let x = (activate (restart f every c) every a restart every c)(1); tel"
+        ),
+        ["the node is restarted twice"]
+    );
+}
+
+/// Checked against Kind 2 3.0.0: `&&` and `||` are bitwise operators that
+/// bind tighter than `*` and looser than the shifts; `==>` is `=>` and
+/// `when c then a else b` is `if`, both lazy; `check invariant` is `check`.
+#[test]
+fn the_small_forms_of_kind2_parse_as_in_kind2() {
+    assert_eq!(tree_of("a * b && c"), "(Mul a (BitAnd b c))");
+    assert_eq!(tree_of("a + b || c"), "(Add a (BitOr b c))");
+    assert_eq!(tree_of("a || b && c"), "(BitOr a (BitAnd b c))");
+    assert_eq!(tree_of("a && b lsh c"), "(BitAnd a (Lsh b c))");
+    assert_eq!(tree_of("!a && b"), "(BitAnd (BitNot a) b)");
+    assert_eq!(
+        tree_of("a ==> b ==> c"),
+        "(LazyImplies a (LazyImplies b c))"
+    );
+    assert_eq!(tree_of("a or b ==> c"), "(LazyImplies (Or a b) c)");
+    assert_eq!(
+        tree_of("when a then b else c + 1"),
+        "(LazyIf a b (Add c 1))"
+    );
+    // A `when` after it samples all of it, as after `if`.
+    assert_eq!(
+        tree_of("merge(c; when a then b else c when c; 0 when not c)"),
+        "(Merge c true:(When (LazyIf a b c) true(c)) false:(When 0 false(c)))"
+    );
+
+    let parsed = parse_ok(
+        "param k, j: int; node n(x: int) returns (y: int); \
+         let y = x; check invariant \"named\" y = x; --%PROPERTY invariant y = x; tel",
+    );
+    let constants: Vec<(&str, bool)> = parsed
+        .program
+        .constants()
+        .map(|constant| (constant.name.name.as_str(), constant.value.is_some()))
+        .collect();
+    assert_eq!(constants, [("k", false), ("j", false)]);
+    let properties = nodes(&parsed.program)[0]
+        .body
+        .iter()
+        .filter(|item| matches!(item, Item::Property(_)))
+        .count();
+    assert_eq!(properties, 2);
+    assert_eq!(
+        messages("param k: int = 3; node n(x: int) returns (y: int); let y = x; tel"),
+        ["a `param` has no value"]
     );
 }
 
@@ -751,27 +821,17 @@ fn operators_from_other_languages_are_reported_and_understood() {
             )
         })
         .collect();
-    assert_eq!(
-        reported,
-        [
-            (":=", "="),
-            ("==", "="),
-            ("&&", "and"),
-            ("!=", "<>"),
-            ("||", "or"),
-        ]
-    );
+    assert_eq!(reported, [(":=", "="), ("==", "="), ("!=", "<>"),]);
 
-    // `!` is not reported here: on machine integers it flips every bit, so
-    // only the typechecker can tell whether it is a mistake.
-
-    // The tree is the one the Lustre operators would have produced.
+    // `!`, `&&` and `||` are not reported here: they are Kind 2's bitwise
+    // operators on machine integers, so only the typechecker can tell
+    // whether they are a mistake. As in Kind 2, they bind tighter than `=`.
     let Item::Equation(equation) = &nodes(&parsed.program)[0].body[0] else {
         panic!("expected an equation");
     };
     assert_eq!(
         sexp(&equation.rhs),
-        "(Or (And (Eq a b) (BitNot (Ne a b))) false)"
+        "(Eq a (BitOr (BitAnd b (BitNot (Ne a b))) false))"
     );
 }
 

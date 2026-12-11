@@ -1,0 +1,6 @@
+param limit: int = 10;
+
+node n(x: int) returns (y: bool);
+let
+  y = x < limit;
+tel

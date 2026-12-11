@@ -956,6 +956,8 @@ fn bit_vector_symbol(op: BinaryOp, signed: bool) -> Option<&'static str> {
         (BinaryOp::Lsh, _) => "bvshl",
         (BinaryOp::Rsh, true) => "bvashr",
         (BinaryOp::Rsh, false) => "bvlshr",
+        (BinaryOp::BitAnd, _) => "bvand",
+        (BinaryOp::BitOr, _) => "bvor",
         _ => return None,
     })
 }
@@ -2406,9 +2408,11 @@ impl<'a> Unrolling<'a> {
                         BinaryOp::And | BinaryOp::AndThen => "and",
                         BinaryOp::Or | BinaryOp::OrElse => "or",
                         BinaryOp::Xor => "xor",
-                        BinaryOp::Implies => "=>",
-                        BinaryOp::Lsh | BinaryOp::Rsh => {
-                            return Err("a shift of something not a machine integer".to_owned());
+                        BinaryOp::Implies | BinaryOp::LazyImplies => "=>",
+                        BinaryOp::Lsh | BinaryOp::Rsh | BinaryOp::BitAnd | BinaryOp::BitOr => {
+                            return Err(
+                                "a bitwise operator on something not a machine integer".to_owned()
+                            );
                         }
                         BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Arrow | BinaryOp::Fby => {
                             unreachable!("handled above")
@@ -2425,6 +2429,7 @@ impl<'a> Unrolling<'a> {
                 condition,
                 then_branch,
                 else_branch,
+                ..
             } => {
                 let condition = self.term(index, condition, k)?.remove(0);
                 let then_values = self.term(index, then_branch, k)?;
@@ -2545,6 +2550,8 @@ impl<'a> Unrolling<'a> {
                 | BinaryOp::Sub
                 | BinaryOp::Lsh
                 | BinaryOp::Rsh
+                | BinaryOp::BitAnd
+                | BinaryOp::BitOr
                 | BinaryOp::Arrow
                 | BinaryOp::Fby => self.sorts(index, lhs)?,
                 _ => vec![Sort::Bool],

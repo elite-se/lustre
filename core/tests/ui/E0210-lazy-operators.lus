@@ -1,0 +1,10 @@
+node count(x: int) returns (n: int);
+let
+  n = x -> pre n + x;
+tel
+
+node n(a, b: bool; x: int) returns (y: bool; z: int);
+let
+  y = a ==> pre b;
+  z = when a then count(x) else 0;
+tel

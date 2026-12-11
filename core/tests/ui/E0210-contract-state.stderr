@@ -22,7 +22,7 @@ error[E0210]: `pre` cannot be an operand of `and then`
 14 |   y = a and then pre b;
    |                  ^^^ keeps state
    |
-   = note: as in Kind 2, the operands of `and then` have no state: a function may be called, a node may not
+   = note: as in Kind 2, an operand of `and then` has no state: it may call a function, but not a node
    = help: use `and`, which has no such limit
 
 error[E0210]: a call of node `Prev` cannot be an operand of `or else`
@@ -31,5 +31,5 @@ error[E0210]: a call of node `Prev` cannot be an operand of `or else`
 15 |   z = a or else Prev(1) = 1;
    |                 ^^^^ keeps state
    |
-   = note: as in Kind 2, the operands of `or else` have no state: a function may be called, a node may not
+   = note: as in Kind 2, an operand of `or else` has no state: it may call a function, but not a node
    = help: use `or`, which has no such limit

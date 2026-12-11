@@ -378,6 +378,7 @@ impl Shift for Expr {
                 condition,
                 then_branch,
                 else_branch,
+                lazy: _,
             } => {
                 condition.shift(by);
                 then_branch.shift(by);

@@ -1264,10 +1264,11 @@ accepts and proves nearly all of it. 74 probes, each run through Kind 2:
 
 | Feature | Kind 2 3.0.0 | Size here |
 |---|---|---|
-| `check invariant p;`, `==>` (implication), `when c then a else b` (a lazy `if`), `(e : T)` (type ascription) | Accepted; mean what their plain forms mean. | Small: syntax only. |
-| `(activate f every c initial default d restart every r)(x)`, `condact(c, (restart f every r)(x), d)` | Accepted. | Small: forms of what M8 has. |
-| `&&`, `||` on machine integers | Bitwise and, or. We reject them (E0003): a mistake of M5. | Small. |
-| `param k: int;` | A constant without a value, as `const k: int;`. | Small, once probed. |
+| `check invariant p;`, `==>` (implication), `when c then a else b` (a lazy `if`) | Accepted; mean what their plain forms mean. | Done (section 7.23). |
+| `(e : T)` (type ascription) | A call of a generated node; a subrange `T` is checked. | Medium: with the refinement types. |
+| `(activate f every c initial default d restart every r)(x)`, `condact(c, (restart f every r)(x), d)` | Accepted. | Done (section 7.23). |
+| `&&`, `\|\|` on machine integers | Bitwise and, or. We rejected them (E0003): a mistake of M5. | Done (section 7.23). |
+| `param k: int;` | A constant without a value, as `const k: int;`. | Done (section 7.23). |
 | `assumption_vars x;` in a contract | Accepted. | To probe: what it changes. |
 | `opaque node`, `transparent node` | Opaque: a call is known by its contract alone (`f(x) = x + 1` is then not provable from `y >= x`); needs a contract. Transparent: the body. | Medium: the contracts of M6 exist. |
 | `if c then ... elsif ... else ... fi`, `when c then ... else ... end`, `cond \| c: ... otherwise: ... end`, `frame (y) init let ... tel` in node bodies | Accepted; a variable that a branch does not define keeps its value in a frame. | Medium: lowered to equations. |
@@ -1282,6 +1283,30 @@ accepts and proves nearly all of it. 74 probes, each run through Kind 2:
 | `current`, `fby(a, n, b)`, `#(...)`, `with`, array slices and `\|` | Rejected by Kind 2 too. | Nothing to do. |
 
 Every row is probed in detail before it is built, as the rows before were.
+
+### 7.23 M8 results: the small forms
+
+**Kind 2's small forms work**: 62 probes give Kind 2's acceptance and verdicts,
+except type ascription, which moved to the refinement types (below).
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| `a && b`, `a \|\| b`: bitwise and, or, of two machine integers of one type. They bind tighter than `*` and the comparisons, looser than the shifts, `&&` tighter than `\|\|`. On `bool` or `int` they are a type error. | Same. On a `bool`, E0003 with a fix to `and` or `or`, as for `!`; before M8 every `&&` was E0003. |
+| `a ==> b`: `=>`, at its precedence. `when c then a else b`: `if`. Their operands, branches, have no `pre`, `->` or node call; functions are fine. | Same (E0210, as for `and then`). A postfix `when` still samples: `when a then b else c when c` samples the whole. |
+| `check invariant p;`, `--%PROPERTY invariant p;` | `check p;`. |
+| `param k: int;`, `param a, b: int;`: constants without a value; a value is a syntax error. | Same; the value is error E0002 with a note. |
+| `(activate f every c initial default d1, d2 restart every r)(x)`, `(activate f every c restart every r)(x)`, `condact(c, (restart f every r)(x), d)` | Same, as the forms of section 7.18. Restarting twice is an error. |
+| `(e : T)`: a call of a generated node whose input has type `T` (`lustreGenNodes.ml`). A subrange `T` gives a `TypeAscription` check, which slicing drops like any call that nothing checked reads; `pre` in `e` is unguarded. | Not yet: with the refinement types, which Kind 2 generates in the same way. |
+
+- **A merge case without a label** is reported once per case, with the note on
+  how cases are written: since `when` can start an expression now, the error
+  recovery would otherwise cascade.
+- **Caveat 4 is wider than it said**: Kind 2's inductive step fails on any
+  falsifiable property over machine integers narrower than 64 bits, not only on a
+  division; the verdicts are right. Found while testing `&&`.
+- **Z3 versions**: a test run outside `mise exec` used Homebrew's Z3 5.5.0, and one
+  recorded verdict of the web examples changed its engine (still valid). The pinned
+  5.4.1 gives the record; run tests through moon or `mise exec`.
 
 ## 8. Risks
 

@@ -296,6 +296,25 @@ fn syntax_error(
     if let Some(diagnostic) = hexadecimal_mistake(source, found_span) {
         return diagnostic;
     }
+    // `e when false(c)`: after `when` comes a clock.
+    let before_found = source[..found_span.start].trim_end();
+    let after_when = before_found.ends_with("when")
+        && !before_found[..before_found.len() - 4]
+            .ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    if after_when && !matches!(found_span.text(source), "not" | "(") {
+        let diagnostic = Diagnostic::error(
+            codes::SYNTAX_ERROR,
+            format!("expected a clock after `when`, found {found_text}"),
+            found_span,
+        )
+        .label("not a clock")
+        .note("a clock is a variable `c`, `not c`, or `A(c)` for a value `A` of an enumeration");
+        return match found_span.text(source) {
+            "false" => diagnostic.help("for the steps where `c` is false, write `not c`"),
+            "true" => diagnostic.help("for the steps where `c` is true, write `c`"),
+            _ => diagnostic,
+        };
+    }
 
     match kind {
         Kind::Missing => {
@@ -409,6 +428,16 @@ fn misspelled_keyword<'a>(found: &str, expected_names: &'a [String]) -> Option<&
     if found.is_empty() || !found.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return None;
     }
+    // A keyword in the wrong place is no misspelling: `if then` lacks a
+    // condition, it does not mean `if when`.
+    let quoted = format!("'{found}'");
+    if crate::generated::kind2parser::_LITERAL_NAMES
+        .iter()
+        .flatten()
+        .any(|literal| *literal == quoted)
+    {
+        return None;
+    }
     expected_names
         .iter()
         .filter_map(|name| name.strip_prefix('\'')?.strip_suffix('\''))
@@ -473,6 +502,7 @@ const GROUPS: &[Group] = &[
             "'merge'",
             "'condact'",
             "'current'",
+            "'when'",
         ],
     },
     Group {
@@ -487,7 +517,8 @@ const GROUPS: &[Group] = &[
             "'>='", "'and'", "'or'", "'xor'", "'=>'", "'->'", "'fby'",
         ],
         optional: &[
-            "'lsh'", "'rsh'", "'^'", "'['", "AND_THEN", "OR_ELSE", "'when'",
+            "'lsh'", "'rsh'", "'^'", "'['", "AND_THEN", "OR_ELSE", "'when'", "'&&'", "'||'",
+            "'==>'",
         ],
     },
     Group {
@@ -504,7 +535,7 @@ const GROUPS: &[Group] = &[
     Group {
         description: "a declaration",
         required: &["'const'", "'type'", "'node'", "'function'"],
-        optional: &["INCLUDE", "'contract'"],
+        optional: &["INCLUDE", "'contract'", "'param'"],
     },
 ];
 
@@ -521,7 +552,17 @@ pub(super) fn is_weak_resume_point(display_name: &str) -> bool {
 
 /// Keywords of clocks, which a reader may take for names.
 const KEYWORDS: &[&str] = &[
-    "when", "current", "condact", "activate", "restart", "every", "merge", "initial", "default",
+    "when",
+    "current",
+    "condact",
+    "activate",
+    "restart",
+    "every",
+    "merge",
+    "initial",
+    "default",
+    "param",
+    "invariant",
 ];
 
 /// The words of the `RESERVED` token in `Kind2.g4`.
@@ -537,7 +578,6 @@ const RESERVED: &[&str] = &[
     "from",
     "provided",
     "reachable",
-    "invariant",
     "assumption_vars",
     "opaque",
     "transparent",
@@ -552,12 +592,11 @@ const RESERVED: &[&str] = &[
     "history",
     "map",
     "set",
-    "param",
 ];
 
 /// Operators that the grammar accepts only to report them (see `lower.rs`).
 /// They must never be offered as something the parser expected.
-const FOREIGN: &[&str] = &["'=='", "'!='", "'!'", "'&&'", "'||'", "':='", "'with'"];
+const FOREIGN: &[&str] = &["'=='", "'!='", "'!'", "':='", "'with'"];
 
 /// Words a set of expected tokens: "`;`", "`,` or `:`", "one of `)`, `;`, or
 /// an operator".

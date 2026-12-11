@@ -125,9 +125,9 @@ assertion
 // as in Kind 2.
 //
 // The machine integers come from Kind 2 too. Its shifts bind tighter than
-// `*`, and a conversion such as `int8 e` reaches as far right as it can, like
-// `if`: `int8 1 + x` is `int8 (1 + x)`. Kind 2 rejects `a lsh b lsh c`; the
-// lowering code reports it.
+// `*`, then its bitwise `&&` and `||`, in that order, and a conversion such as
+// `int8 e` reaches as far right as it can, like `if`: `int8 1 + x` is
+// `int8 (1 + x)`. Kind 2 rejects `a lsh b lsh c`; the lowering code reports it.
 //
 // No two alternatives start with the same tokens. The parser then sees an
 // error at the token where it occurs, not at the end of a failed lookahead.
@@ -135,9 +135,13 @@ assertion
 // `when` binds loosest, as in Kind 2, which allows it only as the whole of a
 // case of `merge`; the typechecker reports it anywhere else.
 //
-// `==`, `!=`, `!`, `&&` and `||` are not Lustre. The grammar accepts them so
-// that the parser can name the Lustre operator and carry on; the lowering
-// code reports them as errors. So is the update `a with .x = e`, which Kind 2
+// `==` and `!=` are not Lustre. The grammar accepts them so that the parser
+// can name the Lustre operator and carry on; the lowering code reports them as
+// errors. `!`, `&&` and `||` are Kind 2's bitwise operators on machine
+// integers; on `bool`, the typechecker names `not`, `and` and `or`.
+//
+// `when c then a else b` and `a ==> b` are Kind 2's lazy `if` and `=>`: their
+// branches, and operands, have no state. So is the update `a with .x = e`, which Kind 2
 // reserves but does not support, and a record value without the name of its
 // type, `{ x = 1 }`. A mode reference, `::m`, is only for contracts; the
 // lowering code reports one anywhere else.
@@ -146,7 +150,7 @@ expr
     | expr '.' field=IDENT                                             # field
     | callee=IDENT '(' (expr (',' expr)*)? ')'                         # call
     | '(' clockedCall ')' callArgs                                     # clocked
-    | 'condact' '(' expr ',' callee=IDENT callArgs (',' expr)* ')'     # condact
+    | 'condact' '(' expr ',' activated callArgs (',' expr)* ')'        # condact
     | 'merge' ( '(' on=IDENT ';' expr ';' expr ')'
               | on=IDENT mergeCase+ )                                  # merge
     | kind=IDENT? '{' (fieldValue (';' fieldValue)* ';'?)? '}'         # record
@@ -159,29 +163,37 @@ expr
     | expr '^' count=expr                                              # repeat
     | <assoc=right> expr op='fby' expr                                 # binary
     | expr op=('lsh' | 'rsh') expr                                     # binary
+    | expr op='&&' expr                                                # binary
+    | expr op='||' expr                                                # binary
     | expr op=('*' | '/' | 'div' | 'mod') expr                         # binary
     | op='-' expr                                                      # unary
     | expr op=('+' | '-') expr                                         # binary
     | expr op=('=' | '<>' | '<' | '<=' | '>' | '>=' | '==' | '!=') expr  # binary
-    | expr op=('and' | '&&' | AND_THEN) expr                           # binary
-    | expr op=('or' | 'xor' | '||' | OR_ELSE) expr                     # binary
-    | <assoc=right> expr op='=>' expr                                  # binary
+    | expr op=('and' | AND_THEN) expr                                  # binary
+    | expr op=('or' | 'xor' | OR_ELSE) expr                            # binary
+    | <assoc=right> expr op=('=>' | '==>') expr                        # binary
     | <assoc=right> expr op='->' expr                                  # binary
-    | 'if' expr 'then' expr 'else' expr                                # ite
+    | kind=('if' | 'when') expr 'then' expr 'else' expr                # ite
     | op=MACHINE_TYPE expr                                             # unary
     | expr keyword='with' ('.' IDENT | '[' expr ']')+ '=' expr         # update
     | expr 'when' clock                                                # when
     ;
 
-// `(true -> e)`, `(A -> e)`: a case of `merge c (...) (...)`.
+// `(true -> e)`, `(A -> e)`: a case of `merge c (...) (...)`. A case
+// without its label is parsed too, so that the lowering code can say what is
+// missing.
 mergeCase
     : '(' label=(BOOL | IDENT) '->' expr ')'
+    | '(' unlabelled=expr ')'
     ;
 
 // `activate N every c`, with what the outputs are before the first tick, or
-// `restart N every r`. An activated node may be restarted too.
+// `restart N every r`. An activated node may be restarted too, written either
+// way: `activate (restart N every r) every c` or `activate N every c restart
+// every r`. The defaults are a list, `initial default 0, 1`, or a tuple.
 clockedCall
-    : 'activate' activated 'every' every=expr ('initial' 'default' defaults=expr)?
+    : 'activate' activated 'every' every=expr
+      (initial='initial' 'default' expr (',' expr)*)? ('restart' 'every' restart=expr)?
     | 'restart' callee=IDENT 'every' every=expr
     ;
 

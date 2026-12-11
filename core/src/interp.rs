@@ -1161,6 +1161,7 @@ impl<'a> Machine<'a> {
                 condition,
                 then_branch,
                 else_branch,
+                ..
             } => match self.eval(index, condition)? {
                 Value::Bool(true) => self.component(index, then_branch, component)?,
                 Value::Bool(false) => self.component(index, else_branch, component)?,
@@ -1310,6 +1311,9 @@ fn machine_binary(op: BinaryOp, machine: MachineType, a: BigInt, b: BigInt) -> O
         // `>>` on a negative number rounds towards minus infinity, which
         // keeps the sign as an arithmetic shift does.
         Rsh => word(a >> b.to_u32()?),
+        // `BigInt` takes negative numbers as two's complement, as the bits are.
+        BitAnd => word(a & b),
+        BitOr => word(a | b),
         _ => return None,
     })
 }
@@ -1357,7 +1361,7 @@ fn binary(op: BinaryOp, left: Value, right: Value) -> Result<Value, String> {
         (And | AndThen, Bool(a), Bool(b)) => Bool(a && b),
         (Or | OrElse, Bool(a), Bool(b)) => Bool(a || b),
         (Xor, Bool(a), Bool(b)) => Bool(a != b),
-        (Implies, Bool(a), Bool(b)) => Bool(!a || b),
+        (Implies | LazyImplies, Bool(a), Bool(b)) => Bool(!a || b),
 
         // An operand without a value: the result has none either.
         _ => Value::Nil,

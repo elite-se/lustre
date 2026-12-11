@@ -400,6 +400,8 @@ fn lustre_operator(op: &str) -> Option<&'static str> {
         "bvshl" => "lsh",
         "bvashr" | "bvlshr" => "rsh",
         "bvnot" => "!",
+        "bvand" => "&&",
+        "bvor" => "||",
         "bv2nat" => "int",
         _ => return None,
     })

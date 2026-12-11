@@ -1,0 +1,8 @@
+error[E0002]: a `param` has no value
+ --> E0002-param-value.lus:1:20
+  |
+1 | param limit: int = 10;
+  |                    ^^ a value
+  |
+  = note: the value of a `param` comes from outside the program
+  = help: declare a constant with a value with `const`

@@ -1,0 +1,5 @@
+node n(c: bool; x: int) returns (y: int);
+let
+  y = merge c (true -> x when c) (false -> 0 when false(c));
+  check c => y = x;
+tel
