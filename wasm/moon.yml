@@ -57,3 +57,18 @@ tasks:
     deps:
       - 'build-wasm'
       - 'types'
+
+  # Lints and checks the formatting of the TypeScript; `lint` and `format`
+  # are the Rust tasks. Both tools skip what .gitignore lists: the generated
+  # declarations and pkg/.
+  lint-js:
+    command: 'oxlint --deny-warnings'
+    inputs:
+      - '@group(typescript)'
+      - '.oxlintrc.json'
+
+  format-js:
+    command: 'oxfmt --check'
+    inputs:
+      - '@group(typescript)'
+      - '.oxfmtrc.json'

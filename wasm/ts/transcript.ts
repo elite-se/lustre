@@ -56,7 +56,10 @@ export function recordSessions(open: OpenSession, solver: string): Recording {
           if (reply.trim() !== "success") {
             const time = took >= 1 ? ` (${Math.round(took)} ms)` : "";
             const answer = reply.trim().split("\n");
-            section.lines.push(`; ${answer[0]}${time}`, ...answer.slice(1).map((line) => `; ${line}`));
+            section.lines.push(
+              `; ${answer[0]}${time}`,
+              ...answer.slice(1).map((line) => `; ${line}`),
+            );
           }
           return reply;
         },

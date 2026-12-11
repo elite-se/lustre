@@ -108,7 +108,13 @@ function instance({ Z3, em }: Z3LowLevel): () => SolverSession {
 function heapEvaluate(
   em: Partial<Emscripten> | undefined,
 ): ((context: unknown, command: string) => Promise<string>) | undefined {
-  if (!em?.HEAPU8 || !em._malloc || !em._free || !em._async_Z3_eval_smtlib2_string || !em.async_call) {
+  if (
+    !em?.HEAPU8 ||
+    !em._malloc ||
+    !em._free ||
+    !em._async_Z3_eval_smtlib2_string ||
+    !em.async_call
+  ) {
     return undefined;
   }
   const module = em as Emscripten;
@@ -120,7 +126,11 @@ function heapEvaluate(
     module.HEAPU8.set(bytes, pointer);
     module.HEAPU8[pointer + bytes.length] = 0;
     try {
-      return await module.async_call<string>(module._async_Z3_eval_smtlib2_string, context, pointer);
+      return await module.async_call<string>(
+        module._async_Z3_eval_smtlib2_string,
+        context,
+        pointer,
+      );
     } finally {
       module._free(pointer);
     }

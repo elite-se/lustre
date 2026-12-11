@@ -42,8 +42,11 @@ moon ci                               # what CI runs: only what a change affects
 moon run web:dev                      # dev server for the web app
 ```
 
-Rust code is linted with clippy and formatted with rustfmt. TypeScript is linted
-with oxlint, formatted with oxfmt, and typechecked with `tsc` (`web:typecheck`).
+Rust code is linted with clippy, with every feature on, and formatted with rustfmt.
+TypeScript is linted with oxlint, formatted with oxfmt, and typechecked with `tsc`
+(`web:typecheck`). The wasm package has both languages: `wasm:lint` and
+`wasm:format` check its Rust, `wasm:lint-js` and `wasm:format-js` its TypeScript;
+`moon ci` runs them all.
 
 Try the CLI:
 

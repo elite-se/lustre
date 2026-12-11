@@ -17,6 +17,14 @@ fileGroups:
     - 'vite.config.ts'
     # The TypeScript of the wasm package is bundled from source.
     - '/wasm/ts/**/*'
+  # The files of this project alone: what its linter and formatter check. The
+  # wasm package checks its own.
+  own:
+    - 'src/**/*'
+    - 'index.html'
+    - 'package.json'
+    - 'tsconfig.json'
+    - 'vite.config.ts'
 
 tasks:
   build:
@@ -48,15 +56,14 @@ tasks:
   lint:
     command: 'oxlint --deny-warnings'
     inputs:
-      - '@group(sources)'
+      - '@group(own)'
       - '.oxlintrc.json'
 
   format:
     command: 'oxfmt --check'
     inputs:
-      - '@group(sources)'
+      - '@group(own)'
       - '.oxfmtrc.json'
-      - '.oxlintrc.json'
 
   dev:
     command: 'vite'

@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "vitest"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "rules": {
+    "no-underscore-dangle": [
+      "error",
+      { "allow": ["_malloc", "_free", "_async_Z3_eval_smtlib2_string"] }
+    ]
+  }
+}
