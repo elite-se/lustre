@@ -66,6 +66,59 @@ impl Program {
             }
         }
     }
+
+    /// Calls `visit` on every outermost expression of the program: the values
+    /// of constants, the expressions of contracts and bodies, and what
+    /// refinement types require. Not the expressions in types.
+    pub fn for_each_root_mut(&mut self, visit: &mut impl FnMut(&mut Expr)) {
+        fn contract(contract: &mut Contract, visit: &mut impl FnMut(&mut Expr)) {
+            for item in &mut contract.items {
+                match item {
+                    ContractItem::Ghost(ghost) => visit(&mut ghost.value),
+                    ContractItem::Assume(condition) | ContractItem::Guarantee(condition) => {
+                        visit(&mut condition.expr);
+                    }
+                    ContractItem::Mode(mode) => {
+                        for condition in mode.requires.iter_mut().chain(&mut mode.ensures) {
+                            visit(&mut condition.expr);
+                        }
+                    }
+                    ContractItem::Import(import) => {
+                        import.arguments.iter_mut().for_each(&mut *visit)
+                    }
+                    ContractItem::AssumptionVars(_) => {}
+                }
+            }
+        }
+        for constraint in &mut self.constraints {
+            visit(&mut constraint.expr);
+        }
+        for declaration in &mut self.declarations {
+            match declaration {
+                Declaration::Const(constant) => constant.value.iter_mut().for_each(&mut *visit),
+                Declaration::Contract(declared) => contract(&mut declared.contract, visit),
+                Declaration::Node(node) => {
+                    for constant in &mut node.constants {
+                        constant.value.iter_mut().for_each(&mut *visit);
+                    }
+                    if let Some(declared) = &mut node.contract {
+                        contract(declared, visit);
+                    }
+                    for constraint in &mut node.constraints {
+                        visit(&mut constraint.expr);
+                    }
+                    for item in &mut node.body {
+                        match item {
+                            Item::Equation(equation) => visit(&mut equation.rhs),
+                            Item::Assert(assert) => visit(&mut assert.expr),
+                            Item::Property(property) => visit(&mut property.expr),
+                        }
+                    }
+                }
+                Declaration::Include(_) | Declaration::Type(_) => {}
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -422,6 +475,8 @@ pub enum TypeKind {
     Enum(Vec<Ident>),
     /// `struct { x: int; y: bool }`: only the definition of a named type.
     Record(Vec<(Ident, Type)>),
+    /// `[int, bool]`: a tuple, whose elements are read as `t[0]`, `t[1]`.
+    Tuple(Vec<Type>),
     /// `subrange [low, high] of int`: an `int` between two constant
     /// expressions; `None` for a side left open with `*`.
     Subrange(Option<Box<Expr>>, Option<Box<Expr>>),
@@ -491,6 +546,42 @@ pub struct Bound {
     pub span: Span,
 }
 
+/// `i := x` in `a[i := x]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assignment {
+    pub target: Target,
+    pub value: Expr,
+}
+
+/// What an assignment of an update changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// An element of an array or a tuple, or, as parsed, any of them.
+    Index(Expr),
+    /// A field of a record. The parser cannot tell `r[f := x]` from
+    /// `a[i := x]`; the typechecker, which knows the type of `r`, can.
+    Field(Ident),
+}
+
+impl Assignment {
+    /// The expressions in it, in source order: not the name of a field.
+    pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        let index = match &self.target {
+            Target::Index(index) => Some(index),
+            Target::Field(_) => None,
+        };
+        index.into_iter().chain(std::iter::once(&self.value))
+    }
+
+    pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        let index = match &mut self.target {
+            Target::Index(index) => Some(index),
+            Target::Field(_) => None,
+        };
+        index.into_iter().chain(std::iter::once(&mut self.value))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Expr {
     pub kind: ExprKind,
@@ -516,7 +607,12 @@ impl Expr {
                 .collect(),
             ExprKind::When { expr, .. } => vec![expr],
             ExprKind::Merge { cases, .. } => cases.iter().map(|case| &case.expr).collect(),
-            ExprKind::Tuple(elements) | ExprKind::Array(elements) => elements.iter().collect(),
+            ExprKind::Tuple(elements)
+            | ExprKind::TupleValue(elements)
+            | ExprKind::Array(elements) => elements.iter().collect(),
+            ExprKind::Update { value, assignments } => std::iter::once(&**value)
+                .chain(assignments.iter().flat_map(Assignment::exprs))
+                .collect(),
             ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
                 vec![a, b]
             }
@@ -562,7 +658,12 @@ impl Expr {
             }
             ExprKind::When { expr, .. } => vec![expr],
             ExprKind::Merge { cases, .. } => cases.iter_mut().map(|case| &mut case.expr).collect(),
-            ExprKind::Tuple(elements) | ExprKind::Array(elements) => elements.iter_mut().collect(),
+            ExprKind::Tuple(elements)
+            | ExprKind::TupleValue(elements)
+            | ExprKind::Array(elements) => elements.iter_mut().collect(),
+            ExprKind::Update { value, assignments } => std::iter::once(&mut **value)
+                .chain(assignments.iter_mut().flat_map(Assignment::exprs_mut))
+                .collect(),
             ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
                 vec![a, b]
             }
@@ -692,8 +793,16 @@ impl Expr {
             }
             ExprKind::When { expr, .. } => expr.walk(visit),
             ExprKind::Merge { cases, .. } => cases.iter().for_each(|case| case.expr.walk(visit)),
-            ExprKind::Tuple(elements) | ExprKind::Array(elements) => {
+            ExprKind::Tuple(elements)
+            | ExprKind::TupleValue(elements)
+            | ExprKind::Array(elements) => {
                 elements.iter().for_each(|element| element.walk(visit));
+            }
+            ExprKind::Update { value, assignments } => {
+                value.walk(visit);
+                for part in assignments.iter().flat_map(Assignment::exprs) {
+                    part.walk(visit);
+                }
             }
             ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
                 a.walk(visit);
@@ -765,6 +874,15 @@ pub enum ExprKind {
     },
     /// `(a, b)`: at least two elements.
     Tuple(Vec<Expr>),
+    /// `'(a, b)`: a value of a tuple type, `[int, bool]`; unlike `(a, b)`,
+    /// one value.
+    TupleValue(Vec<Expr>),
+    /// `a[i := x; j := y]`, `r[f := x]`, `t[0 := x]`: a copy of `value` with
+    /// these elements, fields or tuple elements changed, in order.
+    Update {
+        value: Box<Expr>,
+        assignments: Vec<Assignment>,
+    },
     /// `a[i]`.
     Index {
         array: Box<Expr>,

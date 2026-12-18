@@ -91,6 +91,23 @@ fn sexp(expr: &Expr) -> String {
             let elements: Vec<String> = elements.iter().map(sexp).collect();
             format!("(Tuple {})", elements.join(" "))
         }
+        ExprKind::TupleValue(elements) => {
+            let elements: Vec<String> = elements.iter().map(sexp).collect();
+            format!("(TupleValue {})", elements.join(" "))
+        }
+        ExprKind::Update { value, assignments } => {
+            let assignments: Vec<String> = assignments
+                .iter()
+                .map(|assignment| {
+                    let target = match &assignment.target {
+                        lustre_parser::ast::Target::Index(at) => sexp(at),
+                        lustre_parser::ast::Target::Field(field) => format!(".{}", field.name),
+                    };
+                    format!("{target} := {}", sexp(&assignment.value))
+                })
+                .collect();
+            format!("(Update {} {})", sexp(value), assignments.join("; "))
+        }
         ExprKind::Array(elements) => {
             let elements: Vec<String> = elements.iter().map(sexp).collect();
             format!("[{}]", elements.join(" "))
@@ -1388,4 +1405,21 @@ let y = x; tel
         .flat_map(|vars| vars.names.iter().map(|name| name.name.as_str()))
         .collect();
     assert_eq!(names, ["x", "y"]);
+}
+
+#[test]
+fn tuples_and_updates_parse_as_in_kind2() {
+    assert_eq!(tree_of("'(a, b + 1)"), "(TupleValue a (Add b 1))");
+    assert_eq!(tree_of("t[0]"), "(Index t 0)");
+    assert_eq!(tree_of("a[1 := x]"), "(Update a 1 := x)");
+    // As parsed, the target of a record's update is an index too: only the
+    // typechecker knows that `f` is a field.
+    assert_eq!(tree_of("r[f := x; g := y]"), "(Update r f := x; g := y)");
+    assert_eq!(tree_of("a[i := x][0]"), "(Index (Update a i := x) 0)");
+    let parsed = parse_ok("node n(t: [int, bool^2]) returns (y: int); let y = t[0]; tel");
+    let input = &nodes(&parsed.program)[0].inputs[0];
+    let TypeKind::Tuple(elements) = &input.ty.kind else {
+        panic!("expected a tuple type");
+    };
+    assert_eq!(elements.len(), 2);
 }

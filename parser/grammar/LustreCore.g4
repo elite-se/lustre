@@ -74,6 +74,8 @@ typeName
     | 'subrange' '[' low=rangeBound ',' high=rangeBound ']' 'of' 'int'
     | 'subtype' '{' variable=IDENT ':' typeName '|' predicate=expr '}'
     | typeName '^' arraySize
+    // `[int, bool]`: a tuple, whose elements `t[0]`, `t[1]` have these types.
+    | '[' typeName (',' typeName)* ']'
     ;
 
 rangeBound
@@ -149,7 +151,10 @@ assertion
 // type, `{ x = 1 }`. A mode reference, `::m`, is only for contracts; the
 // lowering code reports one anywhere else.
 expr
-    : expr '[' index=expr ']'                                          # index
+    // `a[i]`, or `a[i := x; j := y]`, `r[f := x]`, `t[0 := x]`: a copy of
+    // an array, a record or a tuple with these elements or fields changed.
+    // One alternative, so that a mistake inside reads as one error.
+    : expr '[' index=expr (':=' value=expr (';' assignment)*)? ']'     # index
     | expr '.' field=IDENT                                             # field
     | callee=IDENT '(' (expr (',' expr)*)? ')'                         # call
     | '(' clockedCall ')' callArgs                                     # clocked
@@ -161,6 +166,8 @@ expr
     // alternative, a mistake inside reads as one.
     | '(' expr ((',' expr)* | ':' typeName) ')'                        # paren
     | '[' expr (',' expr)* ']'                                         # array
+    // `'(a, b)`: a value of the tuple type `[int, bool]`.
+    | '\'' '(' expr (',' expr)* ')'                                   # tuple
     | '::' IDENT ('::' IDENT)*                                         # modeRef
     | kind=('any' | 'choose')
       ( '{' variable=IDENT ':' typeName '|' predicate=expr '}'
@@ -185,6 +192,11 @@ expr
     | op=MACHINE_TYPE expr                                             # unary
     | expr keyword='with' ('.' IDENT | '[' expr ']')+ '=' expr         # update
     | expr 'when' clock                                                # when
+    ;
+
+// `j := y` in `a[i := x; j := y]`: an index or a field, and its new value.
+assignment
+    : at=expr ':=' value=expr
     ;
 
 // `(true -> e)`, `(A -> e)`: a case of `merge c (...) (...)`. A case

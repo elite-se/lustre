@@ -1051,12 +1051,38 @@ impl Lowerer<'_> {
                     None => ExprKind::Error,
                 }
             }
-            ExprContextAll::IndexContext(index) => ExprKind::Index {
-                array: Box::new(self.operand(index.expr(0), span)),
-                index: Box::new(self.operand(index.expr(1), span)),
-            },
+            ExprContextAll::IndexContext(index) => {
+                let array = Box::new(self.operand(index.expr(0), span));
+                let at = self.operand(index.index.clone(), span);
+                match index.value.clone() {
+                    None => ExprKind::Index {
+                        array,
+                        index: Box::new(at),
+                    },
+                    Some(value) => {
+                        let mut assignments = vec![ast::Assignment {
+                            target: ast::Target::Index(at),
+                            value: self.expr(&value),
+                        }];
+                        for assignment in index.assignment_all() {
+                            let at = ctx_span(&*assignment);
+                            assignments.push(ast::Assignment {
+                                target: ast::Target::Index(self.operand(assignment.at.clone(), at)),
+                                value: self.operand(assignment.value.clone(), at),
+                            });
+                        }
+                        ExprKind::Update {
+                            value: array,
+                            assignments,
+                        }
+                    }
+                }
+            }
             ExprContextAll::ArrayContext(array) => {
                 ExprKind::Array(array.expr_all().iter().map(|e| self.expr(e)).collect())
+            }
+            ExprContextAll::TupleContext(tuple) => {
+                ExprKind::TupleValue(tuple.expr_all().iter().map(|e| self.expr(e)).collect())
             }
             ExprContextAll::RepeatContext(repeat) => ExprKind::Repeat {
                 value: Box::new(self.operand(repeat.expr(0), span)),
@@ -1070,11 +1096,8 @@ impl Lowerer<'_> {
                         "a value cannot be updated with `with`",
                         keyword,
                     )
-                    .label("Kind 2 reserves `with` but does not support updates")
-                    .help(
-                        "write the whole value: a record as `point { x = e; y = r.y }`, \
-                         an array as `[e, a[1], a[2]]`",
-                    ),
+                    .label("Kind 2 reserves `with` but writes an update otherwise")
+                    .help("write `r[x := e]` to change field `x` of `r`, `a[i := e]` for an element of `a`"),
                 );
                 ExprKind::Error
             }
@@ -1502,8 +1525,20 @@ fn var_decls(
 }
 
 fn type_name(ctx: &TypeNameContextAll<'_>) -> Option<ast::Type> {
+    // `[int, bool]`: a tuple.
+    if real_token(&*ctx.start()).is_some_and(|start| start.get_text() == "[") {
+        let elements = ctx
+            .typeName_all()
+            .iter()
+            .map(|element| type_name(element))
+            .collect::<Option<Vec<_>>>()?;
+        return Some(ast::Type {
+            kind: ast::TypeKind::Tuple(elements),
+            span: ctx_span(ctx),
+        });
+    }
     // `T^n`: the element type, and the size.
-    if let (Some(element), Some(size)) = (ctx.typeName(), ctx.arraySize()) {
+    if let (Some(element), Some(size)) = (ctx.typeName(0), ctx.arraySize()) {
         let element = type_name(&element)?;
         let size = match (size.INT(), size.IDENT(), size.expr()) {
             (Some(int), _, _) => ast::Expr {
@@ -1534,7 +1569,7 @@ fn type_name(ctx: &TypeNameContextAll<'_>) -> Option<ast::Type> {
     }
     // `subtype { v: T | p }`.
     if let (Some(variable), Some(predicate)) = (ctx.variable.as_deref(), ctx.predicate.as_ref()) {
-        let base = ctx.typeName()?;
+        let base = ctx.typeName(0)?;
         let base = type_name(&base)?;
         // The parser has reported any syntax error inside.
         let mut ignored = Vec::new();
@@ -1614,6 +1649,7 @@ fn expr_span(ctx: &ExprContextAll<'_>) -> Span {
         ExprContextAll::ModeRefContext(c) => ctx_span(c),
         ExprContextAll::AnyContext(c) => ctx_span(c),
         ExprContextAll::ArrayContext(c) => ctx_span(c),
+        ExprContextAll::TupleContext(c) => ctx_span(c),
         ExprContextAll::RepeatContext(c) => ctx_span(c),
         ExprContextAll::UpdateContext(c) => ctx_span(c),
         ExprContextAll::LiteralContext(c) => ctx_span(c),

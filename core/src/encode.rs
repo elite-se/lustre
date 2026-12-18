@@ -2473,6 +2473,51 @@ impl<'a> Unrolling<'a> {
                     vec![value],
                 ))
             }
+            ExprKind::TupleValue(elements) => {
+                let Some(Type::Record(declared)) =
+                    system.analysis.symbols.expressions.get(&expr.span)
+                else {
+                    return Err("a tuple of no known type".to_owned());
+                };
+                let mut values = Vec::new();
+                for element in elements {
+                    values.push(self.term(index, element, k)?.remove(0));
+                }
+                one(Term::Call(record_symbol(&declared.name), values))
+            }
+            ExprKind::Update { value, assignments } => {
+                let mut updated = self.term(index, value, k)?.remove(0);
+                for assignment in assignments {
+                    let new = self.term(index, &assignment.value, k)?.remove(0);
+                    updated = match &assignment.target {
+                        ast::Target::Index(at) => {
+                            let at = self.term(index, at, k)?.remove(0);
+                            Term::App("store", vec![updated, at, new])
+                        }
+                        // A record or a tuple: built again, with the field.
+                        ast::Target::Field(field) => {
+                            let Some(Type::Record(declared)) =
+                                system.analysis.symbols.expressions.get(&value.span)
+                            else {
+                                return Err("an update of no known record".to_owned());
+                            };
+                            let fields = declared
+                                .fields
+                                .iter()
+                                .map(|(name, _)| match *name == field.name {
+                                    true => new.clone(),
+                                    false => Term::Call(
+                                        field_symbol(&declared.name, name),
+                                        vec![updated.clone()],
+                                    ),
+                                })
+                                .collect();
+                            Term::Call(record_symbol(&declared.name), fields)
+                        }
+                    };
+                }
+                one(updated)
+            }
             ExprKind::Record { fields, .. } => {
                 let Some(Type::Record(declared)) =
                     system.analysis.symbols.expressions.get(&expr.span)
@@ -2784,7 +2829,10 @@ impl<'a> Unrolling<'a> {
             ExprKind::Repeat { value, .. } => {
                 vec![Sort::Array(Box::new(self.sorts(index, value)?.remove(0)))]
             }
-            ExprKind::Field { .. } | ExprKind::Record { .. } => {
+            ExprKind::Field { .. }
+            | ExprKind::Record { .. }
+            | ExprKind::TupleValue(_)
+            | ExprKind::Update { .. } => {
                 let ty = system
                     .analysis
                     .symbols

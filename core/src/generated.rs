@@ -279,6 +279,11 @@ impl Generator<'_> {
                     self.read_type(field, inputs);
                 }
             }
+            ast::TypeKind::Tuple(elements) => {
+                for element in elements {
+                    self.read_type(element, inputs);
+                }
+            }
             _ => {}
         }
     }
@@ -306,6 +311,12 @@ impl Generator<'_> {
             ast::TypeKind::Array(element, size) => {
                 ast::TypeKind::Array(Box::new(self.plain(element, depth + 1)), size.clone())
             }
+            ast::TypeKind::Tuple(elements) => ast::TypeKind::Tuple(
+                elements
+                    .iter()
+                    .map(|element| self.plain(element, depth + 1))
+                    .collect(),
+            ),
             _ => return ty.clone(),
         };
         ast::Type {

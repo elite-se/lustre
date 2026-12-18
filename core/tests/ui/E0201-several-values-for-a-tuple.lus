@@ -1,0 +1,9 @@
+-- As in Kind 2, a tuple is one value, and the outputs of a call several.
+node f(x: int) returns (a: int; b: bool);
+let a = x; b = true; tel
+node n(x: int) returns (y: int);
+var t: [int, bool];
+let
+  t = f(x);
+  y = t[0];
+tel

@@ -114,6 +114,29 @@ impl Value {
                 }
                 Ok(Value::Array(values))
             }
+            // `(1, true)`, or as in the program, `'(1, true)`.
+            Type::Record(tuple) if tuple.tuple => {
+                let inner = text
+                    .strip_prefix('\'')
+                    .unwrap_or(text)
+                    .strip_prefix('(')
+                    .and_then(|rest| rest.strip_suffix(')'))
+                    .ok_or_else(|| format!("{}; a tuple is written `(1, true)`", invalid()))?;
+                let parts = split_top_level(inner);
+                if parts.len() != tuple.fields.len() {
+                    return Err(format!(
+                        "{}: it has {} elements, and `{ty}` has {}",
+                        invalid(),
+                        parts.len(),
+                        tuple.fields.len()
+                    ));
+                }
+                let mut fields = Vec::new();
+                for (part, (field, ty)) in parts.iter().zip(&tuple.fields) {
+                    fields.push((field.clone(), Value::parse(part, ty)?));
+                }
+                Ok(Value::Record(fields))
+            }
             Type::Record(record) => {
                 let inner = text
                     .strip_prefix('{')
@@ -186,8 +209,8 @@ pub(crate) fn split_top_level_by(text: &str, separator: char) -> Vec<String> {
     let mut depth = 0usize;
     for c in text.chars() {
         match c {
-            '[' | '{' => depth += 1,
-            ']' | '}' => depth = depth.saturating_sub(1),
+            '[' | '{' | '(' => depth += 1,
+            ']' | '}' | ')' => depth = depth.saturating_sub(1),
             c if c == separator && depth == 0 => {
                 parts.push(String::new());
                 continue;
@@ -275,6 +298,22 @@ impl fmt::Display for Value {
             Value::Real(value) => f.write_str(&format_real(value)),
             Value::Enum(name) => f.write_str(name),
             Value::Machine(_, value) => write!(f, "{value}"),
+            // A tuple: its fields are `0`, `1`, ..., which no record has.
+            Value::Record(fields)
+                if fields
+                    .iter()
+                    .enumerate()
+                    .all(|(at, (name, _))| *name == at.to_string()) =>
+            {
+                f.write_str("(")?;
+                for (index, (_, value)) in fields.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{value}")?;
+                }
+                f.write_str(")")
+            }
             Value::Record(fields) => {
                 f.write_str("{")?;
                 for (index, (name, value)) in fields.iter().enumerate() {

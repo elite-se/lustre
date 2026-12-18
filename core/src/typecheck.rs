@@ -51,6 +51,10 @@ pub struct Symbols {
     pub variants: BTreeMap<String, Enum>,
     /// The type of every expression in a node, by its place.
     pub expressions: HashMap<Span, Type>,
+    /// The indices that name a field, by place, with the field: `f` in
+    /// `r[f := x]`, `0` in `t[0]` and `t[0 := x]` for a tuple `t`. See
+    /// [`resolve_fields`].
+    pub fields: HashMap<Span, String>,
 }
 
 pub(crate) fn check(
@@ -70,6 +74,7 @@ pub(crate) fn check(
         modes: None,
         constant_values: BTreeMap::new(),
         expressions: HashMap::new(),
+        fields: HashMap::new(),
         resolving: Vec::new(),
         cyclic: BTreeSet::new(),
         types: BTreeMap::new(),
@@ -108,7 +113,49 @@ pub(crate) fn check(
             .map(|(name, variant)| (name, variant.ty))
             .collect(),
         expressions: checker.expressions,
+        fields: checker.fields,
     }
+}
+
+/// Makes the indices that name a field fields: `t[0]` for a tuple `t` reads
+/// its field `0`, and `f` in `r[f := x]` reads no variable. Only the
+/// typechecker can tell; what comes after sees fields alone.
+pub(crate) fn resolve_fields(program: &mut ast::Program, fields: &HashMap<Span, String>) {
+    fn resolve(expr: &mut ast::Expr, fields: &HashMap<Span, String>) {
+        for child in expr.children_mut() {
+            resolve(child, fields);
+        }
+        match &mut expr.kind {
+            ExprKind::Index { array, index } if fields.contains_key(&index.span) => {
+                let field = ast::Ident {
+                    name: fields[&index.span].clone(),
+                    span: index.span,
+                };
+                let record = std::mem::replace(
+                    array,
+                    Box::new(ast::Expr {
+                        kind: ExprKind::Error,
+                        span: index.span,
+                    }),
+                );
+                expr.kind = ExprKind::Field { record, field };
+            }
+            ExprKind::Update { assignments, .. } => {
+                for assignment in assignments {
+                    if let ast::Target::Index(at) = &assignment.target
+                        && let Some(field) = fields.get(&at.span)
+                    {
+                        assignment.target = ast::Target::Field(ast::Ident {
+                            name: field.clone(),
+                            span: at.span,
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    program.for_each_root_mut(&mut |expr| resolve(expr, fields));
 }
 
 struct TypeDef {
@@ -209,6 +256,8 @@ struct Checker<'a> {
     constant_values: BTreeMap<String, ast::Expr>,
     /// The type of every expression checked so far, by its place.
     expressions: HashMap<Span, Type>,
+    /// The indices that name a field, by place, with the field.
+    fields: HashMap<Span, String>,
     /// The record types being resolved, to stop at one that contains itself.
     resolving: Vec<String>,
     /// The record types on a cycle that is reported already.
@@ -465,6 +514,14 @@ impl Checker<'_> {
                     let base = base.clone();
                     return self.resolve(&base);
                 }
+                ast::TypeKind::Tuple(elements) => {
+                    let elements = elements.clone();
+                    let elements = elements
+                        .iter()
+                        .map(|element| self.resolve(element))
+                        .collect();
+                    return Type::Record(Record::tuple(elements));
+                }
                 // Only the definition of a named type, handled below.
                 ast::TypeKind::Enum(_) | ast::TypeKind::Record(_) => return Type::Error,
                 ast::TypeKind::Named(name)
@@ -585,6 +642,7 @@ impl Checker<'_> {
         Type::Record(Record {
             name: name.to_owned(),
             fields,
+            tuple: false,
         })
     }
 
@@ -651,6 +709,11 @@ impl Checker<'_> {
             ast::TypeKind::Record(fields) => {
                 for (_, field) in fields {
                     self.check_type(field, node);
+                }
+            }
+            ast::TypeKind::Tuple(elements) => {
+                for element in elements {
+                    self.check_type(element, node);
                 }
             }
             ast::TypeKind::Refinement { base, .. } => self.check_type(base, node),
@@ -1727,6 +1790,21 @@ impl Checker<'_> {
                     .map(|element| self.infer(element, scope, context))
                     .collect(),
             ),
+            ExprKind::TupleValue(elements) => {
+                let mut types = Vec::new();
+                for element in elements {
+                    let ty = self.infer(element, scope, context);
+                    types.push(self.one_value(ty, element));
+                }
+                Type::Record(Record::tuple(types))
+            }
+            ExprKind::Update { value, assignments } => {
+                let ty = self.infer(value, scope, context);
+                for assignment in assignments {
+                    self.assignment(&ty, value, assignment, scope, context);
+                }
+                ty
+            }
             ExprKind::Unary {
                 op,
                 op_span,
@@ -1797,6 +1875,9 @@ impl Checker<'_> {
                         self.check_bounds(&size, index);
                         *element
                     }
+                    Type::Record(tuple) if tuple.tuple => {
+                        self.tuple_element(&tuple, index).unwrap_or(Type::Error)
+                    }
                     Type::Error => Type::Error,
                     other => {
                         self.out.push(
@@ -1827,35 +1908,11 @@ impl Checker<'_> {
                 Type::Array(Box::new(first), Size::Known(size))
             }
             ExprKind::Field { record, field } => match self.infer(record, scope, context) {
-                Type::Record(declared) => match declared.field(&field.name) {
+                // A tuple has no fields by name: `t[0]`.
+                Type::Record(declared) if !declared.tuple => match declared.field(&field.name) {
                     Some(ty) => ty.clone(),
                     None => {
-                        let known: Vec<&str> = declared
-                            .fields
-                            .iter()
-                            .map(|(name, _)| name.as_str())
-                            .collect();
-                        let mut diagnostic = Diagnostic::error(
-                            codes::UNKNOWN_NAME,
-                            format!("`{}` has no field `{}`", declared.name, field.name),
-                            field.span,
-                        )
-                        .label("not a field");
-                        if let Some(similar) = closest(&field.name, &known) {
-                            diagnostic = diagnostic.suggest(
-                                "a field with a similar name exists",
-                                field.span,
-                                similar,
-                            );
-                        }
-                        self.out.push(diagnostic.note(format!(
-                            "its fields are {}",
-                            known
-                                .iter()
-                                .map(|name| format!("`{name}`"))
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        )));
+                        self.unknown_field(&declared, field);
                         Type::Error
                     }
                 },
@@ -2524,6 +2581,159 @@ impl Checker<'_> {
             );
     }
 
+    /// A value where one is expected: not the several of a call.
+    fn one_value(&mut self, ty: Type, expr: &ast::Expr) -> Type {
+        let Type::Tuple(values) = &ty else {
+            return ty;
+        };
+        self.out.push(
+            Diagnostic::error(
+                codes::MISMATCHED_TYPES,
+                format!("expected one value, found {}", values.len()),
+                expr.span,
+            )
+            .label("the outputs of this call")
+            .help("call a node with one output, or make the outputs a tuple `'(a, b)`"),
+        );
+        Type::Error
+    }
+
+    /// `t[0]`: the element of a tuple at a constant index, as in Kind 2.
+    fn tuple_element(&mut self, tuple: &Record, index: &ast::Expr) -> Option<Type> {
+        let Some(at) = self.constant_int(index, 0) else {
+            self.out.push(
+                Diagnostic::error(
+                    codes::NOT_CONSTANT,
+                    "the element of a tuple is chosen by a constant",
+                    index.span,
+                )
+                .label("not a constant")
+                .note(format!(
+                    "as in Kind 2, the elements of `{}` may have different types",
+                    Type::Record(tuple.clone())
+                ))
+                .help("write a number, or use an array"),
+            );
+            return None;
+        };
+        let element = usize::try_from(at)
+            .ok()
+            .and_then(|at| tuple.fields.get(at))
+            .map(|(_, ty)| ty.clone());
+        if element.is_some() {
+            self.fields.insert(index.span, at.to_string());
+        } else {
+            self.out.push(
+                Diagnostic::error(
+                    codes::MISMATCHED_TYPES,
+                    format!("`{}` has no element {at}", Type::Record(tuple.clone())),
+                    index.span,
+                )
+                .label(format!("its elements are 0 to {}", tuple.fields.len() - 1)),
+            );
+        }
+        element
+    }
+
+    /// `i := x` in an update of a value of type `ty`.
+    fn assignment(
+        &mut self,
+        ty: &Type,
+        updated: &ast::Expr,
+        assignment: &ast::Assignment,
+        scope: Option<&Scope<'_>>,
+        context: Context,
+    ) {
+        let found = self.infer(&assignment.value, scope, context);
+        let at = match &assignment.target {
+            ast::Target::Index(at) => at,
+            // Only after this check.
+            ast::Target::Field(_) => return,
+        };
+        let expected = match ty {
+            Type::Array(element, size) => {
+                let index = self.infer(at, scope, context);
+                if !Type::Int.accepts(&index) {
+                    self.mismatch(&Type::Int, &index, at, None);
+                }
+                self.check_bounds(size, at);
+                Some((**element).clone())
+            }
+            Type::Record(tuple) if tuple.tuple => self.tuple_element(tuple, at),
+            Type::Record(record) => match &at.kind {
+                ExprKind::Name(field) => match record.field(field) {
+                    Some(ty) => {
+                        self.fields.insert(at.span, field.clone());
+                        Some(ty.clone())
+                    }
+                    None => {
+                        let field = ast::Ident {
+                            name: field.clone(),
+                            span: at.span,
+                        };
+                        self.unknown_field(record, &field);
+                        None
+                    }
+                },
+                _ => {
+                    self.out.push(
+                        Diagnostic::error(
+                            codes::MISMATCHED_TYPES,
+                            format!("`{}` is a record: a field is changed by name", record.name),
+                            at.span,
+                        )
+                        .label("not the name of a field"),
+                    );
+                    None
+                }
+            },
+            Type::Error => None,
+            other => {
+                self.out.push(
+                    Diagnostic::error(
+                        codes::MISMATCHED_TYPES,
+                        format!("`{other}` has no elements or fields to change"),
+                        updated.span,
+                    )
+                    .label(format!("`{other}` is not an array, a record or a tuple")),
+                );
+                None
+            }
+        };
+        if let Some(expected) = expected
+            && !expected.accepts(&found)
+        {
+            self.mismatch(&expected, &found, &assignment.value, None);
+        }
+    }
+
+    /// `r.f` or `r[f := x]` for a field `f` that `record` does not have.
+    fn unknown_field(&mut self, record: &Record, field: &ast::Ident) {
+        let known: Vec<&str> = record
+            .fields
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let mut diagnostic = Diagnostic::error(
+            codes::UNKNOWN_NAME,
+            format!("`{}` has no field `{}`", record.name, field.name),
+            field.span,
+        )
+        .label("not a field");
+        if let Some(similar) = closest(&field.name, &known) {
+            diagnostic =
+                diagnostic.suggest("a field with a similar name exists", field.span, similar);
+        }
+        self.out.push(diagnostic.note(format!(
+            "its fields are {}",
+            known
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
+
     /// Warns about a constant index outside an array of known size: Kind 2
     /// gives the element any value.
     fn check_bounds(&mut self, size: &Size, index: &ast::Expr) {
@@ -2955,6 +3165,18 @@ impl Checker<'_> {
             );
         } else if expected.is_numeric() && found.is_numeric() {
             diagnostic = diagnostic.help(format!("convert the value with `{expected} ...`"));
+        }
+        // `(a, b)` and the outputs of a call are several values; `'(a, b)` is
+        // one, as in Kind 2.
+        let tuple = |ty: &Type| matches!(ty, Type::Record(record) if record.tuple);
+        if tuple(expected) && matches!(found, Type::Tuple(_)) {
+            diagnostic = diagnostic
+                .note("these are several values, and a tuple is one")
+                .help("write a tuple as `'(a, b)`");
+        } else if matches!(expected, Type::Tuple(_)) && tuple(found) {
+            diagnostic = diagnostic
+                .note("this is one value, a tuple, and several are expected")
+                .help("read its elements one by one: `t[0]`, `t[1]`");
         }
         self.out.push(diagnostic);
     }

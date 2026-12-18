@@ -1275,8 +1275,8 @@ accepts and proves nearly all of it. 74 probes, each run through Kind 2:
 | `subtype { n: int \| p }`, `x: int \| p` | Inputs assume it, outputs and locals check it (`SubType` properties). | Done (section 7.25), but for arrays of unknown size. |
 | `any { ... }`, `choose { ... }`, `any@<T>` | Generated nodes with a guarantee (`lustreGenNodes.ml`). | Done (section 7.26), but the interpreter runs none. |
 | `check reachable p` with `from`, `within`, `at`; `check p provided q` | Reachability verdicts (reachable at step k, unreachable); `provided` checks that its guard is reachable too. | Done (section 7.27). |
-| Tuples: `[int, bool]`, `'(x, true)`, `t[0]` | Accepted. | Medium. |
-| Functional updates: `r[a := x]`, `a[1 := x]` | Accepted. | Medium. |
+| Tuples: `[int, bool]`, `'(x, true)`, `t[0]` | Accepted. | Done (section 7.29). |
+| Functional updates: `r[a := x]`, `a[1 := x]` | Accepted. | Done (section 7.29). |
 | Polymorphism: `node id<T>(x: T)`, `id@<int>(x)` or `id(x)`, `type Pair<T> = ...`, `contract c<T>`, `Box@<int> { ... }` | Accepted; `node f = id<int>;` is not supported. | Large: type parameters and inference. |
 | Quantifiers: `forall`, `exists`, over `int`, subranges and `history(x)` | Only in properties and contracts. | Large: the interpreter cannot evaluate them over `int`; the prover needs quantified SMT. |
 | Bit-vectors `sint<N>`, `uint<N>`, `uint@<N> e`, `a ++ b`, `a[3:0]` | Accepted. | Large: machine integers of any width. |
@@ -1433,6 +1433,25 @@ with Kind 2, verdict for verdict.
 - **Z3 5.5.0** (Homebrew's) proves `Sprinting` in `Car.lus` 8-inductive, where the
   pinned 5.4.1 finds an invariant: the recorded verdicts hold for the pinned Z3,
   through `mise`.
+
+### 7.29 M8 results: tuples and functional updates
+
+**Both read as in Kind 2**, where Kind 2 reads them at all: 41 probes, the test
+program `tuples.lus` and the corpus program `updates.lus` (a 30-step trace) agree
+with Kind 2.
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| `[int, bool]`, a tuple type; `'(x, true)`, a value of it; `t[0]`, an element, chosen by a constant in range. A tuple is one value: neither `(x, true)` nor a call with two outputs is one. | Same; the error for several values explains `'(...)`. In core, a tuple is a record whose fields are `0`, `1`, ..., which no identifier names, so it is stored, proved and shown as a record is; two tuple types with the same elements, a subrange read as `int`, are one. A trace writes a tuple `(1, true)`, and reads `'(1, true)` too. |
+| `a[i := x]`, `r[f := x]`, `t[0 := x]`, and several, `a[i := x; j := y]`: a copy with these elements or fields changed. | Same. The parser cannot tell a field from an index; the typechecker resolves `f` to a field, so that it reads no variable. |
+| The refinement type of a tuple's element is checked at the variable (`SubType`). | Same. |
+
+- **Where Kind 2 fails, we give the verdict**: Kind 2 crashes on an update at an
+  index that is not a constant, on several updates of an array in one bracket, on
+  two updates one after the other (`a[1 := x][2 := y]`), and on an update inside
+  an array of records; and it loses an update whose new value is an array
+  (`a[1 := [x, x]]` keeps the old row). To be listed, or matched, in M9.
+- **`with`**, which Kind 2 reserves, now points at the update.
 
 ## 8. Risks
 

@@ -442,3 +442,29 @@ fn opaque_nodes_are_known_by_their_contracts_as_in_kind2() {
         "{stdout}"
     );
 }
+
+#[test]
+fn tuples_and_updates_read_as_in_kind2() {
+    let output = lustre(&["prove", "tuples.lus", "--sequential"]);
+    assert_eq!(text(&output.stderr), "");
+    let stdout = text(&output.stdout);
+    let verdicts: Vec<&str> = stdout
+        .lines()
+        .filter(|line| !line.starts_with(' '))
+        .map(|line| line.split(": false in step").next().unwrap_or(line))
+        .collect();
+    // The refinement type of a tuple's element is checked at the variable,
+    // as in Kind 2. Kind 2 crashes on "anywhere"; the others agree.
+    assert_eq!(
+        verdicts,
+        [
+            "valid      \"moved\" at tuples.lus:13:3 (0-inductive)",
+            "valid      \"set\" at tuples.lus:14:3 (0-inductive)",
+            "valid      \"swapped\" at tuples.lus:15:3 (0-inductive)",
+            "valid      \"anywhere\" at tuples.lus:17:3 (0-inductive)",
+            "falsified  \"s: [Pos, bool]\" at tuples.lus:8:56",
+        ]
+    );
+    // A tuple is written as a trace reads it, in the counterexample.
+    assert!(stdout.contains(", true)"), "{stdout}");
+}

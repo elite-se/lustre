@@ -1,0 +1,18 @@
+-- Kind 2's tuples and functional updates.
+type Pos = subtype { n: int | n > 0 };
+type Point = struct { x: int; y: int };
+
+node swap(t: [int, bool]) returns (u: [bool, int]);
+let u = '(t[1], t[0]); tel
+
+node main(x: int; i: int) returns (p: Point; a: int^3; s: [Pos, bool]);
+let
+  p = Point { x = 0; y = 0 }[x := x];
+  a = [0, 0, 0][1 := x];
+  s = '(x, swap('(x, true))[0]);
+  check "moved" p.x = x and p.y = 0;
+  check "set" a[1] = x and a[0] = 0;
+  check "swapped" s[1];
+  -- Kind 2 3.0.0 crashes on an index that is not a constant.
+  check "anywhere" 0 <= i and i < 3 => [1, 2, 3][i := x][i] = x;
+tel

@@ -1,0 +1,11 @@
+error[E0201]: mismatched types
+ --> E0201-several-values-for-a-tuple.lus:7:7
+  |
+5 | var t: [int, bool];
+  |     - declared here
+6 | let
+7 |   t = f(x);
+  |       ^^^^ expected `[int, bool]`, found `(int, bool)`
+  |
+  = note: these are several values, and a tuple is one
+  = help: write a tuple as `'(a, b)`

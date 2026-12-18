@@ -1,0 +1,14 @@
+error[E0211]: the element of a tuple is chosen by a constant
+ --> E0211-tuple-element-by-a-variable.lus:6:9
+  |
+6 |   y = t[i];
+  |         ^ not a constant
+  |
+  = note: as in Kind 2, the elements of `[int, bool]` may have different types
+  = help: write a number, or use an array
+
+error[E0201]: `[int, bool]` has no element 2
+ --> E0211-tuple-element-by-a-variable.lus:7:9
+  |
+7 |   z = t[2];
+  |         ^ its elements are 0 to 1

@@ -223,6 +223,7 @@ pub fn analyze_files(mut sources: Sources, includes: &dyn Includes, options: &Op
             sources.text(),
             &mut diagnostics,
         );
+        typecheck::resolve_fields(&mut program, &symbols.fields);
         causality::check(&program, &contracts, &symbols, &mut diagnostics);
         unguarded::check(&program, &mut diagnostics);
     }

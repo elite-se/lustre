@@ -1,0 +1,8 @@
+-- As in Kind 2, an element of a tuple is chosen by a constant, in range.
+node n(x: int; i: int) returns (y: int; z: int);
+var t: [int, bool];
+let
+  t = '(x, true);
+  y = t[i];
+  z = t[2];
+tel

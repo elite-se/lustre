@@ -190,10 +190,18 @@ impl Pass<'_> {
                 }
                 all
             }
-            ExprKind::Array(elements) => {
+            ExprKind::Array(elements) | ExprKind::TupleValue(elements) => {
                 let mut parts = Vec::new();
                 for element in elements {
                     parts.push(self.needs(element)?);
+                }
+                merged(parts)
+            }
+            // Not the name of a field that it changes.
+            ExprKind::Update { value, assignments } => {
+                let mut parts = vec![self.needs(value)?];
+                for part in assignments.iter().flat_map(ast::Assignment::exprs) {
+                    parts.push(self.needs(part)?);
                 }
                 merged(parts)
             }

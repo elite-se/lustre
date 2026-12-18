@@ -82,14 +82,33 @@ impl fmt::Display for Range {
 
 /// A record type. Two records are the same type only if they have the same
 /// name, as in Kind 2.
+///
+/// A tuple, `[int, bool]`, is a record too, with the fields `0`, `1`, ...,
+/// which no identifier can name. Its name is the same for the same types of
+/// elements, a subrange read as `int`: the values of the two are the same.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     pub name: String,
     /// The fields, in declaration order.
     pub fields: Vec<(String, Type)>,
+    pub tuple: bool,
 }
 
 impl Record {
+    /// The tuple of `elements`, `[int, bool]`.
+    pub fn tuple(elements: Vec<Type>) -> Record {
+        let names: Vec<String> = elements.iter().map(Type::plain_name).collect();
+        Record {
+            name: format!("[{}]", names.join(", ")),
+            fields: elements
+                .into_iter()
+                .enumerate()
+                .map(|(at, ty)| (at.to_string(), ty))
+                .collect(),
+            tuple: true,
+        }
+    }
+
     pub fn field(&self, name: &str) -> Option<&Type> {
         self.fields
             .iter()
@@ -153,6 +172,16 @@ impl Type {
         self.is_numeric() || matches!(self, Type::Machine(_))
     }
 
+    /// The type as written, a subrange as `int`: what tells two tuple types
+    /// apart.
+    fn plain_name(&self) -> String {
+        match self {
+            Type::Subrange(_) => "int".to_owned(),
+            Type::Array(element, size) => format!("{}^{size}", element.plain_name()),
+            ty => ty.to_string(),
+        }
+    }
+
     /// Whether a value of type `other` may stand where `self` is expected.
     pub fn accepts(&self, other: &Type) -> bool {
         match (self, other) {
@@ -162,6 +191,13 @@ impl Type {
                 a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.accepts(b))
             }
             (Type::Array(a, m), Type::Array(b, n)) => m == n && a.accepts(b),
+            (Type::Record(a), Type::Record(b)) if a.tuple && b.tuple => {
+                a.fields.len() == b.fields.len()
+                    && a.fields
+                        .iter()
+                        .zip(&b.fields)
+                        .all(|((_, a), (_, b))| a.accepts(b))
+            }
             _ => self == other,
         }
     }
@@ -173,6 +209,16 @@ impl fmt::Display for Type {
             Type::Bool => f.write_str("bool"),
             Type::Int => f.write_str("int"),
             Type::Real => f.write_str("real"),
+            Type::Record(record) if record.tuple => {
+                f.write_str("[")?;
+                for (index, (_, element)) in record.fields.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{element}")?;
+                }
+                f.write_str("]")
+            }
             Type::Abstract(name)
             | Type::Enum(Enum { name, .. })
             | Type::Record(Record { name, .. }) => f.write_str(name),

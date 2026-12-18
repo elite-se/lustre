@@ -699,7 +699,7 @@ fn elements(ty: Option<&Type>, sort: Sort, terms: [Term; 3]) -> Result<Vec<Eleme
             let field_sort = sort_of(field_type)
                 .ok_or_else(|| ProveError(format!("the field `{field}` has no sort")))?;
             for (suffix, sort, terms) in elements(Some(field_type), field_sort, inner)? {
-                found.push((format!(".{field}{suffix}"), sort, terms));
+                found.push((format!("{}{suffix}", part(record, field)), sort, terms));
             }
         }
         return Ok(found);
@@ -742,10 +742,18 @@ fn input_fields(term: Term, ty: Option<&Type>) -> Vec<(String, Term, Option<&Typ
     for (field, field_type) in &record.fields {
         let read = Term::Call(field_symbol(&record.name, field), vec![term.clone()]);
         for (suffix, term, ty) in input_fields(read, Some(field_type)) {
-            found.push((format!(".{field}{suffix}"), term, ty));
+            found.push((format!("{}{suffix}", part(record, field)), term, ty));
         }
     }
     found
+}
+
+/// How a field is read: `.x`, or `[0]` for an element of a tuple.
+fn part(record: &crate::types::Record, field: &str) -> String {
+    match record.tuple {
+        true => format!("[{field}]"),
+        false => format!(".{field}"),
+    }
 }
 
 /// The index of the part that makes the call of part `part`: the instance

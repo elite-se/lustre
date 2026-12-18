@@ -1101,6 +1101,45 @@ impl<'a> Machine<'a> {
                     .map(|element| self.eval(index, element))
                     .collect::<Result<_, _>>()?,
             ),
+            // A tuple is a record whose fields are `0`, `1`, ...
+            ExprKind::TupleValue(elements) => {
+                let mut values = Vec::new();
+                for (at, element) in elements.iter().enumerate() {
+                    values.push((at.to_string(), self.eval(index, element)?));
+                }
+                Value::Record(values)
+            }
+            ExprKind::Update { value, assignments } => {
+                let mut updated = self.eval(index, value)?;
+                for assignment in assignments {
+                    let new = self.eval(index, &assignment.value)?;
+                    match (&mut updated, &assignment.target) {
+                        (Value::Array(elements), ast::Target::Index(at)) => {
+                            // Outside the array, nothing changes, as in the
+                            // prover.
+                            match self.eval(index, at)? {
+                                Value::Int(at) => {
+                                    if let Some(element) =
+                                        at.to_usize().and_then(|at| elements.get_mut(at))
+                                    {
+                                        *element = new;
+                                    }
+                                }
+                                _ => updated = Value::Nil,
+                            }
+                        }
+                        (Value::Record(fields), ast::Target::Field(field)) => {
+                            for (name, value) in fields.iter_mut() {
+                                if *name == field.name {
+                                    *value = new.clone();
+                                }
+                            }
+                        }
+                        _ => updated = Value::Nil,
+                    }
+                }
+                updated
+            }
             ExprKind::Field { record, field } => match self.eval(index, record)? {
                 Value::Record(fields) => fields
                     .into_iter()

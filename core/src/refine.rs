@@ -163,6 +163,22 @@ impl Generator<'_> {
                     self.collect(field_type, &read, out, depth + 1);
                 }
             }
+            // `t[0]` stands at the element's type.
+            ast::TypeKind::Tuple(elements) => {
+                for (at, element) in elements.iter().enumerate() {
+                    let read = ast::Expr {
+                        kind: ast::ExprKind::Index {
+                            array: Box::new(value.clone()),
+                            index: Box::new(ast::Expr {
+                                kind: ast::ExprKind::Int(at.to_string()),
+                                span: element.span,
+                            }),
+                        },
+                        span: element.span,
+                    };
+                    self.collect(element, &read, out, depth + 1);
+                }
+            }
             ast::TypeKind::Array(element, size) => {
                 if !self.requires(element, depth + 1) {
                     return;
@@ -213,6 +229,9 @@ impl Generator<'_> {
             ast::TypeKind::Record(fields) => fields
                 .iter()
                 .any(|(_, field)| self.requires(field, depth + 1)),
+            ast::TypeKind::Tuple(elements) => elements
+                .iter()
+                .any(|element| self.requires(element, depth + 1)),
             ast::TypeKind::Array(element, _) => self.requires(element, depth + 1),
             _ => false,
         }
@@ -286,6 +305,11 @@ impl Generator<'_> {
             ast::TypeKind::Record(fields) => {
                 for (_, field) in fields {
                     self.check_alias(field);
+                }
+            }
+            ast::TypeKind::Tuple(elements) => {
+                for element in elements {
+                    self.check_alias(element);
                 }
             }
             _ => {}

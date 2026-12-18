@@ -1,0 +1,23 @@
+-- Kind 2's functional updates and tuples: a recent of the last three
+-- readings, a record of the last one, and a running sum with a flag.
+type Reading = struct { value: int; valid: bool };
+
+node updates(x: int; reset: bool) returns (oldest: int; total: int; ok: bool);
+var
+  shifted, older, moved, recent: int^3;
+  last: Reading;
+  sum: [int, bool];
+let
+  shifted = [0, 0, 0] -> pre recent;
+  older = shifted[2 := shifted[1]];
+  moved = older[1 := older[0]];
+  recent = moved[0 := x];
+  last = Reading { value = 0; valid = false } -> (pre last)[value := x; valid := not reset];
+  sum = '(x, reset) -> '((pre sum)[0] + x, reset or (pre sum)[1]);
+  oldest = recent[2];
+  total = sum[0];
+  ok = last.valid and not sum[1];
+  check "newest" recent[0] = x;
+  check "shifts" true -> recent[1] = pre x;
+  check "sums" true -> total = pre total + x;
+tel

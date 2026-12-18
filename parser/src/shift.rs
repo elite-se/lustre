@@ -333,6 +333,7 @@ impl Shift for Type {
             }
             TypeKind::Enum(variants) => variants.shift(by),
             TypeKind::Record(fields) => fields.shift(by),
+            TypeKind::Tuple(elements) => elements.shift(by),
             TypeKind::Subrange(low, high) => {
                 low.shift(by);
                 high.shift(by);
@@ -439,7 +440,19 @@ impl Shift for Expr {
                 on.shift(by);
                 cases.shift(by);
             }
-            ExprKind::Tuple(elements) | ExprKind::Array(elements) => elements.shift(by),
+            ExprKind::Tuple(elements)
+            | ExprKind::TupleValue(elements)
+            | ExprKind::Array(elements) => elements.shift(by),
+            ExprKind::Update { value, assignments } => {
+                value.shift(by);
+                for Assignment { target, value } in assignments {
+                    match target {
+                        Target::Index(index) => index.shift(by),
+                        Target::Field(field) => field.shift(by),
+                    }
+                    value.shift(by);
+                }
+            }
             ExprKind::Index { array: a, index: b } | ExprKind::Repeat { value: a, count: b } => {
                 a.shift(by);
                 b.shift(by);

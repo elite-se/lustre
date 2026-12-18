@@ -92,6 +92,8 @@ function sizeNames(shape: ShapeReport): string[] {
       return [...(/^\w+$/.test(shape.size) ? [shape.size] : []), ...sizeNames(shape.element)];
     case "record":
       return shape.fields.flatMap((field) => sizeNames(field.shape));
+    case "tuple":
+      return shape.elements.flatMap(sizeNames);
     default:
       return [];
   }
@@ -108,6 +110,8 @@ function boundNames(shape: ShapeReport): string[] {
       return boundNames(shape.element);
     case "record":
       return shape.fields.flatMap((field) => boundNames(field.shape));
+    case "tuple":
+      return shape.elements.flatMap(boundNames);
     default:
       return [];
   }
@@ -115,7 +119,7 @@ function boundNames(shape: ShapeReport): string[] {
 
 /**
  * A value of `shape`: a boolean, or text as `simulate` reads it, such as `3`,
- * `[1, 2]` or `{x = 1; y = true}`. `undefined` if none can be written.
+ * `[1, 2]`, `{x = 1; y = true}` or `(1, true)`. `undefined` if none can be written.
  */
 function generated(
   shape: ShapeReport,
@@ -166,6 +170,15 @@ function generated(
         fields.push(`${field.name} = ${String(value)}`);
       }
       return `{${fields.join("; ")}}`;
+    }
+    case "tuple": {
+      const elements = [];
+      for (const [index, element] of shape.elements.entries()) {
+        const value = generated(element, `${seed}/${index}`, valueOf);
+        if (value === undefined) return undefined;
+        elements.push(String(value));
+      }
+      return `(${elements.join(", ")})`;
     }
     case "other":
       return undefined;

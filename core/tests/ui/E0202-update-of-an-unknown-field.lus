@@ -1,0 +1,6 @@
+-- As in Kind 2, a record update names a field the record has.
+type R = struct { f: int; g: bool };
+node n(x: int) returns (r: R);
+let
+  r = R { f = 0; g = true }[h := x];
+tel

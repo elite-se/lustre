@@ -528,6 +528,7 @@ const GROUPS: &[Group] = &[
         optional: &[
             "MACHINE_TYPE",
             "'['",
+            "'''",
             "'{'",
             "'::'",
             "'merge'",
@@ -541,7 +542,8 @@ const GROUPS: &[Group] = &[
     Group {
         description: "a type",
         required: &["'bool'", "'int'", "'real'", "IDENT"],
-        optional: &["MACHINE_TYPE", "'subrange'", "'subtype'"],
+        // `[int, bool]`: a tuple.
+        optional: &["MACHINE_TYPE", "'subrange'", "'subtype'", "'['"],
     },
     Group {
         description: "an operator",

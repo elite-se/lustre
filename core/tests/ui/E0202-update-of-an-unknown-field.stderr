@@ -1,0 +1,12 @@
+error[E0202]: `R` has no field `h`
+ --> E0202-update-of-an-unknown-field.lus:5:29
+  |
+5 |   r = R { f = 0; g = true }[h := x];
+  |                             ^ not a field
+  |
+  = note: its fields are `f`, `g`
+help: a field with a similar name exists
+  |
+5 -   r = R { f = 0; g = true }[h := x];
+5 +   r = R { f = 0; g = true }[f := x];
+  |

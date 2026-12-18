@@ -508,7 +508,12 @@ pub enum ShapeReport {
     Record {
         fields: Vec<FieldShape>,
     },
-    /// An abstract type or a tuple: no value can be written for it.
+    /// `[int, bool]`: the elements in order.
+    Tuple {
+        elements: Vec<ShapeReport>,
+    },
+    /// An abstract type, or the several values of a call: no value can be
+    /// written for it.
     Other,
 }
 
@@ -539,6 +544,13 @@ impl ShapeReport {
             Type::Array(element, size) => ShapeReport::Array {
                 element: Box::new(ShapeReport::of(element)),
                 size: size.to_string(),
+            },
+            Type::Record(tuple) if tuple.tuple => ShapeReport::Tuple {
+                elements: tuple
+                    .fields
+                    .iter()
+                    .map(|(_, ty)| ShapeReport::of(ty))
+                    .collect(),
             },
             Type::Record(record) => ShapeReport::Record {
                 fields: record
