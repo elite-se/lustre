@@ -1,0 +1,4 @@
+function f(x: int) returns (y: int);
+let
+  y = any { n: int | n > x };
+tel

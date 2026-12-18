@@ -224,6 +224,13 @@ pub async fn prove<H: SolverSession>(
 
     let mut outcomes = Vec::new();
     for system in &systems {
+        // IC3 steps aside for an imported function: Z3's Horn clause solver
+        // takes no uninterpreted function.
+        let mut options = options.clone();
+        if !system.functions().is_empty() {
+            options.invariant_timeout_ms = None;
+        }
+        let options = &options;
         // Each system with sessions of its own, so that nothing of one is
         // assumed in the next.
         let shared = Shared::new(analysis, node, system, open_session, options);
@@ -294,6 +301,9 @@ pub(crate) async fn start_session<S: SolverSession>(
     }
     for (_, name, sort) in system.free_constants() {
         solver.declare(&name, &sort).await?;
+    }
+    for (name, arguments, result) in system.functions() {
+        solver.declare_function(&name, &arguments, &result).await?;
     }
     Ok(solver)
 }

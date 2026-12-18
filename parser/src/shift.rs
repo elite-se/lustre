@@ -442,6 +442,20 @@ impl Shift for Expr {
                 fields.shift(by);
             }
             ExprKind::ModeRef(path) => path.shift(by),
+            ExprKind::Ascription { expr, ty } => {
+                expr.shift(by);
+                ty.shift(by);
+            }
+            ExprKind::Any {
+                choose: _,
+                variable,
+                ty,
+                predicate,
+            } => {
+                variable.shift(by);
+                ty.shift(by);
+                predicate.shift(by);
+            }
         }
         span.shift(by);
     }

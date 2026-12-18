@@ -346,3 +346,29 @@ fn refinement_types_are_assumed_and_checked_as_in_kind2() {
     // The interpreter cannot run the imported node, so it confirms none of
     // these runs; the verdicts were compared with Kind 2's.
 }
+
+#[test]
+fn any_choose_ascriptions_and_imported_functions_read_as_in_kind2() {
+    let output = lustre(&["prove", "generated.lus", "--sequential"]);
+    assert_eq!(text(&output.stderr), "");
+    let stdout = text(&output.stdout);
+    let verdicts: Vec<&str> = stdout
+        .lines()
+        .filter(|line| !line.starts_with(' '))
+        .map(|line| line.split(": false in step").next().unwrap_or(line))
+        .collect();
+    // An imported function gives the same output for the same input, so
+    // `choose` does; `any` does not. The ascription is checked where `c`
+    // is read, and its result is not assumed.
+    assert_eq!(
+        verdicts,
+        [
+            "valid      \"above\" at generated.lus:12:3 (0-inductive)",
+            "falsified  \"any changes\" at generated.lus:13:3",
+            "valid      \"choose stays\" at generated.lus:14:3 (1-inductive)",
+            "valid      \"same function\" at generated.lus:15:3 (0-inductive)",
+            "valid      \"c\" at generated.lus:16:3 (0-inductive)",
+            "falsified  \"(x : Pos)\" at generated.lus:11:7",
+        ]
+    );
+}

@@ -485,6 +485,8 @@ impl Expr {
             }
             ExprKind::Field { record, .. } => vec![record],
             ExprKind::Record { fields, .. } => fields.iter().map(|(_, value)| value).collect(),
+            ExprKind::Any { predicate, .. } => predicate.iter().map(|p| &**p).collect(),
+            ExprKind::Ascription { expr, .. } => vec![expr],
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::Real(_)
@@ -529,6 +531,8 @@ impl Expr {
             }
             ExprKind::Field { record, .. } => vec![record],
             ExprKind::Record { fields, .. } => fields.iter_mut().map(|(_, value)| value).collect(),
+            ExprKind::Any { predicate, .. } => predicate.iter_mut().map(|p| &mut **p).collect(),
+            ExprKind::Ascription { expr, .. } => vec![expr],
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::Real(_)
@@ -662,6 +666,10 @@ impl Expr {
             ExprKind::Record { fields, .. } => {
                 fields.iter().for_each(|(_, value)| value.walk(visit));
             }
+            ExprKind::Any { predicate, .. } => {
+                predicate.iter().for_each(|predicate| predicate.walk(visit));
+            }
+            ExprKind::Ascription { expr, .. } => expr.walk(visit),
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::Real(_)
@@ -741,6 +749,24 @@ pub enum ExprKind {
     Record {
         name: Ident,
         fields: Vec<(Ident, Expr)>,
+    },
+    /// `(e : T)`: `e`, of which `T` requires what it requires of a variable.
+    /// Only until `core` replaces it with a call of a generated function, as
+    /// Kind 2 does.
+    Ascription {
+        expr: Box<Expr>,
+        ty: Box<Type>,
+    },
+    /// `any { v: T | p }`, or `choose { ... }`: a value of `T` that makes `p`
+    /// true, which may change in every step (`any`) or is a function of what
+    /// `p` reads (`choose`). `any@<T>` has no predicate. Only until `core`
+    /// replaces it with a call of a generated imported node or function, as
+    /// Kind 2 does.
+    Any {
+        choose: bool,
+        variable: Ident,
+        ty: Box<Type>,
+        predicate: Option<Box<Expr>>,
     },
     /// `::m` or `::c::m`: whether mode `m` is active, that is, all its
     /// `require`s hold. Before the mode, the imports that lead to it.

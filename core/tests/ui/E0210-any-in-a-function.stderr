@@ -1,0 +1,12 @@
+error[E0210]: a function has no `any`
+ --> E0210-any-in-a-function.lus:3:7
+  |
+3 |   y = any { n: int | n > x };
+  |       ^^^^^^^^^^^^^^^^^^^^^^ may give another value in every step
+  |
+  = note: as in Kind 2, a function gives the same outputs for the same inputs
+help: use `choose`, which does
+  |
+3 -   y = any { n: int | n > x };
+3 +   y = choose { n: int | n > x };
+  |

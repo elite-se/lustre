@@ -147,6 +147,7 @@ pub fn check(source: &str, settings: &str) -> Result<String, JsError> {
                 .symbols
                 .nodes
                 .iter()
+                .filter(|(name, _)| !lustre_core::is_generated(name))
                 .map(|(name, signature)| NodeInfo {
                     name: name.clone(),
                     inputs: params(&signature.inputs, &signature.constant_inputs),

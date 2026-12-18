@@ -184,7 +184,7 @@ INCLUDE : 'include' [ \t\r\n]* '"' ~["\r\n]* '"'? ;
 // Words that Kind 2 reserves for features that the dialect does not have
 // yet. No rule uses them, so they are never names.
 RESERVED
-    : 'in' | 'any' | 'choose' | 'forall'
+    : 'in' | 'forall'
     | 'exists' | 'at' | 'within' | 'from' | 'provided' | 'reachable'
     | 'assumption_vars' | 'opaque' | 'transparent'
     | 'uint' | 'sint'

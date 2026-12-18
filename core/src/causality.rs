@@ -177,7 +177,9 @@ impl Pass<'_> {
             | ExprKind::Int(_)
             | ExprKind::Real(_)
             | ExprKind::ModeRef(_)
-            | ExprKind::Error => {
+            | ExprKind::Error
+            | ExprKind::Any { .. }
+            | ExprKind::Ascription { .. } => {
                 vec![BTreeSet::new()]
             }
             ExprKind::Name(name) => vec![BTreeSet::from([name.clone()])],

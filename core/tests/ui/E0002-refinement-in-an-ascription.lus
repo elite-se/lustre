@@ -1,0 +1,4 @@
+node n(x, z: int) returns (y: int);
+let
+  y = (x : int | x > z);
+tel

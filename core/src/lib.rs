@@ -10,6 +10,7 @@ pub mod codes;
 pub mod contract;
 mod encode;
 mod engines;
+mod generated;
 pub mod graph;
 mod include;
 mod interp;
@@ -178,6 +179,12 @@ impl Analysis {
 
 /// Parses and checks `source`, a program of one file that includes no other:
 /// syntax, the dialect's feature flags, names, types, and causality.
+/// Whether `node` is one the analysis generated for `any`, `choose` or a
+/// type ascription, which nobody wrote and nobody runs on its own.
+pub fn is_generated(node: &str) -> bool {
+    generated::written(node).is_some()
+}
+
 pub fn analyze(source: &str, options: &Options) -> Analysis {
     analyze_files(Sources::new("input.lus", source), &NoIncludes, options)
 }
@@ -188,6 +195,7 @@ pub fn analyze_files(mut sources: Sources, includes: &dyn Includes, options: &Op
     let mut diagnostics = Vec::new();
     let mut program =
         include::read_program(&mut sources, includes, options.dialect(), &mut diagnostics);
+    generated::generate(&mut program, &mut diagnostics);
     refine::generate(&mut program, &mut sources, &mut diagnostics);
 
     // After a syntax error, or without an included file, parts of the program

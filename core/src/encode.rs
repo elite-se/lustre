@@ -282,7 +282,10 @@ impl<'a> System<'a> {
                 };
                 properties.push(Property {
                     span: decl.name.span,
-                    name: Some(format!("{name} in {}", ty.range_text())),
+                    name: Some(
+                        crate::generated::ascription_text(analysis, node)
+                            .unwrap_or_else(|| format!("{name} in {}", ty.range_text())),
+                    ),
                     kind: Kind::Subrange,
                     instance,
                     owner: instance,
@@ -831,7 +834,15 @@ impl<'a> System<'a> {
     /// Where the node of a property sits, as a chain of calls from the root:
     /// `top/counter@120`. `None` for the root itself.
     pub(crate) fn path_of(&self, property: &Property<'_>) -> Option<&str> {
-        (property.owner != 0).then(|| self.instances[property.owner].path.as_str())
+        // A node generated for an expression is where the expression is.
+        let mut owner = property.owner;
+        while crate::is_generated(&self.instances[owner].node.name.name) {
+            match self.instances[owner].caller {
+                Some(caller) => owner = caller,
+                None => break,
+            }
+        }
+        (owner != 0).then(|| self.instances[owner].path.as_str())
     }
 
     /// The abstract types of the program, each of which is a solver sort.
@@ -893,6 +904,36 @@ impl<'a> System<'a> {
             visit(ty, &mut done, &mut records);
         }
         records
+    }
+
+    /// The imported functions that the system calls, as Kind 2 reads them:
+    /// one uninterpreted function per output, of the sorts of the inputs, so
+    /// that the same inputs give the same outputs, in every call and step.
+    pub(crate) fn functions(&self) -> Vec<(String, Vec<Sort>, Sort)> {
+        let mut functions: Vec<(String, Vec<Sort>, Sort)> = Vec::new();
+        for instance in self.instances.iter().skip(1) {
+            let node = instance.node;
+            if !is_imported_function(instance) {
+                continue;
+            }
+            let sort = |decl: &ast::VarDecl| {
+                self.variable_type(instance, &decl.name.name)
+                    .and_then(sort_of)
+            };
+            let Some(inputs) = node.inputs.iter().map(sort).collect::<Option<Vec<Sort>>>() else {
+                continue;
+            };
+            for output in &node.outputs {
+                let name = function_symbol(&node.name.name, &output.name.name);
+                if functions.iter().any(|(known, _, _)| *known == name) {
+                    continue;
+                }
+                if let Some(result) = sort(output) {
+                    functions.push((name, inputs.clone(), result));
+                }
+            }
+        }
+        functions
     }
 
     /// The global constants without a value: one solver constant each, the
@@ -1630,6 +1671,30 @@ impl<'a> Unrolling<'a> {
                 }
             }
 
+            // An imported function's outputs are its uninterpreted functions
+            // of its inputs, in its steps.
+            if index != 0 && is_imported_function(instance) {
+                let act = self.act(index, k)?;
+                let at = |name: &str| Term::var(format!("{}.{name}@{k}", instance.path));
+                let inputs: Vec<Term> = instance
+                    .node
+                    .inputs
+                    .iter()
+                    .map(|input| at(&input.name.name))
+                    .collect();
+                for output in &instance.node.outputs {
+                    let symbol = function_symbol(&instance.node.name.name, &output.name.name);
+                    let value = if inputs.is_empty() {
+                        Term::var(symbol)
+                    } else {
+                        Term::Call(symbol, inputs.clone())
+                    };
+                    position
+                        .constraints
+                        .push(implies(act.clone(), at(&output.name.name).eq(value)));
+                }
+            }
+
             // The inputs of every called node are its arguments here; the
             // inputs and outputs of a contract are what they stand for.
             let calls = instance
@@ -2254,7 +2319,10 @@ impl<'a> Unrolling<'a> {
             ExprKind::Bool(value) => one(Term::Bool(*value)),
             ExprKind::Int(text) => one(Term::Int(text.parse().map_err(|_| "not an integer")?)),
             ExprKind::Real(text) => one(Term::Real(parse_real(text).ok_or("not a real number")?)),
-            ExprKind::Error => Err("the program has errors".to_owned()),
+            // `any`, `choose` and `(e : T)` are generated calls by now.
+            ExprKind::Error | ExprKind::Any { .. } | ExprKind::Ascription { .. } => {
+                Err("the program has errors".to_owned())
+            }
             ExprKind::ModeRef(path) => one(self.mode_ref(index, path, k)?),
             ExprKind::Name(name) if self.bound.iter().any(|(bound, _)| bound == name) => {
                 let (_, term) = self
@@ -2570,7 +2638,9 @@ impl<'a> Unrolling<'a> {
             ExprKind::Bool(_) | ExprKind::ModeRef(_) => vec![Sort::Bool],
             ExprKind::Int(_) => vec![Sort::Int],
             ExprKind::Real(_) => vec![Sort::Real],
-            ExprKind::Error => return Err("the program has errors".to_owned()),
+            ExprKind::Error | ExprKind::Any { .. } | ExprKind::Ascription { .. } => {
+                return Err("the program has errors".to_owned());
+            }
             ExprKind::Name(name) if self.bound.iter().any(|(bound, _)| bound == name) => {
                 vec![Sort::Int]
             }
@@ -2679,4 +2749,16 @@ pub(crate) fn index_paths(sizes: &[usize]) -> Vec<Vec<usize>> {
             .collect();
     }
     paths
+}
+
+/// Whether an instance is a call of an imported function.
+fn is_imported_function(instance: &Instance<'_>) -> bool {
+    instance.node.imported
+        && instance.node.kind == ast::NodeKind::Function
+        && !instance.is_contract()
+}
+
+/// The solver's name for output `output` of imported function `function`.
+fn function_symbol(function: &str, output: &str) -> String {
+    format!("function {function}.{output}")
 }

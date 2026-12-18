@@ -1644,7 +1644,8 @@ impl Checker<'_> {
             ExprKind::Bool(_) => Type::Bool,
             ExprKind::Int(_) => Type::Int,
             ExprKind::Real(_) => Type::Real,
-            ExprKind::Error => Type::Error,
+            // `any`, `choose` and `(e : T)` are generated calls by now.
+            ExprKind::Error | ExprKind::Any { .. } | ExprKind::Ascription { .. } => Type::Error,
             ExprKind::Name(name) => self.name(name, expr.span, scope, context),
             ExprKind::ModeRef(path) => {
                 self.mode_ref(path, expr.span);
@@ -2852,7 +2853,10 @@ impl Checker<'_> {
 
         for ((arg, found), (name, expected)) in args.iter().zip(found).zip(&signature.inputs) {
             if !expected.accepts(found) {
-                let reason = format!("input `{name}` of `{}` is `{expected}`", callee.name);
+                let reason = match crate::generated::written(&callee.name) {
+                    Some(written) => format!("{written} of type `{expected}`"),
+                    None => format!("input `{name}` of `{}` is `{expected}`", callee.name),
+                };
                 self.mismatch(expected, found, arg, Some((signature.span, &reason)));
             }
         }

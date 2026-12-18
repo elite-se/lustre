@@ -1,0 +1,8 @@
+error[E0201]: mismatched types
+ --> E0201-ascription-of-another-type.lus:3:8
+  |
+3 |   y = (x : bool);
+  |       -^--------
+  |       ||
+  |       |expected `bool`, found `int`
+  |       a type ascription of type `bool`

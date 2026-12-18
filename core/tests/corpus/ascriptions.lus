@@ -1,0 +1,18 @@
+-- Type ascriptions: `(e : T)` is `e`, and what `T` requires of it is checked
+-- where a property reads it. Its result is not assumed to satisfy `T`.
+type Percent = subtype { p: int | 0 <= p and p <= 100 };
+
+node scale(x: int) returns (y: int);
+let
+  y = (x * 10 : subrange [-1000, 1000] of int);
+tel
+
+node ascriptions(reading: int; reset: bool)
+returns (level: int; sum: int; scaled: int);
+let
+  level = (if reading < 0 then 0 else if reading > 100 then 100 else reading : Percent);
+  sum = (if reset then 0 else (0 -> pre sum) + level : int);
+  scaled = scale(level);
+  check "level in range" 0 <= level and level <= 100;
+  check "sum grows" true -> reset or sum >= pre sum;
+tel

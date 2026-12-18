@@ -157,9 +157,14 @@ expr
     | 'merge' ( '(' on=IDENT ';' expr ';' expr ')'
               | on=IDENT mergeCase+ )                                  # merge
     | kind=IDENT? '{' (fieldValue (';' fieldValue)* ';'?)? '}'         # record
-    | '(' expr (',' expr)* ')'                                         # paren
+    // `(e : T)`, a type ascription, shares the `(` of the others: as one
+    // alternative, a mistake inside reads as one.
+    | '(' expr ((',' expr)* | ':' typeName) ')'                        # paren
     | '[' expr (',' expr)* ']'                                         # array
     | '::' IDENT ('::' IDENT)*                                         # modeRef
+    | kind=('any' | 'choose')
+      ( '{' variable=IDENT ':' typeName '|' predicate=expr '}'
+      | '@' '<' typeName '>' )                                         # any
     | value=(BOOL | INT | REAL)                                        # literal
     | IDENT                                                            # name
     | op=('not' | '!' | 'pre' | 'current' | 'int' | 'real') expr       # unary

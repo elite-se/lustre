@@ -867,13 +867,16 @@ impl<'a> Machine<'a> {
             return Ok(value);
         }
         if node.imported && node.outputs.iter().any(|decl| decl.name.name == name) {
-            return Err(SimError::at(
-                format!(
+            let message = match crate::generated::written(&node.name.name) {
+                Some(written) => {
+                    format!("{written} has no body to run: the interpreter picks no value")
+                }
+                None => format!(
                     "node `{}` is imported: it has no body to run",
                     node.name.name
                 ),
-                span,
-            ));
+            };
+            return Err(SimError::at(message, span));
         }
 
         let Some(&(equation, position)) = instance.equations.get(name) else {
@@ -1063,7 +1066,8 @@ impl<'a> Machine<'a> {
             ExprKind::Bool(value) => Value::Bool(*value),
             ExprKind::Int(text) => Value::Int(text.parse().map_err(|_| bad_literal(expr))?),
             ExprKind::Real(text) => Value::Real(parse_real(text).ok_or_else(|| bad_literal(expr))?),
-            ExprKind::Error => Value::Nil,
+            // `any`, `choose` and `(e : T)` are generated calls by now.
+            ExprKind::Error | ExprKind::Any { .. } | ExprKind::Ascription { .. } => Value::Nil,
             ExprKind::ModeRef(path) => self.mode_active(index, path)?,
             ExprKind::Name(name) => {
                 let bound = match &self.bound {

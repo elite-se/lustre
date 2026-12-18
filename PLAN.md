@@ -1265,7 +1265,7 @@ accepts and proves nearly all of it. 74 probes, each run through Kind 2:
 | Feature | Kind 2 3.0.0 | Size here |
 |---|---|---|
 | `check invariant p;`, `==>` (implication), `when c then a else b` (a lazy `if`) | Accepted; mean what their plain forms mean. | Done (section 7.23). |
-| `(e : T)` (type ascription) | A call of a generated node; a subrange `T` is checked. | Medium: with the refinement types. |
+| `(e : T)` (type ascription) | A call of a generated node; a subrange `T` is checked. | Done (section 7.26). |
 | `(activate f every c initial default d restart every r)(x)`, `condact(c, (restart f every r)(x), d)` | Accepted. | Done (section 7.23). |
 | `&&`, `\|\|` on machine integers | Bitwise and, or. We rejected them (E0003): a mistake of M5. | Done (section 7.23). |
 | `param k: int;` | A constant without a value, as `const k: int;`. | Done (section 7.23). |
@@ -1273,7 +1273,7 @@ accepts and proves nearly all of it. 74 probes, each run through Kind 2:
 | `opaque node`, `transparent node` | Opaque: a call is known by its contract alone (`f(x) = x + 1` is then not provable from `y >= x`); needs a contract. Transparent: the body. | Medium: the contracts of M6 exist. |
 | `if c then ... elsif ... else ... fi`, `when c then ... else ... end`, `cond \| c: ... otherwise: ... end`, `frame (y) init let ... tel` in node bodies | Accepted; a variable that a branch does not define keeps its value in a frame. | Done (section 7.24). |
 | `subtype { n: int \| p }`, `x: int \| p` | Inputs assume it, outputs and locals check it (`SubType` properties). | Done (section 7.25), but for arrays of unknown size. |
-| `any { ... }`, `choose { ... }`, `any@<T>` | Generated nodes with a guarantee (`lustreGenNodes.ml`). | Medium: next. |
+| `any { ... }`, `choose { ... }`, `any@<T>` | Generated nodes with a guarantee (`lustreGenNodes.ml`). | Done (section 7.26), but the interpreter runs none. |
 | `check reachable p` with `from`, `within`, `at`; `check p provided q` | Reachability verdicts (reachable at step k, unreachable); `provided` checks that its guard is reachable too. | Medium: new property kinds, in the prover, the reports and the web app. |
 | Tuples: `[int, bool]`, `'(x, true)`, `t[0]` | Accepted. | Medium. |
 | Functional updates: `r[a := x]`, `a[1 := x]` | Accepted. | Medium. |
@@ -1297,7 +1297,7 @@ except type ascription, which moved to the refinement types (below).
 | `check invariant p;`, `--%PROPERTY invariant p;` | `check p;`. |
 | `param k: int;`, `param a, b: int;`: constants without a value; a value is a syntax error. | Same; the value is error E0002 with a note. |
 | `(activate f every c initial default d1, d2 restart every r)(x)`, `(activate f every c restart every r)(x)`, `condact(c, (restart f every r)(x), d)` | Same, as the forms of section 7.18. Restarting twice is an error. |
-| `(e : T)`: a call of a generated node whose input has type `T` (`lustreGenNodes.ml`). A subrange `T` gives a `TypeAscription` check, which slicing drops like any call that nothing checked reads; `pre` in `e` is unguarded. | Not yet: with the refinement types, which Kind 2 generates in the same way. |
+| `(e : T)`: a call of a generated node whose input has type `T` (`lustreGenNodes.ml`). A subrange `T` gives a `TypeAscription` check, which slicing drops like any call that nothing checked reads; `pre` in `e` is unguarded. | Done (section 7.26). |
 
 - **A merge case without a label** is reported once per case, with the note on
   how cases are written: since `when` can start an expression now, the error
@@ -1366,6 +1366,33 @@ property by property.
 - **Corpus**: `refinements.lus`, with refinement types on inputs, outputs, a local
   variable and a called node; its 30-step trace agrees with Kind 2's interpreter, its
   six properties are valid in both tools.
+
+### 7.26 M8 results: `any`, `choose` and type ascriptions
+
+**All three read as in Kind 2**, which replaces each with a call of a node it
+generates (`lustreGenNodes.ml`); `core/src/generated.rs` does the same, before the
+refinement types. 37 probes, the test program `generated.lus` and the corpus program
+`ascriptions.lus` (a 30-step trace) agree with Kind 2.
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| `any { v: T \| p }`: an imported node whose contract guarantees `p` of its output, of the variables `p` reads; another value in every step. A function has no `any`. | Same (E0210, with `choose` suggested). |
+| `choose { v: T \| p }`: the same as an imported function, so the same value for the same inputs. `any@<T>` and `choose@<T>` take the predicate of a refinement type `T`, or none. | Same. |
+| An imported function is an uninterpreted function: two calls with the same inputs give the same outputs, in every step. | Same, since this milestone (before, each call of an imported function was free, as for an imported node). IC3 then steps aside: Z3's Horn clause solver takes no uninterpreted function. |
+| `(e : T)`: a function from an input of type `T` to an output of `T` without names, refinements and subranges. So `T` is checked of `e` as the input of a call, `TypeAscription` at the `(`, where a property reads it; nothing assumes it of the result. `x: T \| p` is no type here. | Same, the check named by the ascription as written: `"(x - 1 : Pos)"`. A named record or enumeration stays named. |
+
+- **Generated names** stay out of sight: the checks of a generated node are reported
+  at its caller's path, messages name `any`, `choose` or the type ascription, and
+  the web app offers no generated node to run.
+- **The interpreter runs no `any` and no `choose`**: Kind 2's interpreter asks the
+  solver for a value that satisfies the guarantee; ours runs no imported node
+  (section 7.14). A counterexample through one is not confirmed by the interpreter.
+  A type ascription runs.
+- **Where Kind 2 differs, also for plain calls**: its terms are simplified before
+  slicing, so `check (x : T) >= 0 or true;` checks nothing of `T`, and
+  `check f(x) >= 0 or true;` drops the checks of the call. Here the call stays, with
+  its checks. Found with the probes of this milestone; to be matched, or listed,
+  in M9.
 
 ## 8. Risks
 

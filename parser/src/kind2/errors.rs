@@ -397,6 +397,15 @@ fn syntax_error(
                     ))
                     .help("choose another name");
             }
+            // `(e : T | p)`: inside an ascription, after its `:`.
+            let in_ascription = before
+                .rfind('(')
+                .is_some_and(|at| before[at..].contains(':') && !before[at..].contains(')'));
+            if found_span.text(source) == "|" && expected.contains("`)`") && in_ascription {
+                return diagnostic
+                    .note("as in Kind 2, `x: T | p` refines the type of a declared variable only")
+                    .help("write the type of an ascription as `subtype { v: T | p }`");
+            }
             if expected == "`int`" && source[..found_span.start].trim_end().ends_with("of") {
                 return diagnostic.note("as in Kind 2, a subrange is a range of `int` only");
             }
@@ -503,6 +512,8 @@ const GROUPS: &[Group] = &[
             "'condact'",
             "'current'",
             "'when'",
+            "'any'",
+            "'choose'",
         ],
     },
     Group {
@@ -573,8 +584,6 @@ const KEYWORDS: &[&str] = &[
 /// The words of the `RESERVED` token in `Kind2.g4`.
 const RESERVED: &[&str] = &[
     "in",
-    "any",
-    "choose",
     "forall",
     "exists",
     "at",

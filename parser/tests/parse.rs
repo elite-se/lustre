@@ -106,6 +106,21 @@ fn sexp(expr: &Expr) -> String {
             format!("({} {{{}}})", name.name, fields.join(" "))
         }
         ExprKind::ModeRef(path) => path.iter().map(|part| format!("::{}", part.name)).collect(),
+        ExprKind::Any {
+            choose,
+            variable,
+            ty,
+            predicate,
+        } => format!(
+            "({} {}: {:?} | {})",
+            if *choose { "Choose" } else { "Any" },
+            variable.name,
+            ty.kind,
+            predicate
+                .as_ref()
+                .map_or("true".to_owned(), |predicate| sexp(predicate))
+        ),
+        ExprKind::Ascription { expr, ty } => format!("(: {} {:?})", sexp(expr), ty.kind),
         ExprKind::Error => "<error>".to_owned(),
     }
 }
@@ -1264,4 +1279,22 @@ fn refinement_types_parse_as_in_kind2() {
         messages("node n(x, y: int | x > 0) returns (z: int); let z = x; tel"),
         ["`x: T | p` refines the type of one variable"]
     );
+}
+
+#[test]
+fn any_choose_and_ascriptions_parse_as_in_kind2() {
+    assert_eq!(tree_of("any { v: int | v > a }"), "(Any v: Int | (Gt v a))");
+    assert_eq!(
+        tree_of("choose { v: int | v < b } + 1"),
+        "(Add (Choose v: Int | (Lt v b)) 1)"
+    );
+    // `any@<T>` takes the variable and the predicate of a refinement type.
+    assert_eq!(tree_of("any@<int>"), "(Any _: Int | true)");
+    assert_eq!(
+        tree_of("choose@<subtype { w: int | w > 5 }>"),
+        "(Choose w: Int | (Gt w 5))"
+    );
+    assert_eq!(tree_of("(a + b : int)"), "(: (Add a b) Int)");
+    // Parentheses without a type stay what they were.
+    assert_eq!(tree_of("(a + b) * c"), "(Mul (Add a b) c)");
 }

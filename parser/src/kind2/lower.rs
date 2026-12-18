@@ -668,6 +668,40 @@ impl Lowerer<'_> {
         })))
     }
 
+    /// `any { v: T | p }`, `choose { ... }`, or `any@<T>`, where a refinement
+    /// type `T` gives the variable and the predicate, as in Kind 2.
+    fn any(&mut self, ctx: &AnyContext<'_>) -> Option<ast::ExprKind> {
+        let choose = ctx.kind.as_deref()?.get_text() == "choose";
+        let written = ctx.typeName()?;
+        let ty = type_name(&written)?;
+        let (variable, ty, predicate) = match (ctx.variable.as_deref(), &ctx.predicate) {
+            (Some(variable), Some(predicate)) => {
+                (ident(variable)?, ty, Some(Box::new(self.expr(predicate))))
+            }
+            _ => match ty.kind {
+                ast::TypeKind::Refinement {
+                    variable,
+                    base,
+                    predicate,
+                } => (variable, *base, Some(predicate)),
+                _ => (
+                    ast::Ident {
+                        name: "_".to_owned(),
+                        span: ty.span,
+                    },
+                    ty,
+                    None,
+                ),
+            },
+        };
+        Some(ast::ExprKind::Any {
+            choose,
+            variable,
+            ty: Box::new(ty),
+            predicate,
+        })
+    }
+
     /// `if c then ... elsif d then ... else ... fi`: an `elsif` is an `if` in
     /// the `else` branch.
     fn if_block(&mut self, ctx: &IfBlockContextAll<'_>) -> Option<blocks::Block> {
@@ -758,11 +792,22 @@ impl Lowerer<'_> {
         let span = expr_span(ctx);
         let kind = match ctx {
             // One element is a parenthesised expression, more are a tuple.
-            ExprContextAll::ParenContext(paren) => match paren.expr_all().as_slice() {
-                [] => ExprKind::Error,
-                [only] => return self.expr(only),
-                elements => ExprKind::Tuple(elements.iter().map(|e| self.expr(e)).collect()),
-            },
+            ExprContextAll::ParenContext(paren) => {
+                match (paren.expr_all().as_slice(), paren.typeName()) {
+                    ([], _) => ExprKind::Error,
+                    ([only], Some(written)) => match type_name(&written) {
+                        Some(ty) => ExprKind::Ascription {
+                            expr: Box::new(self.expr(only)),
+                            ty: Box::new(ty),
+                        },
+                        None => ExprKind::Error,
+                    },
+                    ([only], None) => return self.expr(only),
+                    (elements, _) => {
+                        ExprKind::Tuple(elements.iter().map(|e| self.expr(e)).collect())
+                    }
+                }
+            }
             ExprContextAll::LiteralContext(literal) => {
                 match literal.value.as_deref().and_then(real_token) {
                     Some(token) => match token.get_token_type() {
@@ -851,6 +896,7 @@ impl Lowerer<'_> {
                 ExprKind::Error
             }
             ExprContextAll::ModeRefContext(mode) => ExprKind::ModeRef(idents(&mode.IDENT_all())),
+            ExprContextAll::AnyContext(any) => self.any(any).unwrap_or(ExprKind::Error),
             ExprContextAll::FieldContext(field) => match field.field.as_deref().and_then(ident) {
                 Some(name) => ExprKind::Field {
                     record: Box::new(self.operand(field.expr(), span)),
@@ -1382,6 +1428,7 @@ fn expr_span(ctx: &ExprContextAll<'_>) -> Span {
         ExprContextAll::FieldContext(c) => ctx_span(c),
         ExprContextAll::RecordContext(c) => ctx_span(c),
         ExprContextAll::ModeRefContext(c) => ctx_span(c),
+        ExprContextAll::AnyContext(c) => ctx_span(c),
         ExprContextAll::ArrayContext(c) => ctx_span(c),
         ExprContextAll::RepeatContext(c) => ctx_span(c),
         ExprContextAll::UpdateContext(c) => ctx_span(c),

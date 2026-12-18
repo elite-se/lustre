@@ -1,0 +1,17 @@
+-- `any`, `choose`, type ascriptions and imported functions, as Kind 2 reads
+-- them: Kind 2 gives the same verdicts.
+type Pos = subtype { n: int | n > 0 };
+
+function imported f(x: int) returns (y: int);
+
+node main(x, z: int) returns (a, b, c: int);
+let
+  a = any { n: int | n > x };
+  b = choose { n: int | n > x };
+  c = (x : Pos);
+  check "above" a > x and b > x;
+  check "any changes" true -> (x = pre x => a = pre a);
+  check "choose stays" true -> (x = pre x => b = pre b);
+  check "same function" x = z => f(x) = f(z);
+  check "c" c = x;
+tel

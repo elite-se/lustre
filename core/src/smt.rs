@@ -335,6 +335,21 @@ impl<S: SolverSession> Solver<S> {
         .await
     }
 
+    /// An uninterpreted function: the same arguments give the same value.
+    pub async fn declare_function(
+        &mut self,
+        name: &str,
+        arguments: &[Sort],
+        result: &Sort,
+    ) -> Result<(), SolverError> {
+        let arguments: Vec<String> = arguments.iter().map(Sort::to_string).collect();
+        self.command(&format!(
+            "(declare-fun |{name}| ({}) {result})",
+            arguments.join(" ")
+        ))
+        .await
+    }
+
     pub async fn declare(&mut self, name: &str, sort: &Sort) -> Result<(), SolverError> {
         self.command(&format!("(declare-const |{name}| {sort})"))
             .await

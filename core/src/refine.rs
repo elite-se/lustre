@@ -319,6 +319,9 @@ fn substitute(expr: &mut ast::Expr, variable: &str, value: &ast::Expr) {
 /// `x: Pos`, or `x: int | x > 0`: a variable of `node` and its type as
 /// written, the name of what its type requires.
 pub(crate) fn name(analysis: &Analysis, node: &ast::Node, variable: &ast::Ident) -> String {
+    if let Some(text) = crate::generated::ascription_text(analysis, node) {
+        return text;
+    }
     let declared = node
         .inputs
         .iter()

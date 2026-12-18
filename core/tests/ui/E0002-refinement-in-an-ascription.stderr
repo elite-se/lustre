@@ -1,0 +1,8 @@
+error[E0002]: expected `)` or `^`, found `|`
+ --> E0002-refinement-in-an-ascription.lus:3:16
+  |
+3 |   y = (x : int | x > z);
+  |                ^ expected `)` or `^`
+  |
+  = note: as in Kind 2, `x: T | p` refines the type of a declared variable only
+  = help: write the type of an ascription as `subtype { v: T | p }`
