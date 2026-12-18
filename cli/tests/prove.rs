@@ -372,3 +372,40 @@ fn any_choose_ascriptions_and_imported_functions_read_as_in_kind2() {
         ]
     );
 }
+
+#[test]
+fn reachability_properties_read_as_in_kind2() {
+    let output = lustre(&["prove", "reachable.lus", "--sequential"]);
+    assert_eq!(text(&output.stderr), "");
+    // As in Kind 2, an unreachable property is a failure.
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = text(&output.stdout);
+    let verdicts: Vec<&str> = stdout
+        .lines()
+        .filter(|line| !line.starts_with(' '))
+        .collect();
+    // The bounds count the steps of the instance: `tick` steps where `go`
+    // holds. Every verdict was compared with Kind 2's.
+    assert_eq!(
+        verdicts,
+        [
+            "reachable  \"two\" at reachable.lus:14:3: true in step 2 of this run",
+            "unreachable property at reachable.lus:15:3: false in steps 0 to 3 of every run",
+            "unreachable property at reachable.lus:16:3: false in every run from step 7 on",
+            "reachable  property at reachable.lus:17:3: true in step 5 of this run",
+            "valid      \"small\" at reachable.lus:18:3 (by an inductive invariant)",
+            "reachable  guard of \"small\" at reachable.lus:18:33: true in step 0 of this run",
+            "valid      \"never\" at reachable.lus:19:3 (1-inductive)",
+            "unreachable guard of \"never\" at reachable.lus:19:33: false in every step of every run",
+            "reachable  \"second\" at reachable.lus:6:3 in main/tick@373: true in step 2 of this run",
+            "unreachable \"late\" at reachable.lus:7:3 in main/tick@373: false in step 3 of every run",
+        ]
+    );
+    // The interpreter runs the witness of a property of the node analysed.
+    let two = stdout
+        .split("reachable  \"two\"")
+        .nth(1)
+        .and_then(|rest| rest.split("unreachable").next())
+        .unwrap_or_default();
+    assert!(!two.contains("note:"), "{stdout}");
+}

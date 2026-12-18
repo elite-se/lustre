@@ -1,0 +1,8 @@
+error[E0210]: a function has no steps to count
+ --> E0210-reachable-within-a-function.lus:5:25
+  |
+5 |   check reachable y = 3 within 2;
+  |                         ^^^^^^^^ counts the steps of a run
+  |
+  = note: as in Kind 2, a function keeps no state, such as a count of its steps
+  = help: declare it with `node` instead of `function`, or look in every step

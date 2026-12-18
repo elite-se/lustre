@@ -480,13 +480,24 @@ fn sim(
             what = format!("the {what}");
         }
         let what = format!("{what} at {}", place(property.span));
-        match (property.violated_at, property.undefined_at) {
-            (Some(step), _) => {
+        // A run that does not reach what a reachability property looks for
+        // breaks nothing.
+        let reachability = property.kind.is_reachability();
+        match (
+            property.violated_at,
+            property.reached_at,
+            property.undefined_at,
+        ) {
+            (Some(step), _, _) => {
                 violated = true;
                 eprintln!("error: {what} is false in step {step}");
             }
-            (None, Some(step)) => eprintln!("warning: {what} has no value in step {step}"),
-            (None, None) => eprintln!("{what} holds in all {}", plural(steps, "step")),
+            (None, Some(step), _) => eprintln!("{what} is reached in step {step}"),
+            (None, None, Some(step)) => eprintln!("warning: {what} has no value in step {step}"),
+            (None, None, None) if reachability => {
+                eprintln!("{what} is not reached in these {}", plural(steps, "step"));
+            }
+            (None, None, None) => eprintln!("{what} holds in all {}", plural(steps, "step")),
         }
     }
     if violated {
@@ -651,11 +662,28 @@ fn prove(
                 Verdict::Valid { depth: None } => {
                     println!("valid      {title} (by an inductive invariant)");
                 }
-                Verdict::Reachable { step, .. } => {
+                Verdict::Reachable { step, .. }
+                    if matches!(outcome.kind, Kind::ModeReachable { .. }) =>
+                {
                     println!("reachable  {title}: active in step {step} of a run");
                 }
+                Verdict::Reachable {
+                    step,
+                    trace,
+                    replay,
+                } => {
+                    println!("reachable  {title}: true in step {step} of this run");
+                    print_run(trace, replay, "that the run does not reach it");
+                }
+                // As in Kind 2, a failure.
                 Verdict::Unreachable => {
-                    println!("unreachable {title}: active in no step of any run");
+                    falsified = true;
+                    let nowhere = match outcome.kind {
+                        Kind::ModeReachable { .. } => "active in no step of any run".to_owned(),
+                        Kind::Reachable { first, last } => nowhere(first, last),
+                        _ => "false in every step of every run".to_owned(),
+                    };
+                    println!("unreachable {title}: {nowhere}");
                 }
                 Verdict::Unknown(reason) => {
                     unknown = true;
@@ -668,20 +696,7 @@ fn prove(
                 } => {
                     falsified = true;
                     println!("falsified  {title}: false in step {step} of this run");
-                    for row in text::write_trace(trace).lines() {
-                        println!("             {row}");
-                    }
-                    match replay {
-                        Replay::Confirmed => {}
-                        Replay::Undetermined(reason) => {
-                            println!(
-                                "           note: the interpreter could not confirm this run: {reason}"
-                            );
-                        }
-                        Replay::Contradicted => println!(
-                            "           internal error: the interpreter finds the property true on this run; please report it"
-                        ),
-                    }
+                    print_run(trace, replay, "the property true on this run");
                 }
             }
         }
@@ -692,6 +707,34 @@ fn prove(
         ExitCode::from(EXIT_UNKNOWN)
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+/// A run under its verdict, and what the interpreter made of it; `contrary`
+/// is what it finds if it disagrees.
+fn print_run(trace: &lustre_core::trace::Trace, replay: &Replay, contrary: &str) {
+    for row in text::write_trace(trace).lines() {
+        println!("             {row}");
+    }
+    match replay {
+        Replay::Confirmed => {}
+        Replay::Undetermined(reason) => {
+            println!("           note: the interpreter could not confirm this run: {reason}");
+        }
+        Replay::Contradicted => println!(
+            "           internal error: the interpreter finds {contrary}; please report it"
+        ),
+    }
+}
+
+/// That a reachability property is false in the steps it looks in, counted
+/// from 0: "false in steps 2 to 8 of every run".
+fn nowhere(first: usize, last: Option<usize>) -> String {
+    match (first, last) {
+        (0, None) => "false in every step of every run".to_owned(),
+        (first, None) => format!("false in every run from step {first} on"),
+        (first, Some(last)) if first == last => format!("false in step {first} of every run"),
+        (first, Some(last)) => format!("false in steps {first} to {last} of every run"),
     }
 }
 
@@ -708,9 +751,13 @@ fn what(kind: &Kind, name: Option<&str>, contract: Option<&str>) -> String {
         .map(|contract| format!(" of {contract}"))
         .unwrap_or_default();
     match kind {
-        Kind::Property => match name {
+        Kind::Property | Kind::Reachable { .. } => match name {
             Some(name) => format!("\"{name}\""),
             None => "property".to_owned(),
+        },
+        Kind::Guard => match name {
+            Some(name) => format!("guard of \"{name}\""),
+            None => "guard".to_owned(),
         },
         Kind::Subrange => format!("\"{}\"", name.unwrap_or("subrange")),
         Kind::Refinement => format!("\"{}\"", name.unwrap_or("refinement")),

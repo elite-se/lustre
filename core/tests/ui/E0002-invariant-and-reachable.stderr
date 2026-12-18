@@ -1,0 +1,12 @@
+error[E0002]: expected a string or an expression, found `reachable`
+ --> E0002-invariant-and-reachable.lus:5:19
+  |
+5 |   check invariant reachable y = 0;
+  |                   ^^^^^^^^^ expected a string or an expression
+  |
+  = note: a property is an invariant or a reachability property, not both
+help: look for the expression
+  |
+5 -   check invariant reachable y = 0;
+5 +   check reachable y = 0;
+  |

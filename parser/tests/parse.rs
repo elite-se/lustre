@@ -1,8 +1,8 @@
 use lustre_parser::ast::{
-    Clock, ClockValue, Declaration, Expr, ExprKind, Item, MachineType, Node, NodeKind, Program,
-    TypeKind, UnaryOp, VarDecl,
+    Bound, Clock, ClockValue, Declaration, Expr, ExprKind, Item, MachineType, Node, NodeKind,
+    Program, PropertyKind, TypeKind, UnaryOp, VarDecl,
 };
-use lustre_parser::{Dialect, Parsed, Severity, parse};
+use lustre_parser::{Dialect, Parsed, Severity, Span, parse};
 
 const COUNTER: &str = include_str!("data/counter.lus");
 
@@ -1297,4 +1297,66 @@ fn any_choose_and_ascriptions_parse_as_in_kind2() {
     assert_eq!(tree_of("(a + b : int)"), "(: (Add a b) Int)");
     // Parentheses without a type stay what they were.
     assert_eq!(tree_of("(a + b) * c"), "(Mul (Add a b) c)");
+}
+
+#[test]
+fn reachability_properties_parse_as_in_kind2() {
+    let source = "
+node n(x: int) returns (y: int);
+let
+  y = x;
+  check reachable y = 2;
+  check reachable \"r\" y = 3 from 2 within 8;
+  --%PROPERTY reachable y = 4 at 3;
+  (*%PROPERTY reachable y = 5 within 6; *)
+  check \"p\" y > 0 provided x > 0;
+tel
+";
+    let parsed = parse_ok(source);
+    let properties: Vec<(Option<&str>, PropertyKind, String)> = nodes(&parsed.program)[0]
+        .body
+        .iter()
+        .filter_map(|item| match item {
+            Item::Property(property) => Some((
+                property.name.as_deref(),
+                match property.kind {
+                    // The place of a bound is checked apart.
+                    PropertyKind::Reachable(Some(bound)) => PropertyKind::Reachable(Some(Bound {
+                        span: Span::new(0, 0),
+                        ..bound
+                    })),
+                    kind => kind,
+                },
+                sexp(&property.expr),
+            )),
+            _ => None,
+        })
+        .collect();
+    let bound = |first, last| {
+        PropertyKind::Reachable(Some(Bound {
+            first,
+            last,
+            span: Span::new(0, 0),
+        }))
+    };
+    assert_eq!(
+        properties,
+        [
+            (None, PropertyKind::Reachable(None), "(Eq y 2)".to_owned()),
+            (Some("r"), bound(2, Some(8)), "(Eq y 3)".to_owned()),
+            (None, bound(3, Some(3)), "(Eq y 4)".to_owned()),
+            (None, bound(0, Some(6)), "(Eq y 5)".to_owned()),
+            // As in Kind 2: `q => p`, and the guard `q`, at its own place.
+            (
+                Some("p"),
+                PropertyKind::Invariant,
+                "(Implies (Gt x 0) (Gt y 0))".to_owned()
+            ),
+            (Some("p"), PropertyKind::Guard, "(Gt x 0)".to_owned()),
+        ]
+    );
+    let Item::Property(guard) = nodes(&parsed.program)[0].body.last().unwrap() else {
+        panic!("expected a property");
+    };
+    assert_eq!(guard.span.text(source), "x > 0");
 }

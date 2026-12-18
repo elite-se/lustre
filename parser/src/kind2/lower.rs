@@ -542,7 +542,7 @@ impl Lowerer<'_> {
         let items: Vec<BodyItem> = ctx
             .bodyItem_all()
             .iter()
-            .filter_map(|item| self.item(item))
+            .flat_map(|item| self.items(item))
             .collect();
         let declared = inputs
             .iter()
@@ -640,7 +640,7 @@ impl Lowerer<'_> {
                 body: frame
                     .bodyItem_all()
                     .iter()
-                    .filter_map(|item| self.item(item))
+                    .flat_map(|item| self.items(item))
                     .collect(),
                 keyword,
             }));
@@ -653,19 +653,138 @@ impl Lowerer<'_> {
                 span,
             })));
         }
-        let property = ctx.property()?;
-        let span = ctx_span(&*property);
-        let name = property
+        None
+    }
+
+    /// The items of a body item: one, or two for `check p provided q`.
+    fn items(&mut self, ctx: &BodyItemContextAll<'_>) -> Vec<BodyItem> {
+        match ctx.property() {
+            Some(property) => self.property(&property),
+            None => self.item(ctx).into_iter().collect(),
+        }
+    }
+
+    /// `check p;`, `check reachable p from 2;`, or, as in Kind 2, `check p
+    /// provided q;` as `q => p` and the guard `q`, which is to be reachable.
+    fn property(&mut self, ctx: &PropertyContextAll<'_>) -> Vec<BodyItem> {
+        let span = ctx_span(ctx);
+        let name = ctx
             .name
             .as_deref()
             .and_then(real_token)
             .map(|name| name.get_text().trim_matches('"').to_owned());
-        let expr = self.operand(property.expr(), span);
-        Some(BodyItem::Item(ast::Item::Property(ast::Property {
-            name,
-            expr,
-            span,
-        })))
+        let expr = self.operand(ctx.expr(0), span);
+        let item = |name, kind, expr, span| {
+            BodyItem::Item(ast::Item::Property(ast::Property {
+                name,
+                kind,
+                expr,
+                span,
+            }))
+        };
+        if ctx.reachable.is_some() {
+            let bound = ctx.bound().and_then(|bound| self.bound(&bound));
+            if let (Some(provided), Some(guard)) = (ctx.provided.as_deref(), ctx.guard.as_deref()) {
+                let at = Span::new(token_span(provided).start, expr_span(guard).end);
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        codes::SYNTAX_ERROR,
+                        "a reachability property has no `provided`",
+                        at,
+                    )
+                    .label("only an invariant has a guard")
+                    .note("as in Kind 2, `check p provided q;` checks `p` where `q` holds, and that some run reaches `q`")
+                    .help("look for both together: `check reachable p and q;`"),
+                );
+            }
+            return vec![item(name, ast::PropertyKind::Reachable(bound), expr, span)];
+        }
+        if let Some(bound) = ctx.bound() {
+            let mut diagnostic = Diagnostic::error(
+                codes::SYNTAX_ERROR,
+                "only a reachability property has a bound",
+                ctx_span(&*bound),
+            )
+            .label("the steps in which `check reachable` looks")
+            .note("as in Kind 2, an invariant holds in every step");
+            diagnostic = match ctx.invariant.as_deref() {
+                Some(invariant) => diagnostic.suggest(
+                    "look for the expression",
+                    token_span(invariant),
+                    "reachable",
+                ),
+                None => {
+                    let after = token_span(&*ctx.start()).end;
+                    diagnostic.suggest(
+                        "look for the expression",
+                        Span::new(after, after),
+                        " reachable",
+                    )
+                }
+            };
+            self.diagnostics.push(diagnostic);
+        }
+        let Some(guard) = ctx.guard.as_deref() else {
+            return vec![item(name, ast::PropertyKind::Invariant, expr, span)];
+        };
+        let guard = self.expr(guard);
+        let provided = ctx.provided.as_deref().map_or(guard.span, token_span);
+        let implication = ast::Expr {
+            span: Span::new(expr.span.start, guard.span.end),
+            kind: ast::ExprKind::Binary {
+                op: ast::BinaryOp::Implies,
+                op_span: provided,
+                lhs: Box::new(guard.clone()),
+                rhs: Box::new(expr),
+            },
+        };
+        let guard_span = guard.span;
+        vec![
+            item(
+                name.clone(),
+                ast::PropertyKind::Invariant,
+                implication,
+                span,
+            ),
+            item(name, ast::PropertyKind::Guard, guard, guard_span),
+        ]
+    }
+
+    /// `from 2 within 8`, `within 8`, `at 3`.
+    fn bound(&mut self, ctx: &BoundContextAll<'_>) -> Option<ast::Bound> {
+        let first = self.step(ctx.first.as_deref())?;
+        let last = self.step(ctx.last.as_deref())?;
+        // `at 3` is from step 3 within step 3.
+        let last = match ctx.at.is_some() {
+            true => first,
+            false => last,
+        };
+        Some(ast::Bound {
+            first: first.unwrap_or(0),
+            last,
+            span: ctx_span(ctx),
+        })
+    }
+
+    /// The step a bound names, if it names one; `None` if it is too large.
+    fn step<T: Token<Data = str> + ?Sized>(&mut self, token: Option<&T>) -> Option<Option<usize>> {
+        let Some(token) = token.and_then(real_token) else {
+            return Some(None);
+        };
+        match token.get_text().parse() {
+            Ok(step) => Some(Some(step)),
+            Err(_) => {
+                self.diagnostics.push(
+                    Diagnostic::error(
+                        codes::UNSUPPORTED,
+                        "this step is too large",
+                        token_span(token),
+                    )
+                    .label(format!("at most {}", usize::MAX)),
+                );
+                None
+            }
+        }
     }
 
     /// `any { v: T | p }`, `choose { ... }`, or `any@<T>`, where a refinement
@@ -731,7 +850,7 @@ impl Lowerer<'_> {
             branch
                 .bodyItem_all()
                 .iter()
-                .filter_map(|item| self.item(item))
+                .flat_map(|item| self.items(item))
                 .collect()
         })
         .unwrap_or_default()

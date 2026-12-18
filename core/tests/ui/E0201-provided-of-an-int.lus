@@ -1,0 +1,6 @@
+-- As in Kind 2, both sides of `provided` are `bool`.
+node n(x: int) returns (y: int);
+let
+  y = x;
+  check y provided x > 0;
+tel

@@ -166,3 +166,26 @@ fn sim_leaves_narrowed_output_subranges_unchecked_like_kind2() {
         "{stderr}"
     );
 }
+
+#[test]
+fn sim_reports_what_a_run_reaches_and_fails_on_none() {
+    let output = lustre(&["sim", "reachable.lus", "--input", "reachable.csv"]);
+    assert_eq!(
+        text(&output.stdout),
+        "step,go,x,y,z\n0,true,1,0,0\n1,true,1,1,1\n2,false,-1,2,1\n3,true,1,3,2\n"
+    );
+    // A run that does not reach something breaks nothing.
+    assert_eq!(
+        text(&output.stderr),
+        "\"two\" at reachable.lus:14:3 is reached in step 2
+the property at reachable.lus:15:3 is not reached in these 4 steps
+the property at reachable.lus:16:3 is not reached in these 4 steps
+the property at reachable.lus:17:3 is not reached in these 4 steps
+\"small\" at reachable.lus:18:3 holds in all 4 steps
+the guard of \"small\" at reachable.lus:18:33 is reached in step 0
+\"never\" at reachable.lus:19:3 holds in all 4 steps
+the guard of \"never\" at reachable.lus:19:33 is not reached in these 4 steps
+"
+    );
+    assert_eq!(output.status.code(), Some(0));
+}

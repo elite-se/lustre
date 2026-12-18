@@ -1,0 +1,5 @@
+error[E0201]: mismatched types
+ --> E0201-provided-of-an-int.lus:5:9
+  |
+5 |   check y provided x > 0;
+  |         ^ expected `bool`, found `int`

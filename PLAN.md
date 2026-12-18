@@ -670,7 +670,7 @@ word. Such a comment now gets warning `W0006`: the contract is ignored.
 - Counterexamples for properties of called nodes are not replayed; the interpreter
   reports only the properties of the node it runs.
 - Kind 2's other property forms (`check reachable`, `check ... provided`) are not
-  parsed.
+  parsed. Done in M8 (section 7.27).
 
 ### 7.7 M4 results
 
@@ -1274,7 +1274,7 @@ accepts and proves nearly all of it. 74 probes, each run through Kind 2:
 | `if c then ... elsif ... else ... fi`, `when c then ... else ... end`, `cond \| c: ... otherwise: ... end`, `frame (y) init let ... tel` in node bodies | Accepted; a variable that a branch does not define keeps its value in a frame. | Done (section 7.24). |
 | `subtype { n: int \| p }`, `x: int \| p` | Inputs assume it, outputs and locals check it (`SubType` properties). | Done (section 7.25), but for arrays of unknown size. |
 | `any { ... }`, `choose { ... }`, `any@<T>` | Generated nodes with a guarantee (`lustreGenNodes.ml`). | Done (section 7.26), but the interpreter runs none. |
-| `check reachable p` with `from`, `within`, `at`; `check p provided q` | Reachability verdicts (reachable at step k, unreachable); `provided` checks that its guard is reachable too. | Medium: new property kinds, in the prover, the reports and the web app. |
+| `check reachable p` with `from`, `within`, `at`; `check p provided q` | Reachability verdicts (reachable at step k, unreachable); `provided` checks that its guard is reachable too. | Done (section 7.27). |
 | Tuples: `[int, bool]`, `'(x, true)`, `t[0]` | Accepted. | Medium. |
 | Functional updates: `r[a := x]`, `a[1 := x]` | Accepted. | Medium. |
 | Polymorphism: `node id<T>(x: T)`, `id@<int>(x)` or `id(x)`, `type Pair<T> = ...`, `contract c<T>`, `Box@<int> { ... }` | Accepted; `node f = id<int>;` is not supported. | Large: type parameters and inference. |
@@ -1393,6 +1393,26 @@ refinement types. 37 probes, the test program `generated.lus` and the corpus pro
   `check f(x) >= 0 or true;` drops the checks of the call. Here the call stays, with
   its checks. Found with the probes of this milestone; to be matched, or listed,
   in M9.
+
+### 7.27 M8 results: reachability properties
+
+**`check reachable` and `provided` read as in Kind 2**: 26 probes, the test program
+`reachable.lus` and its simulation agree with Kind 2, verdict for verdict, at the
+same lines.
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| `check reachable p;`, also `--%PROPERTY reachable p;` and in a block comment: the property `not p`, whose counterexample is a run that reaches `p`. `reachable` with the step, or `unreachable`. | Same. The witness is shown and replayed by the interpreter, as a counterexample is. |
+| `from 7`, `within 3`, `at 4`, `from 2 within 8`: a counter of the steps of the node's instance, from 0, added to the node; `not p or counter < 2 or counter > 8`. A clocked call counts its own steps. In a function, a bound is an error. | Same, the counter a memory of the encoding, made only where a bound reads it. In a function, E0210 at the bound. |
+| `check p provided q;` (not in a block comment): the invariant `q => p` and the reachability of `q`, named `Guard of ...`, at `q`. `p` and `q` are each a `bool`. | Same; the guard is reported as `guard of "name"`. |
+| An unreachable property, and an unreachable mode, is a failure: exit code 40. | Same: exit code 1. Before, an unreachable mode exited with 0. |
+| `reachable`, `provided`, `from`, `within`, `at` are keywords. | Same. |
+
+- **The simulation** reports the step that reaches a reachability property, or that
+  none does; a run that reaches nothing breaks nothing. Kind 2's interpreter
+  reports no properties.
+- **Kind 2's own slips**, not repeated: its summary says `unreachable at step 1`
+  for `at 0`, and warns twice about a `pre` in a guard.
 
 ## 8. Risks
 

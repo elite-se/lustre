@@ -274,6 +274,15 @@ fn syntax_error(
         text => format!("`{text}`"),
     };
     let expected = describe_expected(expected_names);
+    // At the end of a property, the parser wants `;` or an ending that is
+    // left unsaid: a missing `;`, as where `;` is all it wants.
+    let ending = expected_names
+        .iter()
+        .any(|name| ENDINGS.contains(&name.as_str()));
+    let kind = match kind {
+        Kind::Mismatched if ending && expected == "`;`" => Kind::Missing,
+        kind => kind,
+    };
 
     // `1.`: Kind 2 wants a digit after the point. The lexer reads a number
     // and a `.` that starts a field.
@@ -382,6 +391,19 @@ fn syntax_error(
                         "a case of `merge c (...) (...)` is a value of `c`, `->` and an expression",
                     )
                     .help("write `merge c (true -> a) (false -> b)`, or `merge(c; a; b)`");
+            }
+            // `check invariant reachable p;`: one or the other.
+            if found_span.text(source) == "reachable"
+                && source[..found_span.start].trim_end().ends_with("invariant")
+            {
+                let invariant = source[..found_span.start].trim_end().len() - "invariant".len();
+                return diagnostic
+                    .note("a property is an invariant or a reachability property, not both")
+                    .suggest(
+                        "look for the expression",
+                        Span::new(invariant, found_span.start),
+                        "",
+                    );
             }
             // Where a name could stand, a clock keyword was meant as one.
             if KEYWORDS.contains(&found_span.text(source)) && expected.contains("identifier") {
@@ -566,7 +588,7 @@ pub(super) fn is_weak_resume_point(display_name: &str) -> bool {
     }) || FOREIGN.contains(&display_name)
 }
 
-/// Keywords of clocks, which a reader may take for names.
+/// Keywords that a reader may take for names.
 const KEYWORDS: &[&str] = &[
     "when",
     "current",
@@ -579,6 +601,11 @@ const KEYWORDS: &[&str] = &[
     "default",
     "param",
     "invariant",
+    "reachable",
+    "provided",
+    "from",
+    "within",
+    "at",
 ];
 
 /// The words of the `RESERVED` token in `Kind2.g4`.
@@ -586,11 +613,6 @@ const RESERVED: &[&str] = &[
     "in",
     "forall",
     "exists",
-    "at",
-    "within",
-    "from",
-    "provided",
-    "reachable",
     "assumption_vars",
     "opaque",
     "transparent",
@@ -600,6 +622,9 @@ const RESERVED: &[&str] = &[
     "map",
     "set",
 ];
+
+/// The words that may end a property before its `;`.
+const ENDINGS: &[&str] = &["'at'", "'from'", "'within'", "'provided'"];
 
 /// Operators that the grammar accepts only to report them (see `lower.rs`).
 /// They must never be offered as something the parser expected.
@@ -613,6 +638,11 @@ fn describe_expected(names: &[String]) -> String {
         .map(String::as_str)
         .filter(|name| !FOREIGN.contains(name))
         .collect();
+    // A property may end in a bound or a guard, but rarely does: where `;`
+    // is expected, they are noise.
+    if names.contains(&"';'") {
+        names.retain(|name| !ENDINGS.contains(name));
+    }
 
     let mut groups = Vec::new();
     for group in GROUPS {

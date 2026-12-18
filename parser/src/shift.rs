@@ -364,9 +364,13 @@ impl Shift for Item {
             }
             Item::Property(Property {
                 name: _,
+                kind,
                 expr,
                 span,
             }) => {
+                if let PropertyKind::Reachable(Some(bound)) = kind {
+                    bound.span.shift(by);
+                }
                 expr.shift(by);
                 span.shift(by);
             }

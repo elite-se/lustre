@@ -450,7 +450,31 @@ pub struct Assert {
 pub struct Property {
     /// The name given to the property, without the quotes.
     pub name: Option<String>,
+    pub kind: PropertyKind,
     pub expr: Expr,
+    pub span: Span,
+}
+
+/// What a property claims of its expression. As in Kind 2, `check p provided
+/// q;` is two properties: `q => p`, an invariant, and the guard `q`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PropertyKind {
+    /// `check p;`: true in every step of every run.
+    Invariant,
+    /// `check reachable p;`: true in some step of some run, in the steps of
+    /// the bound if it has one.
+    Reachable(Option<Bound>),
+    /// The guard `q` of `check p provided q;`: true in some step of some run.
+    Guard,
+}
+
+/// `from 2 within 8`, `within 8`, `at 3`: the steps of a run, counted from 0,
+/// in which `check reachable` looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bound {
+    pub first: usize,
+    /// The last step, if any.
+    pub last: Option<usize>,
     pub span: Span,
 }
 

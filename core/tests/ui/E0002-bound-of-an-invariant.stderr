@@ -1,0 +1,20 @@
+error[E0002]: only a reachability property has a bound
+ --> E0002-bound-of-an-invariant.lus:6:15
+  |
+6 |   check y = 0 within 3;
+  |               ^^^^^^^^ the steps in which `check reachable` looks
+  |
+  = note: as in Kind 2, an invariant holds in every step
+help: look for the expression
+  |
+6 |   check reachable y = 0 within 3;
+  |         +++++++++
+
+error[E0002]: a reachability property has no `provided`
+ --> E0002-bound-of-an-invariant.lus:7:25
+  |
+7 |   check reachable y = 0 provided x > 0;
+  |                         ^^^^^^^^^^^^^^ only an invariant has a guard
+  |
+  = note: as in Kind 2, `check p provided q;` checks `p` where `q` holds, and that some run reaches `q`
+  = help: look for both together: `check reachable p and q;`

@@ -46,6 +46,14 @@ const keywords = new Set([
   "otherwise",
   "end",
   "frame",
+  "subtype",
+  "any",
+  "choose",
+  "reachable",
+  "provided",
+  "from",
+  "within",
+  "at",
 ]);
 const types = new Set([
   "bool",

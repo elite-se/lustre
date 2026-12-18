@@ -24,7 +24,16 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 
-import type { CheckResult, Diagnostic, Fix, Outcome, Place, Run, Trace } from "./engine";
+import type {
+  CheckResult,
+  Diagnostic,
+  Fix,
+  KindReport,
+  Outcome,
+  Place,
+  Run,
+  Trace,
+} from "./engine";
 import { explain } from "./engine";
 import type { Cell } from "./inputs";
 import { describeProperty } from "./properties";
@@ -286,10 +295,27 @@ const verdictStyle = {
   valid: "bg-emerald-600/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
   reachable: "bg-emerald-600/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
   falsified: "bg-destructive/10 text-destructive dark:bg-destructive/20",
-  // A mode that is never active is a mistake in the contract, not in the node.
+  // As in Kind 2, a failure; for a mode, a mistake in the contract rather than
+  // in the node.
   unreachable: "bg-amber-500/10 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300",
   unknown: "bg-amber-500/10 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300",
 };
+
+/** That a reachability property is false in the steps it looks in. */
+function nowhere(kind: KindReport): string {
+  if (kind.kind !== "reachable") {
+    return "False in every step of every run.";
+  }
+  const { first, last } = kind;
+  if (last === null) {
+    return first === 0
+      ? "False in every step of every run."
+      : `False in every run from step ${first} on.`;
+  }
+  return first === last
+    ? `False in step ${first} of every run.`
+    : `False in steps ${first} to ${last} of every run.`;
+}
 
 export function ProofPanel({ outcomes, reveal }: { outcomes: Outcome[]; reveal: Reveal }) {
   if (outcomes.length === 0) {
@@ -333,14 +359,29 @@ export function ProofPanel({ outcomes, reveal }: { outcomes: Outcome[]; reveal: 
                   ).
                 </p>
               )}
-              {verdict.kind === "unreachable" && (
-                <p>
-                  Active in no step of any run: its <Rich text="`require`" />s never hold together.
-                </p>
-              )}
+              {verdict.kind === "unreachable" &&
+                (outcome.kind.kind === "modeReachable" ? (
+                  <p>
+                    Active in no step of any run: its <Rich text="`require`" />s never hold
+                    together.
+                  </p>
+                ) : (
+                  <p>{nowhere(outcome.kind)}</p>
+                ))}
               {verdict.kind === "reachable" && (
                 <>
-                  <p>Active in step {verdict.step} of this run.</p>
+                  {outcome.kind.kind === "modeReachable" ? (
+                    <p>Active in step {verdict.step} of this run.</p>
+                  ) : (
+                    <p>
+                      True in step {verdict.step} of this run.
+                      {verdict.replay === "confirmed" && " The interpreter confirms it."}
+                      {verdict.replay === "undetermined" &&
+                        ` The interpreter could not confirm it: ${verdict.note}`}
+                      {verdict.replay === "contradicted" &&
+                        " Internal error: the interpreter finds that the run does not reach it."}
+                    </p>
+                  )}
                   <TraceView trace={verdict.trace} highlight={verdict.step} />
                 </>
               )}
@@ -480,9 +521,13 @@ export function SimulationPanel({
                   <Rich text={describeProperty(property.kind, property.name, null)} />{" "}
                   {property.violatedAt !== null
                     ? `false in step ${property.violatedAt}`
-                    : property.undefinedAt !== null
-                      ? `no value in step ${property.undefinedAt}`
-                      : `holds in all ${run.trace.steps.length} steps`}
+                    : property.reachedAt !== null
+                      ? `reached in step ${property.reachedAt}`
+                      : property.undefinedAt !== null
+                        ? `no value in step ${property.undefinedAt}`
+                        : property.kind.kind === "reachable" || property.kind.kind === "guard"
+                          ? `not reached in these ${run.trace.steps.length} steps`
+                          : `holds in all ${run.trace.steps.length} steps`}
                 </button>
               </li>
             ))}

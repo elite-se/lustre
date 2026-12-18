@@ -72,8 +72,12 @@ pub struct PropertyResult {
     /// The name the property is given in the source, if any.
     pub name: Option<String>,
     pub kind: Kind,
-    /// The first step in which the property was false, counted from 0.
+    /// The first step in which the property was false, counted from 0. A
+    /// reachability property is never violated.
     pub violated_at: Option<usize>,
+    /// For a reachability property: the first step in which what it looks
+    /// for was true, among the steps it looks in.
+    pub reached_at: Option<usize>,
     /// The first step in which the property had no value.
     pub undefined_at: Option<usize>,
 }
@@ -125,9 +129,18 @@ fn property_kind(analysis: &Analysis, span: Span) -> Kind {
         .program
         .nodes()
         .flat_map(|node| &node.body)
-        .any(|item| matches!(item, ast::Item::Property(property) if property.span == span));
-    if written {
-        return Kind::Property;
+        .find_map(|item| match item {
+            ast::Item::Property(property) if property.span == span => Some(property.kind),
+            _ => None,
+        });
+    match written {
+        Some(ast::PropertyKind::Invariant) => return Kind::Property,
+        Some(ast::PropertyKind::Reachable(bound)) => {
+            let (first, last) = bound.map_or((0, None), |bound| (bound.first, bound.last));
+            return Kind::Reachable { first, last };
+        }
+        Some(ast::PropertyKind::Guard) => return Kind::Guard,
+        None => {}
     }
     let contract_items = analysis
         .contracts
@@ -383,13 +396,26 @@ pub fn simulate(
                     kind: property_kind(analysis, span),
                     name: property_name(analysis, node, span),
                     violated_at: None,
+                    reached_at: None,
                     undefined_at: None,
                 });
             }
             let property = &mut properties[index];
-            match value {
-                Value::Bool(false) => property.violated_at = property.violated_at.or(Some(step)),
-                Value::Bool(true) => {}
+            let looked_in = match property.kind {
+                Kind::Reachable { first, last } => {
+                    Some(step >= first && last.is_none_or(|last| step <= last))
+                }
+                Kind::Guard => Some(true),
+                _ => None,
+            };
+            match (value, looked_in) {
+                (Value::Bool(true), Some(true)) => {
+                    property.reached_at = property.reached_at.or(Some(step));
+                }
+                (Value::Bool(_), Some(_)) | (Value::Bool(true), None) => {}
+                (Value::Bool(false), None) => {
+                    property.violated_at = property.violated_at.or(Some(step));
+                }
                 _ => property.undefined_at = property.undefined_at.or(Some(step)),
             }
         }

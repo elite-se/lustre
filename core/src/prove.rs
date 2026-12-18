@@ -105,8 +105,8 @@ pub enum Replay {
     Confirmed,
     /// The interpreter cannot decide, for the reason given.
     Undetermined(String),
-    /// The interpreter finds the property true. The encoding or the
-    /// interpreter is wrong.
+    /// The interpreter finds the property true, or, for reachability, that
+    /// the run does not reach it. The encoding or the interpreter is wrong.
     Contradicted,
 }
 
@@ -130,6 +130,25 @@ pub enum Kind {
     ModeReachable { mode: String },
     /// In every step, one of the modes of the contract is active.
     OneModeActive,
+    /// `check reachable e;`: whether `e` is true in some step of some run,
+    /// one of the steps `first` to `last`, or from `first` on. Its verdict is
+    /// [`Verdict::Reachable`] or [`Verdict::Unreachable`].
+    Reachable { first: usize, last: Option<usize> },
+    /// The guard `q` of `check p provided q;`: whether `q` is true in some
+    /// step of some run. Its verdict is [`Verdict::Reachable`] or
+    /// [`Verdict::Unreachable`].
+    Guard,
+}
+
+impl Kind {
+    /// Whether the verdict says whether a run reaches something, rather than
+    /// whether something holds in every run.
+    pub fn is_reachability(&self) -> bool {
+        matches!(
+            self,
+            Kind::ModeReachable { .. } | Kind::Reachable { .. } | Kind::Guard
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,9 +164,15 @@ pub enum Verdict {
         trace: Trace,
         replay: Replay,
     },
-    /// A mode is active in step `step` of the run in `trace`.
-    Reachable { step: usize, trace: Trace },
-    /// A mode is active in no step of any run.
+    /// A mode is active, or what a reachability property looks for is true,
+    /// in step `step` of the run in `trace`.
+    Reachable {
+        step: usize,
+        trace: Trace,
+        replay: Replay,
+    },
+    /// A mode is active, or what a reachability property looks for is true,
+    /// in no step of any run.
     Unreachable,
     /// Neither proved nor refuted, for the reason given.
     Unknown(String),
@@ -254,18 +279,34 @@ fn outcomes_of(
         .zip(verdicts)
         .enumerate()
         .map(|(index, (property, verdict))| {
+            let reachability = property.kind.is_reachability();
             let verdict = verdict.unwrap_or_else(|| {
-                Verdict::Unknown(format!(
-                    "no counterexample of up to {} steps exists, and the property is not {max_depth}-inductive",
-                    max_depth + 1
-                ))
+                Verdict::Unknown(match reachability {
+                    true => format!(
+                        "no run of up to {} steps reaches it, and that none does is not {max_depth}-inductive",
+                        max_depth + 1
+                    ),
+                    false => format!(
+                        "no counterexample of up to {} steps exists, and the property is not {max_depth}-inductive",
+                        max_depth + 1
+                    ),
+                })
             });
-            // A mode is reachable if "it is never active" is false.
-            let verdict = match (&property.kind, verdict) {
-                (Kind::ModeReachable { .. }, Verdict::Falsified { step, trace, .. }) => {
-                    Verdict::Reachable { step, trace }
-                }
-                (Kind::ModeReachable { .. }, Verdict::Valid { .. }) => Verdict::Unreachable,
+            // Something is reachable if "it is never there" is false.
+            let verdict = match (reachability, verdict) {
+                (
+                    true,
+                    Verdict::Falsified {
+                        step,
+                        trace,
+                        replay,
+                    },
+                ) => Verdict::Reachable {
+                    step,
+                    trace,
+                    replay,
+                },
+                (true, Verdict::Valid { .. }) => Verdict::Unreachable,
                 (_, verdict) => verdict,
             };
             Outcome {
@@ -589,7 +630,11 @@ pub(crate) async fn counterexample<S: SolverSession>(
                 .properties
                 .iter()
                 .find(|result| result.span == checked.span);
-            let first_false = result.and_then(|result| result.violated_at);
+            // A run that reaches something is the counterexample of "never".
+            let first_false = match checked.kind.is_reachability() {
+                true => result.and_then(|result| result.reached_at),
+                false => result.and_then(|result| result.violated_at),
+            };
             let undefined = result.and_then(|result| result.undefined_at);
             if first_false == Some(k) {
                 Replay::Confirmed

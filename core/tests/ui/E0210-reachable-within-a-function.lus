@@ -1,0 +1,6 @@
+-- As in Kind 2, a function keeps no count of its steps.
+function f(x: int) returns (y: int);
+let
+  y = x;
+  check reachable y = 3 within 2;
+tel

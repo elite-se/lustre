@@ -1,0 +1,8 @@
+-- As in Kind 2, a bound belongs to `check reachable`, `provided` to an
+-- invariant, and a property is one or the other.
+node n(x: int) returns (y: int);
+let
+  y = x;
+  check y = 0 within 3;
+  check reachable y = 0 provided x > 0;
+tel

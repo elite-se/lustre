@@ -18,6 +18,26 @@ function tokens(line: string): [string, string | null][] {
   return result;
 }
 
+test("the keywords of Kind 2's property forms", () => {
+  expect(tokens("check reachable x from 2 within 8;")).toEqual([
+    ["check", "keyword"],
+    ["reachable", "keyword"],
+    ["x", "variableName"],
+    ["from", "keyword"],
+    ["2", "number"],
+    ["within", "keyword"],
+    ["8", "number"],
+    [";", null],
+  ]);
+  expect(tokens("check y provided x;")).toEqual([
+    ["check", "keyword"],
+    ["y", "variableName"],
+    ["provided", "keyword"],
+    ["x", "variableName"],
+    [";", null],
+  ]);
+});
+
 test("keywords, types, numbers, operators and names", () => {
   expect(tokens("x = 0 -> pre x + 1.5;")).toEqual([
     ["x", "variableName"],

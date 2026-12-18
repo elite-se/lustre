@@ -142,10 +142,21 @@ frameBlock
     ;
 
 // Also in a block comment, one property each: `(*%PROPERTY e; *)`. Kind 2
-// allows `invariant` before the name, which changes nothing.
+// allows `invariant` before the name, which changes nothing; a bound only
+// after `reachable`, and `provided` only after neither and outside a block
+// comment. One alternative for all, so that a mistake after `check` reads as
+// one error; the lowering code reports a bound or `provided` out of place.
 property
-    : ('check' | PROPERTY) 'invariant'? name=STRING? expr ';'
-    | PROPERTY_BLOCK 'invariant'? name=STRING? expr ';' BLOCK_CLOSE
+    : ('check' | PROPERTY) (reachable='reachable' | invariant='invariant')? name=STRING? expr
+      (provided='provided' guard=expr | bound)? ';'
+    | PROPERTY_BLOCK (reachable='reachable' | 'invariant')? name=STRING? expr bound? ';' BLOCK_CLOSE
+    ;
+
+// The steps of a run, counted from 0, in which `check reachable` looks.
+bound
+    : 'from' first=INT ('within' last=INT)?
+    | 'within' last=INT
+    | at='at' first=INT
     ;
 
 // Marks the node as the one to analyse.
@@ -185,7 +196,7 @@ INCLUDE : 'include' [ \t\r\n]* '"' ~["\r\n]* '"'? ;
 // yet. No rule uses them, so they are never names.
 RESERVED
     : 'in' | 'forall'
-    | 'exists' | 'at' | 'within' | 'from' | 'provided' | 'reachable'
+    | 'exists'
     | 'assumption_vars' | 'opaque' | 'transparent'
     | 'uint' | 'sint'
     | 'history' | 'map' | 'set'

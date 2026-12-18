@@ -241,6 +241,9 @@ pub struct PropertyRunReport {
     pub kind: KindReport,
     /// The first step in which the property was false.
     pub violated_at: Option<usize>,
+    /// For a reachability property: the first step in which what it looks
+    /// for was true, among the steps it looks in.
+    pub reached_at: Option<usize>,
     /// The first step in which the property had no value.
     pub undefined_at: Option<usize>,
 }
@@ -280,6 +283,7 @@ impl RunReport {
                     name: property.name.clone(),
                     kind: (&property.kind).into(),
                     violated_at: property.violated_at,
+                    reached_at: property.reached_at,
                     undefined_at: property.undefined_at,
                 })
                 .collect(),
@@ -326,9 +330,17 @@ pub enum VerdictReport {
         /// Why the interpreter could not confirm the run, if it could not.
         note: Option<String>,
     },
-    /// A mode is active in step `step` of the run in `trace`.
-    Reachable { step: usize, trace: TraceReport },
-    /// A mode is active in no step of any run.
+    /// A mode is active, or what a reachability property looks for is true,
+    /// in step `step` of the run in `trace`.
+    Reachable {
+        step: usize,
+        trace: TraceReport,
+        replay: ReplayReport,
+        /// Why the interpreter could not confirm the run, if it could not.
+        note: Option<String>,
+    },
+    /// A mode is active, or what a reachability property looks for is true,
+    /// in no step of any run.
     Unreachable,
     /// Neither proved nor refuted.
     Unknown { reason: String },
@@ -358,6 +370,15 @@ pub enum KindReport {
     },
     /// One of the modes is active in every step.
     OneModeActive,
+    /// `check reachable e;`: whether `e` is true in some step, one of the
+    /// steps `first` to `last`, or from `first` on.
+    Reachable {
+        first: usize,
+        last: Option<usize>,
+    },
+    /// The guard `q` of `check p provided q;`: whether `q` is true in some
+    /// step.
+    Guard,
 }
 
 impl From<&Kind> for KindReport {
@@ -371,6 +392,11 @@ impl From<&Kind> for KindReport {
             Kind::Ensure { mode } => KindReport::Ensure { mode: mode.clone() },
             Kind::ModeReachable { mode } => KindReport::ModeReachable { mode: mode.clone() },
             Kind::OneModeActive => KindReport::OneModeActive,
+            Kind::Reachable { first, last } => KindReport::Reachable {
+                first: *first,
+                last: *last,
+            },
+            Kind::Guard => KindReport::Guard,
         }
     }
 }
@@ -396,10 +422,19 @@ impl OutcomeReport {
     pub fn of(node: &str, outcome: &Outcome, sources: &Sources) -> Self {
         let verdict = match &outcome.verdict {
             Verdict::Valid { depth } => VerdictReport::Valid { depth: *depth },
-            Verdict::Reachable { step, trace } => VerdictReport::Reachable {
-                step: *step,
-                trace: trace.into(),
-            },
+            Verdict::Reachable {
+                step,
+                trace,
+                replay,
+            } => {
+                let (replay, note) = replay_report(replay);
+                VerdictReport::Reachable {
+                    step: *step,
+                    trace: trace.into(),
+                    replay,
+                    note,
+                }
+            }
             Verdict::Unreachable => VerdictReport::Unreachable,
             Verdict::Unknown(reason) => VerdictReport::Unknown {
                 reason: reason.clone(),
@@ -409,13 +444,7 @@ impl OutcomeReport {
                 trace,
                 replay,
             } => {
-                let (replay, note) = match replay {
-                    Replay::Confirmed => (ReplayReport::Confirmed, None),
-                    Replay::Undetermined(reason) => {
-                        (ReplayReport::Undetermined, Some(reason.clone()))
-                    }
-                    Replay::Contradicted => (ReplayReport::Contradicted, None),
-                };
+                let (replay, note) = replay_report(replay);
                 VerdictReport::Falsified {
                     step: *step,
                     trace: trace.into(),
@@ -434,6 +463,14 @@ impl OutcomeReport {
             instance: outcome.instance.clone(),
             verdict,
         }
+    }
+}
+
+fn replay_report(replay: &Replay) -> (ReplayReport, Option<String>) {
+    match replay {
+        Replay::Confirmed => (ReplayReport::Confirmed, None),
+        Replay::Undetermined(reason) => (ReplayReport::Undetermined, Some(reason.clone())),
+        Replay::Contradicted => (ReplayReport::Contradicted, None),
     }
 }
 

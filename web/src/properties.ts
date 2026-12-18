@@ -14,7 +14,10 @@ export function describeProperty(
   const ofContract = contract?.startsWith("contract ") ? ` of ${contract}` : "";
   switch (kind.kind) {
     case "property":
+    case "reachable":
       return name === null ? "property" : `"${name}"`;
+    case "guard":
+      return named("guard");
     case "subrange":
       return `"${name ?? "subrange"}"`;
     case "refinement":

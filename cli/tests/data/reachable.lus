@@ -1,0 +1,20 @@
+-- Kind 2's reachability properties: `check reachable` with the steps it
+-- looks in, and `check ... provided`, whose guard is to be reachable.
+node tick(x: int) returns (n: int);
+let
+  n = 0 -> pre n + 1;
+  check reachable "second" n = 2 at 2;
+  check reachable "late" n = 2 at 3;
+tel
+
+node main(go: bool; x: int) returns (y: int; z: int);
+let
+  y = 0 -> pre y + 1;
+  z = (activate tick every go initial default 0)(x);
+  check reachable "two" y = 2;
+  check reachable y = 5 within 3;
+  check reachable y = 5 from 7;
+  check reachable y = 5 from 2 within 8;
+  check "small" z <= y provided x > 0;
+  check "never" y >= 0 provided y < 0;
+tel

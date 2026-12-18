@@ -941,11 +941,44 @@ impl Checker<'_> {
                 }
                 ast::Item::Assert(ast::Assert { expr, .. })
                 | ast::Item::Property(ast::Property { expr, .. }) => {
-                    let found = self.infer(expr, Some(scope), context);
-                    if !Type::Bool.accepts(&found) {
-                        self.mismatch(&Type::Bool, &found, expr, None);
+                    // `check p provided q;` is `q => p`: `p` and `q` are each
+                    // a `bool`, as written.
+                    let parts = match &expr.kind {
+                        ast::ExprKind::Binary {
+                            op: ast::BinaryOp::Implies,
+                            op_span,
+                            lhs,
+                            rhs,
+                        } if op_span.text(self.source) == "provided" => vec![&**rhs, &**lhs],
+                        _ => vec![expr],
+                    };
+                    for part in &parts {
+                        let found = self.infer(part, Some(scope), context);
+                        if !Type::Bool.accepts(&found) {
+                            self.mismatch(&Type::Bool, &found, part, None);
+                        }
+                    }
+                    if parts.len() > 1 {
+                        self.expressions.insert(expr.span, Type::Bool);
                     }
                 }
+            }
+            if let ast::Item::Property(ast::Property {
+                kind: ast::PropertyKind::Reachable(Some(bound)),
+                ..
+            }) = item
+                && context == Context::Function
+            {
+                self.out.push(
+                    Diagnostic::error(
+                        codes::STATE_IN_FUNCTION,
+                        "a function has no steps to count",
+                        bound.span,
+                    )
+                    .label("counts the steps of a run")
+                    .note("as in Kind 2, a function keeps no state, such as a count of its steps")
+                    .help("declare it with `node` instead of `function`, or look in every step"),
+                );
             }
         }
 

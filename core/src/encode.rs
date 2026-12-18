@@ -142,6 +142,13 @@ enum Check<'a> {
     },
     /// The mode is never active: false in a run that reaches the mode.
     Unreached(&'a ast::Mode),
+    /// `expr` is false in the steps `first` to `last` of the instance, or
+    /// from `first` on: false in a run that reaches `expr` there.
+    Never {
+        expr: &'a ast::Expr,
+        first: usize,
+        last: Option<usize>,
+    },
     /// One of the modes is active.
     OneActive(Vec<&'a ast::Mode>),
 }
@@ -226,16 +233,35 @@ impl<'a> System<'a> {
             .enumerate()
             .filter(|(_, each)| each.body)
             .flat_map(|(instance, each)| {
-                each.node.body.iter().filter_map(move |item| match item {
-                    ast::Item::Property(property) => Some(Property {
+                each.node.body.iter().filter_map(move |item| {
+                    let ast::Item::Property(property) = item else {
+                        return None;
+                    };
+                    // As in Kind 2, a run reaches `p` if "never `p`" is false.
+                    let never = |first, last| Check::Never {
+                        expr: &property.expr,
+                        first,
+                        last,
+                    };
+                    let (kind, check) = match property.kind {
+                        ast::PropertyKind::Invariant => {
+                            (Kind::Property, Check::Expr(&property.expr))
+                        }
+                        ast::PropertyKind::Reachable(bound) => {
+                            let (first, last) =
+                                bound.map_or((0, None), |bound| (bound.first, bound.last));
+                            (Kind::Reachable { first, last }, never(first, last))
+                        }
+                        ast::PropertyKind::Guard => (Kind::Guard, never(0, None)),
+                    };
+                    Some(Property {
                         span: property.span,
                         name: property.name.clone(),
-                        kind: Kind::Property,
+                        kind,
                         instance,
                         owner: instance,
-                        check: Check::Expr(&property.expr),
-                    }),
-                    _ => None,
+                        check,
+                    })
                 })
             })
             .collect();
@@ -1179,6 +1205,8 @@ enum Remembered<'a> {
     Assumed(usize),
     /// Whether a clocked instance has taken a step since it (re)started.
     Started(usize),
+    /// The steps that an instance has taken since it (re)started.
+    Steps(usize),
     /// A component of the outputs that the activated call `call` in an
     /// instance keeps between the steps of its node.
     Held {
@@ -1245,6 +1273,7 @@ impl<'a> Unrolling<'a> {
         match remembered {
             Remembered::Assumed(owner) => Ok(Term::var(self.assumed(owner, j))),
             Remembered::Started(instance) => self.started(instance, j),
+            Remembered::Steps(instance) => self.step_count(instance, j),
             Remembered::Held {
                 instance,
                 call,
@@ -1372,6 +1401,41 @@ impl<'a> Unrolling<'a> {
             Mode::Step => both(Term::var(FIRST).negated(), before),
             _ => before,
         })
+    }
+
+    /// The step of instance `index` at position `k`, counted from 0 since it
+    /// (re)started: Kind 2's counter for the bounds of `check reachable`.
+    fn step_count(&mut self, index: usize, k: usize) -> Result<Term, String> {
+        let name = format!("{}.steps@{k}", self.system.instances[index].path);
+        self.state_var(name, Sort::Int, |this| {
+            let first = this.first(index, k)?;
+            let before = this.step_count_before(index, k)?;
+            let next = Term::App("+", vec![before.clone(), Term::Int(BigInt::from(1))]);
+            let count = Term::App("ite", vec![first, Term::Int(BigInt::from(0)), next]);
+            // A clocked instance counts its own steps.
+            let act = this.act(index, k)?;
+            Ok(match act {
+                Term::Bool(true) => count,
+                act => Term::App("ite", vec![act, count, before]),
+            })
+        })
+    }
+
+    /// The same, before position `k`.
+    fn step_count_before(&mut self, index: usize, k: usize) -> Result<Term, String> {
+        if k > 0 {
+            return self.step_count(index, k - 1);
+        }
+        // Before the first step of a run, any count: the first step counts 0.
+        let name = format!("{}.steps@before", self.system.instances[index].path);
+        if self.declared.insert(name.clone()) {
+            self.pending.push((name.clone(), Sort::Int));
+            if self.mode != Mode::Initial {
+                self.memories
+                    .push((name.clone(), Sort::Int, Remembered::Steps(index)));
+            }
+        }
+        Ok(Term::var(name))
     }
 
     /// Whether position `k` is the first step of instance `index` since it
@@ -2147,6 +2211,24 @@ impl<'a> Unrolling<'a> {
                 Ok(Term::App("=>", vec![active, holds]))
             }
             Check::Unreached(mode) => Ok(self.mode_active(instance, mode, k)?.negated()),
+            Check::Never { expr, first, last } => {
+                let (first, last) = (*first, *last);
+                let reached = self.term(instance, expr, k)?.into_iter().next();
+                let mut never = vec![reached.ok_or("a property has no value")?.negated()];
+                // Outside the steps, as Kind 2 counts them.
+                if first > 0 || last.is_some() {
+                    let step = self.step_count(instance, k)?;
+                    if first > 0 {
+                        let first = Term::Int(BigInt::from(first));
+                        never.push(Term::App("<", vec![step.clone(), first]));
+                    }
+                    if let Some(last) = last {
+                        let last = Term::Int(BigInt::from(last));
+                        never.push(Term::App(">", vec![step, last]));
+                    }
+                }
+                Ok(Term::or(never))
+            }
             Check::OneActive(modes) => {
                 let mut active = Vec::new();
                 for mode in modes {
