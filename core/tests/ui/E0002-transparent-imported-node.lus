@@ -1,0 +1,3 @@
+-- As in Kind 2, an imported node has no body to be known by.
+transparent node imported f(x: int) returns (y: int);
+(*@contract guarantee y >= x; *)

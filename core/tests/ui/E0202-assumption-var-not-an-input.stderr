@@ -1,0 +1,17 @@
+error[E0202]: `g` is not an input or output of `n`
+ --> E0202-assumption-var-not-an-input.lus:5:22
+  |
+4 |   var g: int = x + 1;
+  |       - declared here
+5 |   assumption_vars x, g, w;
+  |                      ^ not an input or output
+  |
+  = note: as in Kind 2, `assumption_vars` names the inputs and outputs that an assumption may read
+
+error[E0202]: `w` is not an input or output of `n`
+ --> E0202-assumption-var-not-an-input.lus:5:25
+  |
+5 |   assumption_vars x, g, w;
+  |                         ^ not an input or output
+  |
+  = note: as in Kind 2, `assumption_vars` names the inputs and outputs that an assumption may read

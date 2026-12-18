@@ -1,0 +1,9 @@
+error[E0002]: the opaque node `f` has no contract
+ --> E0002-opaque-without-a-contract.lus:2:1
+  |
+2 | opaque node f(x: int) returns (y: int);
+  | ^^^^^^      - declared without a contract
+  | |
+  | a call knows it by its contract alone
+  |
+  = help: add a contract, or remove `opaque`

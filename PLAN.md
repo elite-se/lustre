@@ -1269,8 +1269,8 @@ accepts and proves nearly all of it. 74 probes, each run through Kind 2:
 | `(activate f every c initial default d restart every r)(x)`, `condact(c, (restart f every r)(x), d)` | Accepted. | Done (section 7.23). |
 | `&&`, `\|\|` on machine integers | Bitwise and, or. We rejected them (E0003): a mistake of M5. | Done (section 7.23). |
 | `param k: int;` | A constant without a value, as `const k: int;`. | Done (section 7.23). |
-| `assumption_vars x;` in a contract | Accepted. | To probe: what it changes. |
-| `opaque node`, `transparent node` | Opaque: a call is known by its contract alone (`f(x) = x + 1` is then not provable from `y >= x`); needs a contract. Transparent: the body. | Medium: the contracts of M6 exist. |
+| `assumption_vars x;` in a contract | Accepted; for Kind 2's assumption generation, which is off by default. | Done (section 7.28). |
+| `opaque node`, `transparent node` | Opaque: a call is known by its contract alone (`f(x) = x + 1` is then not provable from `y >= x`); needs a contract. Transparent: the body. | Done (section 7.28). |
 | `if c then ... elsif ... else ... fi`, `when c then ... else ... end`, `cond \| c: ... otherwise: ... end`, `frame (y) init let ... tel` in node bodies | Accepted; a variable that a branch does not define keeps its value in a frame. | Done (section 7.24). |
 | `subtype { n: int \| p }`, `x: int \| p` | Inputs assume it, outputs and locals check it (`SubType` properties). | Done (section 7.25), but for arrays of unknown size. |
 | `any { ... }`, `choose { ... }`, `any@<T>` | Generated nodes with a guarantee (`lustreGenNodes.ml`). | Done (section 7.26), but the interpreter runs none. |
@@ -1413,6 +1413,26 @@ same lines.
   reports no properties.
 - **Kind 2's own slips**, not repeated: its summary says `unreachable at step 1`
   for `at 0`, and warns twice about a `pre` in a guard.
+
+### 7.28 M8 results: `opaque`, `transparent` and `assumption_vars`
+
+**All three read as in Kind 2**: 30 probes and the test program `opaque.lus` agree
+with Kind 2, verdict for verdict.
+
+| Kind 2 3.0.0 | `kind2` dialect |
+|---|---|
+| `opaque node f`: a call of `f` is a call of an imported node with `f`'s contract. Its guarantees, the subranges and refinement types of its outputs are assumed while its assumptions have held, its assumptions are checked at the call, and nothing inside it is checked. An opaque function is an uninterpreted function. `f` analysed itself, or simulated, runs its body. | Same. A counterexample through an opaque call that the interpreter, running the body, does not confirm is noted as such, not as an internal error. |
+| An opaque node without a contract, and a transparent imported node, are errors. `transparent` is what a node is without either. | Same (E0002). |
+| `assumption_vars x, y;` in the contract of a node names inputs and outputs for the assumption generation (`--assumption_gen`, off by default): no verdict changes. Another name, and `assumption_vars` in a contract declaration, are errors. | Same (E0202, E0216). |
+| `opaque`, `transparent`, `assumption_vars` are keywords. | Same. |
+
+- **Found on the way, for imported nodes too**: Kind 2 takes the subrange and the
+  refinement type of an imported node's output as guarantees, which hold only while
+  its assumptions have. We assumed the refinement type always, and the subrange
+  never. Both now read as in Kind 2.
+- **Z3 5.5.0** (Homebrew's) proves `Sprinting` in `Car.lus` 8-inductive, where the
+  pinned 5.4.1 finds an invariant: the recorded verdicts hold for the pinned Z3,
+  through `mise`.
 
 ## 8. Risks
 

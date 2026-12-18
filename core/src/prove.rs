@@ -644,6 +644,12 @@ pub(crate) async fn counterexample<S: SolverSession>(
                      or an element outside an array; the solver may give it any value"
                         .to_owned(),
                 )
+            } else if let Some(opaque) = system.opaque_call() {
+                // The interpreter runs the body that the proof leaves out.
+                Replay::Undetermined(format!(
+                    "the run calls `{opaque}`, which the proof knows by its contract alone, \
+                     as `opaque` asks; the interpreter runs its body"
+                ))
             } else {
                 Replay::Contradicted
             }

@@ -1,0 +1,5 @@
+-- As in Kind 2, an opaque node is known by its contract, and needs one.
+opaque node f(x: int) returns (y: int);
+let
+  y = x + 1;
+tel

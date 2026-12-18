@@ -1,6 +1,6 @@
 use lustre_parser::ast::{
-    Bound, Clock, ClockValue, Declaration, Expr, ExprKind, Item, MachineType, Node, NodeKind,
-    Program, PropertyKind, TypeKind, UnaryOp, VarDecl,
+    Bound, Clock, ClockValue, ContractItem, Declaration, Expr, ExprKind, Item, MachineType, Node,
+    NodeKind, Program, PropertyKind, TypeKind, UnaryOp, VarDecl,
 };
 use lustre_parser::{Dialect, Parsed, Severity, Span, parse};
 
@@ -679,6 +679,7 @@ fn contracts_take_the_syntax_of_kind2() {
             ContractItem::Guarantee(_) => "guarantee",
             ContractItem::Mode(_) => "mode",
             ContractItem::Import(_) => "import",
+            ContractItem::AssumptionVars(_) => "assumption_vars",
         })
         .collect();
     assert_eq!(
@@ -1359,4 +1360,32 @@ tel
         panic!("expected a property");
     };
     assert_eq!(guard.span.text(source), "x > 0");
+}
+
+#[test]
+fn opacity_and_assumption_vars_parse_as_in_kind2() {
+    let source = "
+opaque node f(x: int) returns (y: int);
+(*@contract guarantee y >= x; assumption_vars x, y; *)
+let y = x; tel
+transparent function g(x: int) returns (y: int);
+let y = x; tel
+";
+    let parsed = parse_ok(source);
+    let opaque: Vec<bool> = nodes(&parsed.program)
+        .iter()
+        .map(|node| node.opaque)
+        .collect();
+    assert_eq!(opaque, [true, false]);
+    let contract = nodes(&parsed.program)[0].contract.as_ref().unwrap();
+    let names: Vec<&str> = contract
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            ContractItem::AssumptionVars(vars) => Some(vars),
+            _ => None,
+        })
+        .flat_map(|vars| vars.names.iter().map(|name| name.name.as_str()))
+        .collect();
+    assert_eq!(names, ["x", "y"]);
 }

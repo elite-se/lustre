@@ -157,6 +157,7 @@ fn without_body(
         body: Vec::new(),
         is_main: false,
         imported: true,
+        opaque: false,
         contract: Some(contract.clone()),
         constraints: Vec::new(),
         span: contract.span,

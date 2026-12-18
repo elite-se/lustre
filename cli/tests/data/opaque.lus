@@ -1,0 +1,26 @@
+-- Kind 2's `opaque`: a call knows the node by its contract alone, as if it
+-- were imported. `transparent`, as without either, by its body.
+opaque node next(x: int) returns (y: int);
+(*@contract assume "positive" x > 0; guarantee y > x; *)
+let y = x + 1; tel
+
+transparent node twice(x: int) returns (y: int);
+(*@contract guarantee y >= x; *)
+let y = 2 * x; tel
+
+opaque function clamp(x: int) returns (y: subrange [0, 10] of int);
+(*@contract guarantee y >= 0; *)
+let y = if x < 0 then 0 else if x > 10 then 10 else x; tel
+
+node main(x: int) returns (a: int; b: int; c: int);
+(*@contract assume x > 0; assumption_vars x; *)
+let
+  a = next(x);
+  b = twice(x);
+  c = clamp(x);
+  check "above" a > x;
+  check "exact" a = x + 1;
+  check "double" b = 2 * x;
+  check "in range" c <= 10;
+  check "same" clamp(x) = c;
+tel

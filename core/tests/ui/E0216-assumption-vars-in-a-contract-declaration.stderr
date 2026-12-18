@@ -1,0 +1,7 @@
+error[E0216]: a contract declaration has no `assumption_vars`
+ --> E0216-assumption-vars-in-a-contract-declaration.lus:4:3
+  |
+4 |   assumption_vars x;
+  |   ^^^^^^^^^^^^^^^^^^ only the contract of a node has them
+  |
+  = note: as in Kind 2, they name inputs and outputs of the node, for its assumption generation

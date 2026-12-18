@@ -58,6 +58,7 @@ impl Check<'_> {
                         self.expr(argument);
                     }
                 }
+                ast::ContractItem::AssumptionVars(_) => {}
             }
         }
     }

@@ -92,6 +92,7 @@ pub(crate) fn generate(program: &mut ast::Program, diagnostics: &mut Vec<Diagnos
                             generator.expr(argument);
                         }
                     }
+                    ast::ContractItem::AssumptionVars(_) => {}
                 }
             }
         }
@@ -183,6 +184,7 @@ impl Generator<'_> {
             body: Vec::new(),
             is_main: false,
             imported: true,
+            opaque: false,
             contract,
             constraints: Vec::new(),
             span,
@@ -225,6 +227,7 @@ impl Generator<'_> {
             })],
             is_main: false,
             imported: false,
+            opaque: false,
             contract: None,
             constraints: Vec::new(),
             span,

@@ -128,6 +128,9 @@ pub struct Node {
     pub is_main: bool,
     /// `node imported`: a node without a body, known only by its contract.
     pub imported: bool,
+    /// `opaque node`: called, a node known only by its contract, as if it
+    /// were imported; analysed itself, by its body.
+    pub opaque: bool,
     pub contract: Option<Contract>,
     /// What the refinement types of its variables require. Not written:
     /// `core` generates them from the types.
@@ -215,6 +218,7 @@ impl Contract {
                 ContractItem::Import(import) => {
                     import.arguments.iter().for_each(|arg| arg.walk(visit));
                 }
+                ContractItem::AssumptionVars(_) => {}
             }
         }
     }
@@ -253,6 +257,15 @@ pub enum ContractItem {
     Guarantee(Condition),
     Mode(Mode),
     Import(Import),
+    /// `assumption_vars x, y;`: the inputs and outputs that Kind 2's
+    /// assumption generation may read. It changes no verdict.
+    AssumptionVars(AssumptionVars),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssumptionVars {
+    pub names: Vec<Ident>,
+    pub span: Span,
 }
 
 /// `var x: int = e;` or `const c = e;`: a stream that only the contract sees.

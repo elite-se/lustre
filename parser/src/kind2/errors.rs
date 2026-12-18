@@ -573,7 +573,13 @@ const GROUPS: &[Group] = &[
     Group {
         description: "a declaration",
         required: &["'const'", "'type'", "'node'", "'function'"],
-        optional: &["INCLUDE", "'contract'", "'param'"],
+        optional: &[
+            "INCLUDE",
+            "'contract'",
+            "'param'",
+            "'opaque'",
+            "'transparent'",
+        ],
     },
 ];
 
@@ -581,11 +587,14 @@ const GROUPS: &[Group] = &[
 ///
 /// A token that can start or continue an expression says little about where
 /// the broken construct ends: the parser would resume in the middle of it.
+/// Nor does `opaque` in `node opaque(...)`, taken for a name: the declaration
+/// resumes at the next `node`.
 pub(super) fn is_weak_resume_point(display_name: &str) -> bool {
     let (expression, operator) = (&GROUPS[0], &GROUPS[2]);
     [expression, operator].iter().any(|group| {
         group.required.contains(&display_name) || group.optional.contains(&display_name)
     }) || FOREIGN.contains(&display_name)
+        || ["'opaque'", "'transparent'"].contains(&display_name)
 }
 
 /// Keywords that a reader may take for names.
@@ -606,21 +615,14 @@ const KEYWORDS: &[&str] = &[
     "from",
     "within",
     "at",
+    "opaque",
+    "transparent",
+    "assumption_vars",
 ];
 
 /// The words of the `RESERVED` token in `Kind2.g4`.
 const RESERVED: &[&str] = &[
-    "in",
-    "forall",
-    "exists",
-    "assumption_vars",
-    "opaque",
-    "transparent",
-    "uint",
-    "sint",
-    "history",
-    "map",
-    "set",
+    "in", "forall", "exists", "uint", "sint", "history", "map", "set",
 ];
 
 /// The words that may end a property before its `;`.

@@ -26,8 +26,10 @@ paramDecl
 // As in Kind 2: a contract comes after the signature and before the local
 // variables; an `imported` node has no body, only a signature and perhaps a
 // contract. The lowering code reports a body that is missing or too much.
+// `opaque`: a call is known by the node's contract alone; `transparent`: by
+// its body, as without either. The lowering code checks the combinations.
 nodeDecl
-    : kind=('node' | 'function') imported='imported'? name=IDENT
+    : opacity=('opaque' | 'transparent')? kind=('node' | 'function') imported='imported'? name=IDENT
       '(' inputs=paramList? ')' 'returns' '(' outputs=paramList? ')' ';'?
       contract?
       (localDecl* body='let' bodyItem* 'tel' ';'?)?
@@ -58,6 +60,7 @@ contractItem
     | word=IDENT label=STRING? expr ';'                                   # condition
     | weak=IDENT word=IDENT label=STRING? expr ';'                        # weakCondition
     | word=IDENT name=IDENT '(' modeItem* ')' ';'                         # modeDecl
+    | 'assumption_vars' (IDENT (',' IDENT)*)? ';'                         # assumptionVars
     ;
 
 // `require` or `ensure`.
@@ -197,7 +200,6 @@ INCLUDE : 'include' [ \t\r\n]* '"' ~["\r\n]* '"'? ;
 RESERVED
     : 'in' | 'forall'
     | 'exists'
-    | 'assumption_vars' | 'opaque' | 'transparent'
     | 'uint' | 'sint'
     | 'history' | 'map' | 'set'
     ;

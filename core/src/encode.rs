@@ -67,6 +67,9 @@ struct Instance<'a> {
     /// The node instance that this instance belongs to: itself for a node,
     /// the node whose contract it is part of for a contract.
     owner: usize,
+    /// Whether the node is known by its contract alone: imported, or, as in
+    /// Kind 2, an `opaque` node that is called.
+    imported: bool,
     /// Whether the body counts: not for an imported node, nor for the root
     /// when its contract is analysed alone.
     body: bool,
@@ -331,7 +334,7 @@ impl<'a> System<'a> {
             let checked_here = if each.is_contract() {
                 matches!(system.role(each.owner), Role::Root | Role::Called)
             } else {
-                each.body || (instance != 0 && each.node.imported)
+                each.body || (instance != 0 && each.imported)
             };
             if !checked_here {
                 continue;
@@ -339,7 +342,7 @@ impl<'a> System<'a> {
             for constraint in &each.node.constraints {
                 let assumed = match constraint.role {
                     ast::Role::Input => instance == 0,
-                    ast::Role::Output => each.node.imported,
+                    ast::Role::Output => each.imported,
                     _ => false,
                 };
                 // A ghost is a variable of its contract's instance only.
@@ -391,7 +394,7 @@ impl<'a> System<'a> {
 
     /// Whether this is the root's contract alone, without its body.
     pub(crate) fn is_contract_alone(&self) -> bool {
-        self.contract_alone || self.instances[0].node.imported
+        self.contract_alone || self.instances[0].imported
     }
 
     /// Leaves out every call of the root that nothing checked reads, as Kind
@@ -531,12 +534,12 @@ impl<'a> System<'a> {
     pub(crate) fn role(&self, owner: usize) -> Role {
         if owner == 0 {
             // An imported node has nothing but its contract.
-            if self.contract_alone || self.instances[0].node.imported {
+            if self.contract_alone || self.instances[0].imported {
                 Role::RootContract
             } else {
                 Role::Root
             }
-        } else if self.instances[owner].node.imported {
+        } else if self.instances[owner].imported {
             Role::Imported
         } else {
             Role::Called
@@ -697,10 +700,12 @@ impl<'a> System<'a> {
         owner: Option<usize>,
     ) -> usize {
         let index = self.instances.len();
-        let body = !node.imported && !(index == 0 && self.contract_alone);
+        let imported = node.imported || (node.opaque && index != 0);
+        let body = !imported && !(index == 0 && self.contract_alone);
         self.instances.push(Instance {
             path: path.clone(),
             node,
+            imported,
             calls: Vec::new(),
             contracts: Vec::new(),
             imports: Vec::new(),
@@ -930,6 +935,16 @@ impl<'a> System<'a> {
             visit(ty, &mut done, &mut records);
         }
         records
+    }
+
+    /// An opaque node that the system calls and knows by its contract alone,
+    /// if any: where the interpreter, which runs its body, may disagree.
+    pub(crate) fn opaque_call(&self) -> Option<&'a str> {
+        self.instances
+            .iter()
+            .zip(&self.sliced)
+            .find(|(instance, sliced)| instance.imported && instance.node.opaque && !**sliced)
+            .map(|(instance, _)| instance.node.name.name.as_str())
     }
 
     /// The imported functions that the system calls, as Kind 2 reads them:
@@ -1842,9 +1857,8 @@ impl<'a> Unrolling<'a> {
             }
         }
 
-        // What the refinement types of the root's inputs require, and of the
-        // outputs of a called imported node in its steps: assumptions, as in
-        // Kind 2.
+        // What the refinement types of the root's inputs require: an
+        // assumption, as in Kind 2.
         for constraint in &root.node.constraints {
             if constraint.role == ast::Role::Input {
                 position
@@ -1852,16 +1866,30 @@ impl<'a> Unrolling<'a> {
                     .extend(self.term(0, &constraint.expr, k)?);
             }
         }
+        // The refinement types and subranges of the outputs of a called
+        // imported node: guarantees, as in Kind 2, which hold in its steps
+        // while its assumptions have.
         for (index, instance) in system.instances.iter().enumerate().skip(1) {
-            if !instance.node.imported || instance.is_contract() {
+            if !instance.imported || instance.is_contract() {
                 continue;
             }
             let act = self.act(index, k)?;
+            let assumed = Term::var(self.assumed(index, k));
+            let guarded = |term| implies(act.clone(), Term::App("=>", vec![assumed.clone(), term]));
             for constraint in &instance.node.constraints {
                 if constraint.role == ast::Role::Output {
                     for term in self.term(index, &constraint.expr, k)? {
-                        position.constraints.push(implies(act.clone(), term));
+                        position.constraints.push(guarded(term));
                     }
+                }
+            }
+            for output in &instance.node.outputs {
+                let name = &output.name.name;
+                let value = Term::var(format!("{}.{name}@{k}", instance.path));
+                if let Some(ty) = system.variable_type(instance, name)
+                    && let Some(in_range) = self.in_range(index, ty, value, k)?
+                {
+                    position.constraints.push(guarded(in_range));
                 }
             }
         }
@@ -2835,9 +2863,7 @@ pub(crate) fn index_paths(sizes: &[usize]) -> Vec<Vec<usize>> {
 
 /// Whether an instance is a call of an imported function.
 fn is_imported_function(instance: &Instance<'_>) -> bool {
-    instance.node.imported
-        && instance.node.kind == ast::NodeKind::Function
-        && !instance.is_contract()
+    instance.imported && instance.node.kind == ast::NodeKind::Function && !instance.is_contract()
 }
 
 /// The solver's name for output `output` of imported function `function`.

@@ -281,6 +281,25 @@ impl Lowerer<'_> {
                     span,
                 }))
             }
+            ContractItemContextAll::AssumptionVarsContext(vars) => {
+                let names = idents(&vars.IDENT_all());
+                // The grammar lets the list be empty, to say so here.
+                if names.is_empty() {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            codes::SYNTAX_ERROR,
+                            "`assumption_vars` names no variable",
+                            span,
+                        )
+                        .label("expected an input or output after `assumption_vars`")
+                        .help("name one, as in `assumption_vars x;`, or remove the item"),
+                    );
+                }
+                Some(ast::ContractItem::AssumptionVars(ast::AssumptionVars {
+                    names,
+                    span,
+                }))
+            }
             ContractItemContextAll::Error(_) => None,
         }
     }
@@ -537,6 +556,7 @@ impl Lowerer<'_> {
             );
         }
 
+        let opaque = self.opacity(ctx, &name, imported);
         let inputs = self.params(&ctx.inputs);
         let outputs = self.params(&ctx.outputs);
         let items: Vec<BodyItem> = ctx
@@ -572,10 +592,54 @@ impl Lowerer<'_> {
                 })
             }),
             imported,
+            opaque,
             contract: ctx.contract().map(|contract| self.contract(&contract)),
             constraints: Vec::new(),
             span,
         })
+    }
+
+    /// Whether the node is `opaque`. As in Kind 2, an opaque node has a
+    /// contract to be known by, and a transparent one a body.
+    fn opacity(&mut self, ctx: &NodeDeclContextAll<'_>, name: &ast::Ident, imported: bool) -> bool {
+        let Some(keyword) = ctx.opacity.as_deref().and_then(real_token) else {
+            return false;
+        };
+        let at = token_span(keyword);
+        let what = match ctx.kind.as_deref().map(|kind| kind.get_text()) {
+            Some("function") => "function",
+            _ => "node",
+        };
+        let opaque = keyword.get_text() == "opaque";
+        if opaque && ctx.contract().is_none() {
+            self.diagnostics.push(
+                Diagnostic::error(
+                    codes::SYNTAX_ERROR,
+                    format!("the opaque {what} `{}` has no contract", name.name),
+                    at,
+                )
+                .label("a call knows it by its contract alone")
+                .secondary(name.span, "declared without a contract")
+                .help("add a contract, or remove `opaque`"),
+            );
+        }
+        if !opaque && imported {
+            let next = ctx
+                .kind
+                .as_deref()
+                .map_or(at.end, |kind| token_span(kind).start);
+            self.diagnostics.push(
+                Diagnostic::error(
+                    codes::SYNTAX_ERROR,
+                    format!("the imported {what} `{}` cannot be transparent", name.name),
+                    at,
+                )
+                .label("known by its body")
+                .secondary(name.span, format!("an imported {what} has no body"))
+                .suggest("remove `transparent`", Span::new(at.start, next), ""),
+            );
+        }
+        opaque
     }
 
     /// Whether a syntax error has been reported inside `span` already.
@@ -1531,6 +1595,7 @@ fn contract_item_span(ctx: &ContractItemContextAll<'_>) -> Span {
         ContractItemContextAll::GhostConstContext(c) => ctx_span(c),
         ContractItemContextAll::GhostVarContext(c) => ctx_span(c),
         ContractItemContextAll::ImportContractContext(c) => ctx_span(c),
+        ContractItemContextAll::AssumptionVarsContext(c) => ctx_span(c),
         ContractItemContextAll::Error(c) => ctx_span(c),
     }
 }

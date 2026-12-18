@@ -1154,6 +1154,7 @@ impl Checker<'_> {
                 ast::ContractItem::Import(import) => {
                     self.import(import, &inner, context, &reading);
                 }
+                ast::ContractItem::AssumptionVars(vars) => self.assumption_vars(vars, &inner),
             }
         }
         self.check_modes(contract);
@@ -1166,6 +1167,42 @@ impl Checker<'_> {
             .filter(|(_, var)| var.kind == VarKind::Ghost)
             .map(|(name, var)| (name, var.ty))
             .collect()
+    }
+
+    /// `assumption_vars x, y;`: as in Kind 2, inputs and outputs of a node,
+    /// and not of a contract declaration.
+    fn assumption_vars(&mut self, vars: &ast::AssumptionVars, scope: &Scope<'_>) {
+        let contract = &scope.node.name.name;
+        let Some(node) = contract.strip_prefix("contract of ") else {
+            self.out.push(
+                Diagnostic::error(
+                    codes::MISPLACED_ASSUMPTION_VARS,
+                    "a contract declaration has no `assumption_vars`",
+                    vars.span,
+                )
+                .label("only the contract of a node has them")
+                .note("as in Kind 2, they name inputs and outputs of the node, for its assumption generation"),
+            );
+            return;
+        };
+        for name in &vars.names {
+            let found = scope.vars.get(&name.name);
+            if found.is_some_and(|var| matches!(var.kind, VarKind::Input | VarKind::Output)) {
+                continue;
+            }
+            let mut diagnostic = Diagnostic::error(
+                codes::UNKNOWN_NAME,
+                format!("`{}` is not an input or output of `{node}`", name.name),
+                name.span,
+            )
+            .label("not an input or output");
+            if let Some(var) = found {
+                diagnostic = diagnostic.secondary(var.span, "declared here");
+            }
+            self.out.push(diagnostic.note(
+                "as in Kind 2, `assumption_vars` names the inputs and outputs that an assumption may read",
+            ));
+        }
     }
 
     fn condition(&mut self, condition: &ast::Condition, scope: &Scope<'_>, context: Context) {

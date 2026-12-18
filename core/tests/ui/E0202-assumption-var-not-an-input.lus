@@ -1,0 +1,10 @@
+-- As in Kind 2, `assumption_vars` names inputs and outputs.
+node n(x: int) returns (y: int);
+(*@contract
+  var g: int = x + 1;
+  assumption_vars x, g, w;
+  guarantee y >= x;
+*)
+let
+  y = x;
+tel

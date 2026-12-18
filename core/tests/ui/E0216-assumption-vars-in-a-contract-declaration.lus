@@ -1,0 +1,6 @@
+-- As in Kind 2, `assumption_vars` belongs to the contract of a node.
+contract spec(x: int) returns (y: int);
+let
+  assumption_vars x;
+  guarantee y > 0;
+tel

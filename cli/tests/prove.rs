@@ -409,3 +409,36 @@ fn reachability_properties_read_as_in_kind2() {
         .unwrap_or_default();
     assert!(!two.contains("note:"), "{stdout}");
 }
+
+#[test]
+fn opaque_nodes_are_known_by_their_contracts_as_in_kind2() {
+    let output = lustre(&["prove", "opaque.lus", "--sequential"]);
+    assert_eq!(text(&output.stderr), "");
+    let stdout = text(&output.stdout);
+    let verdicts: Vec<&str> = stdout
+        .lines()
+        .filter(|line| !line.starts_with(' '))
+        .map(|line| line.split(": false in step").next().unwrap_or(line))
+        .collect();
+    // A call of `next` knows its guarantee, not its body, and checks its
+    // assumption; nothing of `clamp` but its guarantee and the subrange of
+    // its output is known, and it is a function of its input. Every verdict
+    // was compared with Kind 2's.
+    assert_eq!(
+        verdicts,
+        [
+            "valid      \"above\" at opaque.lus:21:3 (1-inductive)",
+            "falsified  \"exact\" at opaque.lus:22:3",
+            "valid      \"double\" at opaque.lus:23:3 (0-inductive)",
+            "valid      \"in range\" at opaque.lus:24:3 (0-inductive)",
+            "valid      \"same\" at opaque.lus:25:3 (0-inductive)",
+            "valid      assumption \"positive\" at opaque.lus:4:13 in main/next@634 (0-inductive)",
+            "valid      guarantee at opaque.lus:8:13 in main/twice@649 (0-inductive)",
+        ]
+    );
+    // The interpreter runs the body that the proof leaves out.
+    assert!(
+        stdout.contains("the run calls `next`, which the proof knows by its contract alone"),
+        "{stdout}"
+    );
+}

@@ -121,6 +121,7 @@ impl Shift for Node {
             body,
             is_main: _,
             imported: _,
+            opaque: _,
             contract,
             constraints,
             span,
@@ -166,6 +167,12 @@ impl Shift for ContractItem {
             }
             ContractItem::Mode(mode) => mode.shift(by),
             ContractItem::Import(import) => import.shift(by),
+            ContractItem::AssumptionVars(AssumptionVars { names, span }) => {
+                for name in names {
+                    name.shift(by);
+                }
+                span.shift(by);
+            }
         }
     }
 }
